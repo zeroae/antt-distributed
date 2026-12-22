@@ -3,7 +3,7 @@
 -- claim. AnTT must refuse it with the error its first line names, `-- expect: reject [<Kind>] <declaration>`,
 -- and with no other error (`check.sh` holds each file to that line).
 pub mod FalseCap
-pub mod FalseEventualSer
+pub mod FalseVisWithinArSer
 pub mod FalseBatchSnapshot
 pub mod FalseLaggingAbsence
 pub mod FalseTimeoutOracle

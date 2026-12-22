@@ -1,6 +1,8 @@
 -- expect: reject [TypeMismatch] bad_timeout_is_abort
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims a client-observed timeout proves the server did not commit.
+-- The claim is refuted by `Network.Rpc.timeout_is_ambiguous`: a commit whose reply is lost also
+-- ends in a timeout.
 from distributed.Network.Rpc use DidCommit, RpcOutcome, RpcSpec, ServerEffect, timeout
 
 pub bad_timeout_is_abort {ℓ} : {S Op Resp : Type ℓ} {spec : RpcSpec S Op Resp}

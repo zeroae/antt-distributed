@@ -20,8 +20,7 @@ use distributed.Algebra.Semilattice
 from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
-    AbstractExec, Causal, Eventual, MonotonicReads, ReadYourWrites, Serializable, SnapshotIsolation,
-    StrictSerializable
+    AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
 from distributed.Consistency.History use SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
@@ -57,7 +56,7 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
+    Always, Behavior, LeadsTo, LiftPred, StateWeakFairness, StutterRun
 from std.Bool use Bool, false, true
 from std.List use List, []
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -86,14 +85,14 @@ forward_sim_trace = Simulation.forward_sim_trace
 
 -- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
 -- action sequence, internal actions included; external traces and `Compatible` play no part.
-pub ioa_trace_pasting {ℓ₁ ℓ₂ κ} :
+pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
     {sA tA : A.State} {sB tB : B.State}
     → AllActive A B tr
     → Exec (to_lts A) sA (restrict_trace A tr) tA
     → Exec (to_lts B) sB (restrict_trace B tr) tB
     → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
-ioa_trace_pasting = IOA.compose_exec_pasting
+ioa_exec_pasting = IOA.compose_exec_pasting
 
 -- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
 pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
@@ -115,7 +114,7 @@ leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ} =
 -- state predicates, not actions of a transition system.
 pub wf_refutes_forever {ℓ μ ν ξ} :
     {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
-    → WeakFairness En Taken σ
+    → StateWeakFairness En Taken σ
     → ((s : S) → P s → En s)
     → ((s : S) → P s → Taken s → ⊥)
     → Always (LiftPred P) σ
@@ -284,7 +283,7 @@ locality_with_distinct_points = Linearizability.locality_with_distinct_points
 
 -- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
 -- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
--- values; `Eventual` is `vis ⊆ ar` alone, and the last two results are field projections.
+-- values.
 pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
 strict_ser_implies_ser = Axiomatic.strict_ser_implies_ser
 
@@ -297,21 +296,16 @@ si_implies_causal = Axiomatic.si_implies_causal
 pub causal_implies_mr {ℓ} : {E : AbstractExec {ℓ}} → Causal E → MonotonicReads E
 causal_implies_mr = Axiomatic.causal_implies_mr
 
-pub causal_implies_ryw {ℓ} : {E : AbstractExec {ℓ}} → Causal E → ReadYourWrites E
-causal_implies_ryw = Axiomatic.causal_implies_ryw
-
-pub causal_implies_eventual {ℓ} : {E : AbstractExec {ℓ}} → Causal E → Eventual E
-causal_implies_eventual = Axiomatic.causal_implies_eventual
-
 -- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
 
--- Join convergence, the algebraic core of Strong Eventual Consistency (Shapiro et al. 2011): lists
--- with the same elements have the same join. Not stated about executions of `CvRdtLTS`.
-pub sec_convergence {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
+-- Two lists with the same elements, in any order and with any duplication, have the same join: a
+-- fact about folds, used in the convergence argument of Shapiro et al. (2011). Not stated about
+-- replicas or executions of `CvRdtLTS`.
+pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
     → SubBag xs ys
     → SubBag ys xs
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
-sec_convergence = Semilattice.sec_convergence
+fold_join_same_elements = Semilattice.fold_join_same_elements
 
 -- Mutual exclusion of exclusive ownership in `ExclPCM` (Calcagno-O'Hearn-Yang 2007).
 pub excl_no_double_ownership {ℓ} :
@@ -362,31 +356,21 @@ pub cap_two_history_lemma : (v : ℕ)
     → ⊥
 cap_two_history_lemma = Cap.cap_two_history_lemma
 
--- No exact commit-time expiry check without an observable commit clock. The guard takes no time
--- argument, so the hypothesis asks one Boolean to be both `true` and `false`.
-pub no_exact_expiry_without_clock {ℓ} :
-    {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
-    → t₁ < expiry
-    → expiry ≤ t₂
-    → ((t : ℕ) → (t < expiry → guard s cmd ≡ true) × (expiry ≤ t → guard s cmd ≡ false))
-    → ⊥
-no_exact_expiry_without_clock = Ambiguity.no_exact_expiry_without_clock
-
 -- Absence in a lagging secondary index never certifies absence in primary storage.
 pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)
     → ((H : StoreHistory K V) → LaggingRead H ret_v k none → H ret_v k ≡ none)
     → ⊥
 lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
 
--- The monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013): a monotone
--- predicate that holds of the join of some updates holds of the join of any superset. Programs and
+-- A monotone predicate that holds of the join of some updates holds of the join of any superset:
+-- the monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
 -- coordination are not modelled.
-pub calm_monotone_coordination_free {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
     → (xs global : List L.A) → SubBag xs global
     → P (fold_join {L = L} xs)
     → P (fold_join {L = L} global)
-calm_monotone_coordination_free = Calm.calm_monotone_coordination_free
+monotone_pred_holds_of_larger_fold = Calm.monotone_pred_holds_of_larger_fold
 
 -- Non-monotone conflict refutes monotonicity.
 pub conflict_refutes_monotonicity {ℓ μ} :

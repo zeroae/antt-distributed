@@ -3,8 +3,9 @@
 -- Example 1: Grow-Only Counter (G-Counter) state-based CRDT (Shapiro et al., SSS 2011).
 -- Demonstrates `Algebra.Semilattice` + `Time.VectorClock` + `Impossibility.Calm`.
 from Prim.Native.Nat use ℕ, ◌≤◌
-from distributed.Algebra.Semilattice use CvRdtSpec, JoinSemilattice, fold_join, sec_convergence
-from distributed.Impossibility.Calm use MonotonePred, calm_monotone_coordination_free
+from distributed.Algebra.Semilattice use
+    CvRdtSpec, JoinSemilattice, fold_join, fold_join_same_elements
+from distributed.Impossibility.Calm use MonotonePred, monotone_pred_holds_of_larger_fold
 from distributed.Network.Channel use SubBag
 from distributed.Time.VectorClock use
     VC, vc_join, vc_join_assoc, vc_join_comm, vc_join_idem, vc_join_zero_left, vc_tick, vc_tick_le,
@@ -31,24 +32,26 @@ gcounter_spec = record {
   inflationary = λ v p. fun_ext λ i. grind (vc_tick_le p v i);
 }
 
--- Join convergence: two lists holding the same G-Counter states, in any order and with any
--- duplication, fold to the same counter vector.
-pub gcounter_sec_convergence : (xs ys : List VC)
+-- Two lists that hold the same G-Counter states, in any order and with any duplication, fold to the
+-- same counter vector.
+pub gcounter_fold_join_same_elements : (xs ys : List VC)
     → SubBag xs ys
     → SubBag ys xs
     → fold_join {L = GCounterLat} xs ≡ fold_join {L = GCounterLat} ys
-gcounter_sec_convergence xs ys sub1 sub2 = sec_convergence {L = GCounterLat} xs ys sub1 sub2
+gcounter_fold_join_same_elements xs ys sub1 sub2 =
+    fold_join_same_elements {L = GCounterLat} xs ys sub1 sub2
 
--- Monotone threshold: once replica `p`'s entry reaches at least `k` locally
--- on a subset of updates `xs`, the global merged counter is guaranteed to be `≥ k` at `p`.
+-- "Entry `p` of the counter is at least `k`" is a monotone predicate on counter vectors.
 pub gcounter_threshold_monotone : (p k : ℕ) → MonotonePred GCounterLat λ v. k ≤ v p
 gcounter_threshold_monotone p k x y hxy hkx =
     let eq_p : vc_join x y p ≡ y p = ap (λ f. f p) hxy in grind (hkx, eq_p)
 
-pub gcounter_threshold_coordination_free : (p k : ℕ) (xs global : List VC)
+-- If entry `p` of the join of `xs` is at least `k`, so is entry `p` of the join of any list
+-- `global` that holds every element of `xs`.
+pub gcounter_threshold_holds_of_larger_fold : (p k : ℕ) (xs global : List VC)
     → SubBag xs global
     → k ≤ (fold_join {L = GCounterLat} xs) p
     → k ≤ (fold_join {L = GCounterLat} global) p
-gcounter_threshold_coordination_free p k xs global sub h =
-    calm_monotone_coordination_free GCounterLat (λ v. k ≤ v p) (gcounter_threshold_monotone p k) xs
-      global sub h
+gcounter_threshold_holds_of_larger_fold p k xs global sub h =
+    monotone_pred_holds_of_larger_fold GCounterLat (λ v. k ≤ v p) (gcounter_threshold_monotone p k)
+      xs global sub h

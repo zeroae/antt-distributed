@@ -1,48 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Observability limits:
---   1. Timeout ambiguity under message loss (the lost-reply case of Gray 1978).
---   2. Impossibility of exact commit-time expiry enforcement without an observable commit clock.
---   3. Non-exclusion of absence in lagging / eventually consistent reads.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+-- An observability limit of lagging reads: a read of a lagging index or projection that returns
+-- `none` does not certify that the store holds nothing. The ambiguity of a timed-out remote call is
+-- `Network.Rpc.no_client_commit_oracle`.
+from Prim.Native.Nat use ℕ
 from distributed.Consistency.Store use LaggingRead, StoreHistory
-from distributed.Network.Rpc use
-    ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect, no_client_commit_oracle
-from std.Bool use Bool, false, false≢true, true
 from std.Logic use inl
 from std.Option use none, some
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, ◌≡◌
 
--- Impossibility 1 (Ambiguous Commit; `Rpc.no_client_commit_oracle` under another name):
--- No client-local decision procedure over `ClientObs` can distinguish a committed write from
--- an unexecuted write across all permitted unreliable-network outcomes.
-pub timeout_oracle_impossible {ℓ} :
-    {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
-    → spec.guard s op
-    → (classify : ClientObs Resp → Bool)
-    → ((eff : ServerEffect S Resp) (obs : ClientObs Resp)
-        → RpcOutcome spec s op eff obs
-        → (DidCommit eff → classify obs ≡ true) × (¬ DidCommit eff → classify obs ≡ false))
-    → ⊥
-timeout_oracle_impossible = no_client_commit_oracle
-
--- Impossibility 2 (No Exact Commit-Time Expiry Without a Commit Clock):
--- Any deterministic guard `guard : State → Cmd → Bool` that reads ONLY the pre-commit state `s`
--- and fixed command `cmd` (without access to the server's physical commit instant `t_commit`)
--- CANNOT simultaneously accept at `t₁ < expiry` and reject at `expiry ≤ t₂` on the same `(s, cmd)`.
--- The guard takes no time argument, so the hypothesis asks one Boolean to be `true` and `false`:
--- the statement is immediate, and is no result about protocols that do read a clock.
-pub no_exact_expiry_without_clock {ℓ} :
-    {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
-    → t₁ < expiry
-    → expiry ≤ t₂
-    → ((t : ℕ) → (t < expiry → guard s cmd ≡ true) × (expiry ≤ t → guard s cmd ≡ false))
-    → ⊥
-no_exact_expiry_without_clock guard s cmd expiry t₁ t₂ lt ge spec =
-    let h_true : guard s cmd ≡ true = (spec t₁).0 lt in
-    let h_false : guard s cmd ≡ false = (spec t₂).1 ge in false≢true (sym h_false ∙ h_true)
-
--- Impossibility 3 (Lagging / Secondary Index Absence Never Certifies Primary Absence):
+-- Absence in a lagging read never certifies absence in the store:
 -- Even if a key `k` has been durably written with `some v` at every version, a lagging read
 -- still legally observes `none`; hence no sound protocol can deduce `H ret_v k ≡ none` from
 -- observing `none` on a lagging projection.

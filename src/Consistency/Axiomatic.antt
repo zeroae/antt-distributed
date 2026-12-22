@@ -2,8 +2,9 @@
 
 -- Axiomatic consistency and transactional isolation hierarchy:
 --   Strict Serializability ⇒ Serializability ⇒ Snapshot Isolation ⇒ Causal Consistency,
---   and from Causal Consistency each of Read-Your-Writes, Monotonic Reads and Eventual Consistency.
---   (Read-Your-Writes ∧ Monotonic Reads does not imply Eventual Consistency.)
+--   and from Causal Consistency each of Read-Your-Writes, Monotonic Reads and visibility within
+--   arbitration (`VisWithinAr`).
+--   (Read-Your-Writes ∧ Monotonic Reads does not imply `VisWithinAr`.)
 -- Follows Burckhardt (2014) "Principles of Eventual Consistency" and
 -- Cerone, Bernardi & Gotsman (CONCUR 2015) "A Framework for Transactional Consistency Models with Atomic Visibility".
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
@@ -30,11 +31,11 @@ pub record AbstractExec {ℓ} : Type (ℓ + 1) where
   -- Conflicts hold only between distinct transactions.
   pub conflict_neq : (a b : Txn) → conflict a b → a ≢ b
 
--- 1. `Eventual`: visibility respects arbitration (`vis ⊆ ar`), which makes `vis` acyclic. This is
---    one axiom of Burckhardt's (2014) eventual consistency, not the whole: nothing here says that
---    every write becomes visible or that replicas converge.
-abbrev pub Eventual {ℓ} : AbstractExec {ℓ} → Type ℓ
-Eventual E = (a b : E.Txn) → E.vis a b → E.ar a b
+-- 1. `VisWithinAr`: visibility lies within arbitration (`vis ⊆ ar`), which makes `vis` acyclic.
+--    This is one axiom of Burckhardt's (2014) eventual consistency, not the whole: nothing here
+--    says that every write becomes visible or that replicas converge.
+abbrev pub VisWithinAr {ℓ} : AbstractExec {ℓ} → Type ℓ
+VisWithinAr E = (a b : E.Txn) → E.vis a b → E.ar a b
 
 -- 2. Read-Your-Writes (RYW): every prior transaction in the same session is visible (`so ⊆ vis`).
 abbrev pub ReadYourWrites {ℓ} : AbstractExec {ℓ} → Type ℓ
@@ -46,7 +47,7 @@ MonotonicReads E = (a b c : E.Txn) → E.vis a b → E.so b c → E.vis a c
 
 -- 4. Causal Consistency: `vis` is transitive, extends `so`, and respects `ar`.
 pub record Causal {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
-  pub eventual : Eventual E
+  pub vis_in_ar : VisWithinAr E
   pub ryw : ReadYourWrites E
   pub vis_trans : (a b c : E.Txn) → E.vis a b → E.vis b c → E.vis a c
 
@@ -61,9 +62,9 @@ abbrev pub NoWWConflict {ℓ} : AbstractExec {ℓ} → Type ℓ
 NoWWConflict E = (a b : E.Txn) → E.conflict a b → E.vis a b ⊎ E.vis b a
 
 -- 7. Snapshot Isolation (Cerone-Bernardi-Gotsman 2015):
---    Eventual + Read-Your-Writes + Prefix Consistency + No Write-Write Conflicts.
+--    `VisWithinAr` + Read-Your-Writes + Prefix Consistency + No Write-Write Conflicts.
 pub record SnapshotIsolation {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
-  pub eventual : Eventual E
+  pub vis_in_ar : VisWithinAr E
   pub ryw : ReadYourWrites E
   pub prefix : PrefixConsistent E
   pub no_conflict : NoWWConflict E
@@ -71,13 +72,13 @@ pub record SnapshotIsolation {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
 -- 8. Serializability (Cerone et al. `TotalVis` axiom): `vis` coincides with `ar`,
 --    and session order respects arbitration (`so ⊆ ar`).
 pub record Serializable {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
-  pub eventual : Eventual E
+  pub vis_in_ar : VisWithinAr E
   pub total_vis : (a b : E.Txn) → E.ar a b → E.vis a b
   pub so_in_ar : (a b : E.Txn) → E.so a b → E.ar a b
 
 -- 9. Strict Serializability: Serializability where arbitration extends real-time order (`rt ⊆ ar`).
 pub record StrictSerializable {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
-  pub eventual : Eventual E
+  pub vis_in_ar : VisWithinAr E
   pub total_vis : (a b : E.Txn) → E.ar a b → E.vis a b
   pub rt_in_ar : (a b : E.Txn) → E.rt a b → E.ar a b
 
@@ -86,7 +87,7 @@ pub record StrictSerializable {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
 -- Strict Serializability ⇒ Serializability.
 pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
 strict_ser_implies_ser {E = E} ss = record {
-  eventual = ss.eventual;
+  vis_in_ar = ss.vis_in_ar;
   total_vis = ss.total_vis;
   so_in_ar = λ a b hso. ss.rt_in_ar a b (E.so_in_rt a b hso);
 }
@@ -94,9 +95,9 @@ strict_ser_implies_ser {E = E} ss = record {
 -- Serializability ⇒ Snapshot Isolation (Cerone-Bernardi-Gotsman 2015).
 pub ser_implies_si {ℓ} : {E : AbstractExec {ℓ}} → Serializable E → SnapshotIsolation E
 ser_implies_si {E = E} s = record {
-  eventual = s.eventual;
+  vis_in_ar = s.vis_in_ar;
   ryw = λ a b hso. s.total_vis a b (s.so_in_ar a b hso);
-  prefix = λ a b c hab hbc. s.total_vis a c (E.ar_trans a b c hab (s.eventual b c hbc));
+  prefix = λ a b c hab hbc. s.total_vis a c (E.ar_trans a b c hab (s.vis_in_ar b c hbc));
   no_conflict = λ a b hc. elim (E.ar_total a b (E.conflict_neq a b hc)) [
     | inl hab ↦ inl (s.total_vis a b hab)
     | inr hba ↦ inr (s.total_vis b a hba)
@@ -106,9 +107,9 @@ ser_implies_si {E = E} s = record {
 -- Snapshot Isolation ⇒ Causal Consistency.
 pub si_implies_causal {ℓ} : {E : AbstractExec {ℓ}} → SnapshotIsolation E → Causal E
 si_implies_causal si = record {
-  eventual = si.eventual;
+  vis_in_ar = si.vis_in_ar;
   ryw = si.ryw;
-  vis_trans = λ a b c hab hbc. si.prefix a b c (si.eventual a b hab) hbc;
+  vis_trans = λ a b c hab hbc. si.prefix a b c (si.vis_in_ar a b hab) hbc;
 }
 
 -- Causal Consistency ⇒ Read-Your-Writes (a field of `Causal`).
@@ -119,14 +120,15 @@ causal_implies_ryw c = c.ryw
 pub causal_implies_mr {ℓ} : {E : AbstractExec {ℓ}} → Causal E → MonotonicReads E
 causal_implies_mr c a b d hab hso = c.vis_trans a b d hab (c.ryw b d hso)
 
--- Causal Consistency ⇒ `Eventual` (a field of `Causal`).
-pub causal_implies_eventual {ℓ} : {E : AbstractExec {ℓ}} → Causal E → Eventual E
-causal_implies_eventual c = c.eventual
+-- Causal Consistency ⇒ `VisWithinAr` (a field of `Causal`).
+pub causal_implies_vis_within_ar {ℓ} : {E : AbstractExec {ℓ}} → Causal E → VisWithinAr E
+causal_implies_vis_within_ar c = c.vis_in_ar
 
--- Any Eventual execution has an irreflexive, asymmetric visibility relation (no causal cycles).
-pub eventual_vis_irrefl {ℓ} : {E : AbstractExec {ℓ}} → Eventual E → (a : E.Txn) → ¬ E.vis a a
-eventual_vis_irrefl {E = E} ev a h = E.ar_irrefl a (ev a a h)
+-- When visibility lies within arbitration, it is irreflexive and asymmetric.
+pub vis_within_ar_irrefl {ℓ} : {E : AbstractExec {ℓ}} → VisWithinAr E → (a : E.Txn) → ¬ E.vis a a
+vis_within_ar_irrefl {E = E} within a h = E.ar_irrefl a (within a a h)
 
-pub eventual_vis_asym {ℓ} :
-    {E : AbstractExec {ℓ}} → Eventual E → {a b : E.Txn} → E.vis a b → ¬ E.vis b a
-eventual_vis_asym {E = E} ev h1 h2 = E.ar_irrefl _ (E.ar_trans _ _ _ (ev _ _ h1) (ev _ _ h2))
+pub vis_within_ar_asym {ℓ} :
+    {E : AbstractExec {ℓ}} → VisWithinAr E → {a b : E.Txn} → E.vis a b → ¬ E.vis b a
+vis_within_ar_asym {E = E} within h1 h2 =
+    E.ar_irrefl _ (E.ar_trans _ _ _ (within _ _ h1) (within _ _ h2))

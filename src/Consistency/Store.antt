@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Versioned key-value histories and read-consistency models:
--- strong reads, eventual reads, atomic snapshot reads, non-atomic batch reads, and lagging projections.
+-- strong reads, stale reads, atomic snapshot reads, non-atomic batch reads, and lagging
+-- projections.
 from Prim.Native.Nat use ℕ, ◌≤◌
 from native.Bool use eqb
 from std.Bool use cond
@@ -17,10 +18,10 @@ StoreHistory K V = ℕ → K → Option V
 abbrev pub StrongRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → ℕ → K → Option V → Type ℓ
 StrongRead H inv_v ret_v k out = (t : ℕ) × (inv_v ≤ t) × (t ≤ ret_v) × (out ≡ H t k)
 
--- Eventual point read completing at `ret_v`: may observe any version `t ≤ ret_v` (possibly stale).
--- Nothing bounds the staleness: a read may return version 0 forever.
-abbrev pub EventualRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
-EventualRead H ret_v k out = (t : ℕ) × (t ≤ ret_v) × (out ≡ H t k)
+-- Stale point read completing at `ret_v`: observes some version `t ≤ ret_v`, the newest or any
+-- older one. Nothing bounds the staleness: a read may return version 0 forever.
+abbrev pub StaleRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
+StaleRead H ret_v k out = (t : ℕ) × (t ≤ ret_v) × (out ≡ H t k)
 
 -- Atomic two-key snapshot read during `[inv_v, ret_v]`: both keys come from ONE common version `t`.
 abbrev pub SnapshotPairRead {ℓ} :
@@ -34,16 +35,17 @@ abbrev pub BatchPairRead {ℓ} :
 BatchPairRead H inv_v ret_v k₁ k₂ out =
     StrongRead H inv_v ret_v k₁ out.0 × StrongRead H inv_v ret_v k₂ out.1
 
--- Lagging secondary index / partial projection read: may return `none` (omitted/lagging) or an eventual value.
+-- Lagging secondary index / partial projection read: may return `none` (omitted/lagging) or
+-- the value of any version `t ≤ ret_v`.
 abbrev pub LaggingRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
-LaggingRead H ret_v k out = (out ≡ none) ⊎ EventualRead H ret_v k out
+LaggingRead H ret_v k out = (out ≡ none) ⊎ StaleRead H ret_v k out
 
--- Inclusion 1: Every strong read is a valid eventual read.
-pub strong_implies_eventual {ℓ} :
+-- Inclusion 1: Every strong read is a valid stale read.
+pub strong_implies_stale {ℓ} :
     {K V : Type ℓ} {H : StoreHistory K V} {inv_v ret_v : ℕ} {k : K} {out : Option V}
     → StrongRead H inv_v ret_v k out
-    → EventualRead H ret_v k out
-strong_implies_eventual r = (r.0, r.2, r.3)
+    → StaleRead H ret_v k out
+strong_implies_stale r = (r.0, r.2, r.3)
 
 -- Inclusion 2: Every atomic snapshot read is a valid non-atomic batch read.
 pub snapshot_implies_batch {ℓ} :
@@ -52,12 +54,12 @@ pub snapshot_implies_batch {ℓ} :
     → BatchPairRead H inv_v ret_v k₁ k₂ out
 snapshot_implies_batch r = ((r.0, r.1, r.2, r.3), (r.0, r.1, r.2, r.4))
 
--- Inclusion 3: Every eventual read is permitted by a lagging projection.
-pub eventual_implies_lagging {ℓ} :
+-- Inclusion 3: Every stale read is permitted by a lagging projection.
+pub stale_implies_lagging {ℓ} :
     {K V : Type ℓ} {H : StoreHistory K V} {ret_v : ℕ} {k : K} {out : Option V}
-    → EventualRead H ret_v k out
+    → StaleRead H ret_v k out
     → LaggingRead H ret_v k out
-eventual_implies_lagging r = inr r
+stale_implies_lagging r = inr r
 
 -- Freshness guarantee of strong reads: if key `k` holds `v` across all versions `t ≥ inv_v` up to `ret_v`,
 -- every strong read in `[inv_v, ret_v]` must return `v`.
