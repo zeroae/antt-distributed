@@ -165,8 +165,7 @@ stutter_invariant_transfer R {P = P} inv₂ s₁ r₁ =
 -- Refinement map (Abadi & Lamport 1991, without stuttering): a function on states that takes each
 -- step labeled `a` to one step labeled `act a`. `act` identifies each action of `M₁` with one of
 -- `M₂` (`λ a. a` when the two have the same actions), and `act_inj` keeps distinct actions
--- distinct. A map that merges or erases labels is a `StutterRefinement`, whose type shows the
--- projection.
+-- distinct. To merge or erase labels, use a `StutterRefinement`, whose type shows the projection.
 pub record RefinementMap {ℓ₁ κ₁ ℓ₂ κ₂} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
     (act : M₁.Action → M₂.Action) : Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂) where
   pub act_inj : (a b : M₁.Action) → act a ≡ act b → a ≡ b

@@ -142,8 +142,9 @@ certified_width_bound_attained =
       record { is_healthy = refl; within_age = omega; err_hi = omega; err_lo = omega }, omega, refl,
       refl)
 
--- Half-open window certification: checking `start ≤ lower₁` and `upper₂ < end` on observable clock bounds
--- certifies that the true unobservable commit instant lies in `[start, end)`, `start` included.
+-- Half-open window certification: for valid samples taken at or before the commit and at or after
+-- it, checking `start ≤ lower₁` and `upper₂ < end` on the observable clock bounds certifies that the
+-- true unobservable commit instant lies in `[start, end)`, `start` included.
 pub certify_window : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs start end : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs

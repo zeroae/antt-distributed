@@ -4,8 +4,8 @@
 --   FifoChannel → ReorderChannel → LossyChannel → AsyncChannel (loss + duplication + reordering, no forgery).
 -- The channels share one action type, and both sides of each simulation observe every action
 -- (`some`), so each step says that every trace of sends, deliveries and drops of one channel is one
--- of the next. The converse of the whole chain fails: under the same observation, the async channel
--- does not refine the FIFO channel.
+-- of the next. The converse of the whole chain fails: under the same observation, and given one
+-- message, the async channel does not refine the FIFO channel.
 -- Follows Lynch (1996) Ch. 14 and Wilcox et al. (Verdi, PLDI 2015).
 from distributed.Transition.LTS use
     InductiveInvariant, LTS, Reachable, Trace, exec_cons_inv, exec_single, invariant_sound, nil,

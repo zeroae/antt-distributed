@@ -1,10 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch, SIGACT News 2002):
--- no one value is the result of the read of an atomic register both in a history that only reads
--- and in a history of one write of `1` and then the read, if both are linearizable. This is not the
--- CAP theorem: nodes, messages, partitions and availability are not modeled, and nothing here says
--- that a partitioned node must return the same value in both histories.
+-- for no value `v` are two fixed histories of an atomic register both linearizable, one with only a
+-- read that returns `v` (`read_only_history`), and one where a write of `1` returns before that read
+-- (`write_then_read_history`). This is not the CAP theorem: nodes, messages, partitions and
+-- availability are not modeled, and nothing here says that a partitioned node must return the same
+-- value in both histories.
 from Prim.Native.Nat use ℕ, ◌<◌
 from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History, Linearizable, ObjOrderValid
@@ -64,8 +65,8 @@ read_only_history v = record {
   };
 }
 
--- Lemma 1: in a linearizable read-only history of an atomic register initialized to `0`, the read
--- returns `0`.
+-- Lemma 1: if the read-only history is linearizable, its read returns `0`, the register's initial
+-- value.
 pub linearizable_read_only_returns_zero :
     (v : ℕ) → Linearizable (read_only_history v) (λ _. AtomicRegSpec) → v ≡ 0
 unfolding read_only_history

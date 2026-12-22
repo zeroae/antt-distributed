@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Master theorem catalogue for `antt-distributed`, with zero axioms.
+-- Master theorem catalog for `antt-distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
 -- every headline theorem across all six layers, with its exact statement and proof name.
 -- A name says what is stated. Where the statement is only a part of a known result, its comment
@@ -220,7 +220,9 @@ pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event →
     → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
 vc_rules_characterize_hb = VectorClock.vc_rules_characterize_hb
 
--- TrueTime external consistency ordering (Corbett et al. 2012).
+-- TrueTime interval ordering (after Corbett et al. 2012): instants in two disjoint intervals are
+-- ordered as the intervals are. This is the clock step of external consistency only: transactions,
+-- commit timestamps and commit wait are not modeled.
 pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound = BoundedClock.truetime_order_sound
