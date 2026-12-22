@@ -4,7 +4,8 @@ set -euo pipefail
 ANTT="${ANTT_BIN:-npx -y @zeroae/antt}"
 
 # Checks the project in the current folder. The checker exits 0 on a warning (an unused import, a
-# pattern name that is no constructor), so a warning, `<file>:<line>:<col>: warning: …`, fails here.
+# pattern name that is no constructor) and on an axiom that the project file allows, so both fail
+# here: `<file>:<line>:<col>: warning: …` or `antt: warning: …`, and `antt-project.json: axiom: …`.
 check_project() {
   local out status=0
   out="$($ANTT check --no-cache src 2>&1)" || status=$?
@@ -12,8 +13,12 @@ check_project() {
   if [ "$status" -ne 0 ]; then
     return "$status"
   fi
-  if grep -Eq '^[^ ].*:[0-9]+:[0-9]+: warning: ' <<<"$out"; then
+  if grep -Eq '^([^ ].*:[0-9]+:[0-9]+|antt): warning: ' <<<"$out"; then
     echo "FAIL: the checker admitted $PWD/src with a warning" >&2
+    return 1
+  fi
+  if grep -Eq '^antt-project\.json: (axiom: |.* rests on [1-9][0-9]* axiom)' <<<"$out"; then
+    echo "FAIL: the checker admitted $PWD/src with an axiom" >&2
     return 1
   fi
 }
@@ -21,7 +26,7 @@ check_project() {
 echo "=== 1. Checking core library (full kernel check, --no-cache, zero axioms, zero warnings) ==="
 check_project
 
-echo "=== 2. Checking external examples consumer (--no-cache, zero warnings) ==="
+echo "=== 2. Checking external examples consumer (--no-cache, zero axioms, zero warnings) ==="
 (cd examples && check_project)
 
 echo "=== 3. Verifying negative controls are refused ==="
@@ -59,9 +64,9 @@ for f in "${controls[@]}"; do
     echo "$out" >&2
     exit 1
   fi
-  # The checker's errors: every line `<file>:<line>:<col>: …` that is not a note or a warning.
+  # The checker's errors and warnings: every line `<file>:<line>:<col>: …` that is not a note.
   # Most read `<Kind>: …`; some have no kind word (`unsolved ?0 in …`, `goal ?h in …`).
-  errors="$(awk -F': ' '/^[^ ].*:[0-9]+:[0-9]+: / && $2 != "note" && $2 != "warning"' <<<"$out")"
+  errors="$(awk -F': ' '/^[^ ].*:[0-9]+:[0-9]+: / && $2 != "note"' <<<"$out")"
   # An error is the expected one when it is in the control's own file, its kind is <Kind>, and it
   # names the declaration the way the checker does: `<Kind>: in `decl`: …` or `<Kind>: … (in `decl`)`.
   unexpected="$(file="src/$base" kind="$kind" decl="$decl" awk -F': ' '
