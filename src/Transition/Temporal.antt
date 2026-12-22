@@ -136,8 +136,8 @@ sf_implies_wf {En = En} {σ = σ} sf ea = sf io
     io n = (ea.0, subst En (ap σ omega) (ea.1 n))
 
 -- Constructive WF1 (contrapositive form, zero axioms): when `P` implies `En`, no state satisfies
--- both `P` and `Taken`, and `StateWeakFairness En Taken` holds of `σ`, then `P` cannot hold at every
--- state of `σ`.
+-- both `P` and `Taken`, and `StateWeakFairness En Taken` holds of `σ`, then `P` cannot hold at
+-- every state of `σ`.
 pub wf_refutes_forever {ℓ μ ν ξ} :
     {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
     → StateWeakFairness En Taken σ

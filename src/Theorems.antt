@@ -240,9 +240,9 @@ causal_implies_mr = Axiomatic.causal_implies_mr
 
 -- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
 
--- Two lists with the same elements, in any order and with any duplication, have the same join: a fact
--- about folds, used in the convergence argument of Shapiro et al. (2011). Not stated about replicas
--- or executions of `CvRdtLTS`.
+-- Two lists with the same elements, in any order and with any duplication, have the same join: a
+-- fact about folds, used in the convergence argument of Shapiro et al. (2011). Not stated about
+-- replicas or executions of `CvRdtLTS`.
 pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
     → SubBag xs ys
     → SubBag ys xs
@@ -303,8 +303,8 @@ pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V)
     → ⊥
 lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
 
--- A monotone predicate that holds of the join of some updates holds of the join of any superset: the
--- monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
+-- A monotone predicate that holds of the join of some updates holds of the join of any superset:
+-- the monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
 -- coordination are not modelled.
 pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P

@@ -1,6 +1,6 @@
 -- expect: reject [TypeMismatch] bad_vis_within_ar_is_ser
 -- SPDX-License-Identifier: Apache-2.0
--- MUST BE REFUSED: claims that visibility within arbitration (`VisWithinAr`) implies serializability.
+-- MUST BE REFUSED: claims visibility within arbitration (`VisWithinAr`) implies serializability.
 -- The library proves no refutation of this claim: the control shows one refused proof only.
 from distributed.Consistency.Axiomatic use AbstractExec, Serializable, VisWithinAr
 

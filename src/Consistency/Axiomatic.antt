@@ -2,8 +2,9 @@
 
 -- Axiomatic consistency and transactional isolation hierarchy:
 --   Strict Serializability ⇒ Serializability ⇒ Snapshot Isolation ⇒ Causal Consistency,
---   and from Causal Consistency each of Read-Your-Writes, Monotonic Reads and `VisWithinAr`
---   (visibility within arbitration). Read-Your-Writes ∧ Monotonic Reads does not imply `VisWithinAr`.
+--   and from Causal Consistency each of Read-Your-Writes, Monotonic Reads and visibility within
+--   arbitration (`VisWithinAr`).
+--   (Read-Your-Writes ∧ Monotonic Reads does not imply `VisWithinAr`.)
 -- Follows Burckhardt (2014) "Principles of Eventual Consistency" and
 -- Cerone, Bernardi & Gotsman (CONCUR 2015) "A Framework for Transactional Consistency Models with Atomic Visibility".
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
@@ -30,9 +31,9 @@ pub record AbstractExec {ℓ} : Type (ℓ + 1) where
   -- Conflicts hold only between distinct transactions.
   pub conflict_neq : (a b : Txn) → conflict a b → a ≢ b
 
--- 1. `VisWithinAr`: visibility lies within arbitration (`vis ⊆ ar`), which makes `vis` acyclic. This
---    is one axiom of Burckhardt's (2014) eventual consistency, not the whole: nothing here says that
---    every write becomes visible or that replicas converge.
+-- 1. `VisWithinAr`: visibility lies within arbitration (`vis ⊆ ar`), which makes `vis` acyclic.
+--    This is one axiom of Burckhardt's (2014) eventual consistency, not the whole: nothing here
+--    says that every write becomes visible or that replicas converge.
 abbrev pub VisWithinAr {ℓ} : AbstractExec {ℓ} → Type ℓ
 VisWithinAr E = (a b : E.Txn) → E.vis a b → E.ar a b
 

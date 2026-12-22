@@ -46,8 +46,8 @@ pub gcounter_threshold_monotone : (p k : ℕ) → MonotonePred GCounterLat λ v.
 gcounter_threshold_monotone p k x y hxy hkx =
     let eq_p : vc_join x y p ≡ y p = ap (λ f. f p) hxy in grind (hkx, eq_p)
 
--- If entry `p` of the join of `xs` is at least `k`, so is entry `p` of the join of any list `global`
--- that holds every element of `xs`.
+-- If entry `p` of the join of `xs` is at least `k`, so is entry `p` of the join of any list
+-- `global` that holds every element of `xs`.
 pub gcounter_threshold_holds_of_larger_fold : (p k : ℕ) (xs global : List VC)
     → SubBag xs global
     → k ≤ (fold_join {L = GCounterLat} xs) p

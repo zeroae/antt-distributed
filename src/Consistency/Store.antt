@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Versioned key-value histories and read-consistency models:
--- strong reads, stale reads, atomic snapshot reads, non-atomic batch reads, and lagging projections.
+-- strong reads, stale reads, atomic snapshot reads, non-atomic batch reads, and lagging
+-- projections.
 from Prim.Native.Nat use ℕ, ◌≤◌
 from native.Bool use eqb
 from std.Bool use cond
@@ -17,8 +18,8 @@ StoreHistory K V = ℕ → K → Option V
 abbrev pub StrongRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → ℕ → K → Option V → Type ℓ
 StrongRead H inv_v ret_v k out = (t : ℕ) × (inv_v ≤ t) × (t ≤ ret_v) × (out ≡ H t k)
 
--- Stale point read completing at `ret_v`: observes some version `t ≤ ret_v`, the newest or any older one.
--- Nothing bounds the staleness: a read may return version 0 forever.
+-- Stale point read completing at `ret_v`: observes some version `t ≤ ret_v`, the newest or any
+-- older one. Nothing bounds the staleness: a read may return version 0 forever.
 abbrev pub StaleRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
 StaleRead H ret_v k out = (t : ℕ) × (t ≤ ret_v) × (out ≡ H t k)
 
