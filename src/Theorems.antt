@@ -36,7 +36,8 @@ from distributed.Impossibility.Cap use
 use distributed.Network.Channel
 from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
 use distributed.Network.Crash
-from distributed.Network.Crash use FencedAct, FencedLTS, FencedState, FencedStep, commit_write
+from distributed.Network.Crash use
+    FencedAct, FencedLTS, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write
 use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
@@ -58,8 +59,8 @@ use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
     Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
 from std.Bool use Bool, false, true
-from std.List use List, flat_map
-from std.Logic use ◌↔◌
+from std.List use List, [], flat_map
+from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -145,6 +146,27 @@ pub stale_token_excluded {ℓ} :
     → FencedStep s₂ (commit_write t_old v) s₃
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
+
+-- Granted writes: after any run from an initial state, each write in flight carries a token from 1 up
+-- to the number issued. Either the run commits nothing and storage holds the initial value, or
+-- storage holds the last write committed, whose token lies in that range too.
+pub fenced_writes_granted {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
+    → (FencedLTS v0).Init s₀
+    → Exec (FencedLTS v0) s₀ xs s
+    → ((tok : ℕ) (v : Val) → InList (tok, v) s.pool → Granted s tok)
+      × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
+fenced_writes_granted = Crash.fenced_writes_granted
+
+-- Nothing before the first grant: a run from an initial state that ends with no token issued leaves
+-- no write in flight, has committed none, and leaves the initial value in storage.
+pub nothing_committed_before_grant {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
+    → (FencedLTS v0).Init s₀
+    → Exec (FencedLTS v0) s₀ xs s
+    → s.issued ≡ 0
+    → (s.pool ≡ []) × NoCommit xs × (s.stored ≡ v0)
+nothing_committed_before_grant = Crash.nothing_committed_before_grant
 
 -- Timeout ambiguity (the lost-reply case of Gray 1978): no client oracle distinguishes committed
 -- from dropped RPCs.
