@@ -51,14 +51,14 @@ from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
 use distributed.Transition.IOA
 from distributed.Transition.IOA use AllActive, Compatible, Compose, IOA, restrict_trace, to_lts
 use distributed.Transition.LTS
-from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable, Trace
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
 use distributed.Transition.Simulation
-from distributed.Transition.Simulation use ForwardSim
+from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
     Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
 from std.Bool use Bool, false, true
-from std.List use List, flat_map
+from std.List use List
 from std.Logic use ◌↔◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -72,13 +72,15 @@ pub invariant_sound {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → P s
 invariant_sound = LTS.invariant_sound
 
--- Forward simulation implies trace inclusion under the simulation's own action map `S.map_act`
--- (after Lynch & Vaandrager 1995). The map is free, so this says nothing about observable traces.
-pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
-    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
-    {xs : List M₁.Action}
-    → Trace M₁ xs
-    → Trace M₂ (flat_map S.map_act xs)
+-- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995): given a simulation of `M₁`
+-- by `M₂` for the observations `obs₁` and `obs₂` of their actions, every observable trace of `M₁` is
+-- an observable trace of `M₂`.
+pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} :
+    {Obs : Type ο} {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} {obs₁ : M₁.Action → Option Obs}
+    {obs₂ : M₂.Action → Option Obs}
+    → ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, ο, μ} M₁ M₂ obs₁ obs₂
+    → {os : List Obs} → ObsTrace M₁ obs₁ os
+    → ObsTrace M₂ obs₂ os
 forward_sim_trace = Simulation.forward_sim_trace
 
 -- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
@@ -122,11 +124,17 @@ wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
 -- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
 
 -- Verdi / Lynch network hierarchy: a forward simulation from FIFO to adversarial async (loss +
--- duplication + reordering). Its action map is the identity but is not visible here, and a
--- `ForwardSim` in the reverse direction exists too (with another map).
+-- duplication + reordering) where both sides observe every action, so every trace of sends,
+-- deliveries and drops of the FIFO channel is one of the async channel.
 pub fifo_refines_async {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M)
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M) some some
 fifo_refines_async = Channel.fifo_refines_async
+
+-- The converse fails: given one message, no forward simulation from async to FIFO exists where both
+-- sides observe every action (one send followed by two deliveries is a trace of async alone).
+pub async_not_refines_fifo {ℓ μ} :
+    (M : Type ℓ) → M → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (AsyncChannel M) (FifoChannel M) some some → ⊥
+async_not_refines_fifo = Channel.async_not_refines_fifo
 
 -- No-forgery invariant of authenticated asynchronous channels.
 pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)

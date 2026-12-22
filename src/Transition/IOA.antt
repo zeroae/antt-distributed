@@ -170,13 +170,13 @@ restrict_trace A [] = []
 restrict_trace A (a ∷ tr) =
     cond (participates (A.role a)) (a ∷ restrict_trace A tr) (restrict_trace A tr)
 
--- Left projection: `Compose A B` refines `A` under stuttering erasure of B-only actions.
+-- Left projection: `Compose A B` refines `A`, where exactly the actions that `A` takes part in are
+-- observed (`restrict_act A`) and the others leave the state of `A` as it is.
 pub project_left_refinement {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
-    → StutterRefinement (to_lts (Compose A B C)) (to_lts A)
+    → StutterRefinement (to_lts (Compose A B C)) (to_lts A) (restrict_act A)
 project_left_refinement {Act = Act} A B C = record {
   ref = λ p. p.0;
-  project = restrict_act A;
   ref_init = λ p hi. hi.0;
   ref_step = λ p q a h. go (participates (A.role a)) h.1;
 }
@@ -188,13 +188,13 @@ project_left_refinement {Act = Act} A B C = record {
     go true st = st
     go false eq = eq
 
--- Right projection: `Compose A B` refines `B` under stuttering erasure of A-only actions.
+-- Right projection: `Compose A B` refines `B`, where exactly the actions that `B` takes part in are
+-- observed (`restrict_act B`) and the others leave the state of `B` as it is.
 pub project_right_refinement {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
-    → StutterRefinement (to_lts (Compose A B C)) (to_lts B)
+    → StutterRefinement (to_lts (Compose A B C)) (to_lts B) (restrict_act B)
 project_right_refinement {Act = Act} A B C = record {
   ref = λ p. p.1;
-  project = restrict_act B;
   ref_init = λ p hi. hi.1;
   ref_step = λ p q a h. go (participates (B.role a)) h.2;
 }
