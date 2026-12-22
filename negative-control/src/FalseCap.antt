@@ -1,3 +1,4 @@
+-- expect: reject [TypeMismatch] bad_cap
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims an available partitioned register can linearize both solo and partitioned runs.
 from distributed.Consistency.Linearizability use Linearizable

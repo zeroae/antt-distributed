@@ -1,3 +1,4 @@
+-- expect: reject [TypeMismatch] bad_lagging_absence
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims observing `none` in a lagging projection implies primary absence.
 from Prim.Native.Nat use ℕ

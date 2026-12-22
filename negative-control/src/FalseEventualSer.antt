@@ -1,3 +1,4 @@
+-- expect: reject [TypeMismatch] bad_eventual_is_ser
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims Eventual consistency implies Serializability.
 from distributed.Consistency.Axiomatic use AbstractExec, Eventual, Serializable

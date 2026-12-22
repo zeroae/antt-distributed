@@ -1,3 +1,4 @@
+-- expect: reject [TypeMismatch] bad_batch_is_snapshot
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims non-atomic BatchPairRead implies atomic SnapshotPairRead.
 from Prim.Native.Nat use ℕ
