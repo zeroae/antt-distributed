@@ -10,14 +10,67 @@ echo "=== 2. Checking external examples consumer (--no-cache) ==="
 (cd examples && $ANTT check --no-cache src)
 
 echo "=== 3. Verifying negative controls are refused ==="
-for f in negative-control/src/False*.antt; do
+# A control passes only when the checker refuses it (exit status 1), every error it reports is
+# the one the control's first line names (`-- expect: reject [<Kind>] <declaration>`, the form of
+# AnTT's own should-fail fixtures), and its verdict line counts nothing else as wrong. Any other
+# failure (a parse error, a missing or failing import, an error, a hole or an undetermined implicit
+# in another declaration, a bad mount, a limit) is a broken control, not a refusal.
+shopt -s nullglob
+controls=(negative-control/src/False*.antt)
+shopt -u nullglob
+if [ "${#controls[@]}" -eq 0 ]; then
+  echo "FAIL: no negative controls found under negative-control/src" >&2
+  exit 1
+fi
+expect_re='^-- expect: reject \[([A-Za-z]+)\] ([^[:space:]]+)$'
+for f in "${controls[@]}"; do
   base="$(basename "$f")"
-  if (cd negative-control && $ANTT check "src/$base" >/dev/null 2>&1); then
+  head=""
+  IFS= read -r head <"$f" || true
+  if [[ ! "$head" =~ $expect_re ]]; then
+    echo "FAIL: the first line of $f is not '-- expect: reject [<Kind>] <declaration>'" >&2
+    exit 1
+  fi
+  kind="${BASH_REMATCH[1]}"
+  decl="${BASH_REMATCH[2]}"
+  status=0
+  out="$(cd negative-control && $ANTT check --no-cache "src/$base" 2>&1)" || status=$?
+  if [ "$status" -eq 0 ]; then
     echo "FAIL: negative control was unexpectedly accepted: $f" >&2
     exit 1
-  else
-    echo "PASS (refused as expected): $f"
   fi
+  if [ "$status" -ne 1 ]; then
+    echo "FAIL: checking $f exited $status, not 1 (refused):" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  # The checker's errors: every line `<file>:<line>:<col>: …` that is not a note or a warning.
+  # Most read `<Kind>: …`; some have no kind word (`unsolved ?0 in …`, `goal ?h in …`).
+  errors="$(awk -F': ' '/^[^ ].*:[0-9]+:[0-9]+: / && $2 != "note" && $2 != "warning"' <<<"$out")"
+  # An error is the expected one when it is in the control's own file, its kind is <Kind>, and it
+  # names the declaration the way the checker does: `<Kind>: in `decl`: …` or `<Kind>: … (in `decl`)`.
+  unexpected="$(file="src/$base" kind="$kind" decl="$decl" awk -F': ' '
+    {
+      named = "in `" ENVIRON["decl"] "`"
+      tail = "(" named ")"
+      at_tail = (substr($0, length($0) - length(tail) + 1) == tail)
+      own = (index($1, ENVIRON["file"] ":") == 1)
+      if (!own || $2 != ENVIRON["kind"] || !($3 == named || at_tail)) print
+    }' <<<"$errors")"
+  # The file's verdict line: `<file>: N declaration(s) admitted, M rejected, 0 with holes`, with
+  # nothing further counted (no hole, no undetermined implicit, no error outside a declaration,
+  # no import with errors).
+  verdict="$(file="src/$base" awk '
+    index($0, ENVIRON["file"] ": ") == 1 && / declaration\(s\) admitted, / {
+      print substr($0, length(ENVIRON["file"]) + 3)
+    }' <<<"$out")"
+  verdict_re='^[0-9]+ declaration\(s\) admitted, [1-9][0-9]* rejected, 0 with holes(; native code enabled[^;]*)?$'
+  if [ -z "$errors" ] || [ -n "$unexpected" ] || [[ ! "$verdict" =~ $verdict_re ]]; then
+    echo "FAIL: $f was refused, but not only with [$kind] in '$decl':" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "PASS (refused as expected, [$kind] $decl): $f"
 done
 
 echo "=== All checks passed ==="

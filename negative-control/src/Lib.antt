@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Negative controls: each file in `cases/` asserts a false distributed-systems claim
--- that AnTT must refuse.
+-- Negative controls: each `False*.antt` file here gives a wrong proof of a false distributed-systems
+-- claim. AnTT must refuse it with the error its first line names, `-- expect: reject [<Kind>] <declaration>`,
+-- and with no other error (`check.sh` holds each file to that line).
 pub mod FalseCap
 pub mod FalseEventualSer
 pub mod FalseBatchSnapshot
