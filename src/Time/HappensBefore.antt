@@ -3,7 +3,8 @@
 -- Happens-before causality, Lamport scalar clocks, and consistent total-order extensions.
 -- Follows Lamport (1978), "Time, Clocks, and the Ordering of Events in a Distributed System".
 from Prim.Native.Nat use ℕ, ◌<◌
-from std.Logic use inl, inr, ◌⊎◌
+from native.Decide use dec_lt
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 -- An abstract distributed event structure with intra-process order and message send-receive causality.
@@ -59,8 +60,8 @@ pub hb_asymmetric {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
 hb_asymmetric cc h1 h2 = absurd (omega (cc _ _ h1, cc _ _ h2))
 
 -- Lamport's order (`⇒`): break clock ties using a process identifier `pid : Event → ℕ`. It is a
--- strict order. It is total only when `C` and `pid` together tell distinct events apart, which
--- this module neither assumes nor proves.
+-- strict order for any `C` and `pid`; `lamport_total_is_total` gives a condition under which it is
+-- total.
 abbrev pub LamportTotal {ℓ} :
     {S : EventSystem {ℓ}} → (S.Event → ℕ) → (S.Event → ℕ) → S.Event → S.Event → Type 0
 LamportTotal C pid a b = (C a < C b) ⊎ ((C a ≡ C b) × (pid a < pid b))
@@ -87,3 +88,28 @@ pub lamport_total_extends_hb {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → �
     → {a b : S.Event} → HappensBefore S a b
     → LamportTotal {S = S} C pid a b
 lamport_total_extends_hb pid cc h = inl (cc _ _ h)
+
+-- Totality: any two distinct events are related one way or the other, for a clock that satisfies
+-- the local clock rules, when two distinct events of one process (`pid a ≡ pid b`) are locally
+-- ordered one way or the other. Such events never tie; two events that tie differ in `pid`.
+pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ} (pid : S.Event → ℕ)
+    → LocalClockRules S C
+    → ((a b : S.Event) → a ≢ b → pid a ≡ pid b → S.local_ord a b ⊎ S.local_ord b a)
+    → (a b : S.Event) → a ≢ b
+    → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
+lamport_total_is_total {C = C} pid rules proc_total a b neq = elim (dec_lt (C a) (C b)) [
+  | yes lt ↦ inl (inl lt)
+  | no nlt ↦ elim (dec_lt (C b) (C a)) [
+    | yes gt ↦ inr (inl gt)
+    | no ngt ↦ elim (dec_lt (pid a) (pid b)) [
+      | yes plt ↦ inl (inr (omega (nlt, ngt), plt))
+      | no nplt ↦ elim (dec_lt (pid b) (pid a)) [
+        | yes pgt ↦ inr (inr (omega (nlt, ngt), pgt))
+        | no npgt ↦ elim (proc_total a b neq (omega (nplt, npgt))) [
+          | inl ab ↦ absurd (nlt (rules.c1_local a b ab))
+          | inr ba ↦ absurd (ngt (rules.c1_local b a ba))
+        ]
+      ]
+    ]
+  ]
+]

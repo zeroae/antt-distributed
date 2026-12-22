@@ -43,7 +43,8 @@ use distributed.Time.BoundedClock
 from distributed.Time.BoundedClock use
     Calibration, Contains, Interval, StrictlyBefore, ValidSample, display, lower, radius, upper
 use distributed.Time.HappensBefore
-from distributed.Time.HappensBefore use ClockCondition, EventSystem, HappensBefore, LocalClockRules
+from distributed.Time.HappensBefore use
+    ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
 use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
@@ -59,7 +60,7 @@ from distributed.Transition.Temporal use
     Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
 from std.Bool use Bool, false, true
 from std.List use List, flat_map
-from std.Logic use ◌↔◌
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -163,6 +164,16 @@ no_client_commit_oracle = Rpc.no_client_commit_oracle
 pub lamport_clock_theorem {ℓ} :
     {S : EventSystem {ℓ}} {C : S.Event → ℕ} → LocalClockRules S C → ClockCondition S C
 lamport_clock_theorem = HappensBefore.lamport_clock_theorem
+
+-- Totality of Lamport's tie-broken order (1978): it relates any two distinct events one way or the
+-- other, for a clock that satisfies the local rules, when two distinct events of one process
+-- (`pid a ≡ pid b`) are locally ordered one way or the other.
+pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ} (pid : S.Event → ℕ)
+    → LocalClockRules S C
+    → ((a b : S.Event) → a ≢ b → pid a ≡ pid b → S.local_ord a b ⊎ S.local_ord b a)
+    → (a b : S.Event) → a ≢ b
+    → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
+lamport_total_is_total = HappensBefore.lamport_total_is_total
 
 -- Fidge-Mattern characterization (1988/1989): `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
 -- `VectorClockRules`. The rules assume the converse direction (`vc_past_complete`).
