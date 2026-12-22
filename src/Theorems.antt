@@ -175,12 +175,21 @@ pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
     → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
 lamport_total_is_total = HappensBefore.lamport_total_is_total
 
--- Fidge-Mattern characterization (1988/1989): `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
--- `VectorClockRules`. The rules assume the converse direction (`vc_past_complete`).
-pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+-- Vector clock soundness (Fidge 1988; Mattern 1989): `a ≺ b` implies `V(a) < V(b)`, for any `V`
+-- that satisfies `VectorClockRules`. The proof uses the local and message rules only.
+pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → HappensBefore S a b
+    → vc_lt (V a) (V b)
+vc_sound = VectorClock.vc_sound
+
+-- The vector clock rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that
+-- satisfies `VectorClockRules`. The converse of soundness rests on the assumed rule
+-- `vc_past_complete`; it is not shown that ticking and joining give clocks that satisfy it.
+pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
     → VectorClockRules S proc V
     → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-fidge_mattern_iff = VectorClock.fidge_mattern_iff
+vc_rules_characterize_hb = VectorClock.vc_rules_characterize_hb
 
 -- TrueTime external consistency ordering (Corbett et al. 2012).
 pub truetime_order_sound :

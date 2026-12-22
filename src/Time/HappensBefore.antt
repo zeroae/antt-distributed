@@ -5,7 +5,7 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from native.Decide use dec_lt
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Path use ◌≡◌
+from std.Path use refl, sym, ◌≡◌
 
 -- An abstract distributed event structure with intra-process order and message send-receive causality.
 pub record EventSystem {ℓ} : Type (ℓ + 1) where
@@ -20,14 +20,17 @@ pub data HappensBefore {ℓ} (S : EventSystem {ℓ}) : S.Event → S.Event → T
   hb_msg : {a b : S.Event} → S.msg_ord a b → HappensBefore S a b
   hb_trans : {a b c : S.Event} → HappensBefore S a b → HappensBefore S b c → HappensBefore S a c
 
--- Two events are concurrent (`a ∥ b`) when neither happens before the other. The definition does
--- not ask for `a ≢ b`: every event that does not precede itself is concurrent with itself.
+-- Two events are concurrent (`a ∥ b`) when they differ and neither happens before the other.
 abbrev pub Concurrent {ℓ} : (S : EventSystem {ℓ}) → S.Event → S.Event → Type ℓ
-Concurrent S a b = ¬ HappensBefore S a b × ¬ HappensBefore S b a
+Concurrent S a b = (a ≢ b) × ¬ HappensBefore S a b × ¬ HappensBefore S b a
 
 -- Concurrency is symmetric.
 pub concurrent_sym {ℓ} : {S : EventSystem {ℓ}} {a b : S.Event} → Concurrent S a b → Concurrent S b a
-concurrent_sym c = (c.1, c.0)
+concurrent_sym c = (λ e. c.0 (sym e), c.2, c.1)
+
+-- No event is concurrent with itself.
+pub concurrent_irrefl {ℓ} : {S : EventSystem {ℓ}} (a : S.Event) → ¬ Concurrent S a a
+concurrent_irrefl a c = c.0 refl
 
 -- Lamport's Clock Condition: `a ≺ b` implies `C(a) < C(b)`.
 abbrev pub ClockCondition {ℓ} : (S : EventSystem {ℓ}) → (S.Event → ℕ) → Type ℓ
