@@ -77,12 +77,12 @@ obj_order_valid_congr {I = I} {H = H} {x = x} {spec = spec} {num₁ = num₁} {n
           λ k hk lt1 lt2. none_between k hk ((eqv j k hj hk).1 lt1) ((eqv k i hk hi).1 lt2)),
         eq)
 
--- What operation `i` asked and what it was answered, the pair a sequential specification reads.
+-- The operation and the response of event `i`, as a sequential specification reads them.
 abbrev pub op_resp {ℓ} : {I Obj Op Resp : Type ℓ} → History I Obj Op Resp → I → Op × Resp
 op_resp H i = ((H.ev i).op, (H.ev i).resp)
 
--- `is` is in strictly increasing number: each operation's number is smaller than the number of every
--- operation after it.
+-- `is` is in strictly increasing number: each operation's number is smaller than the number of
+-- every operation after it.
 pub data Increasing {ℓ} {I : Type ℓ} (num : I → ℕ) : List I → Type ℓ where
   inc_nil : Increasing num []
   inc_cons : {i : I} {is : List I}
@@ -90,8 +90,8 @@ pub data Increasing {ℓ} {I : Type ℓ} (num : I → ℕ) : List I → Type ℓ
       → Increasing num is
       → Increasing num (i ∷ is)
 
--- The operations on object `x` numbered up to operation `i`, listed in the order of their numbers, as
--- a run of `spec` from its initial state to `s`.
+-- The operations on object `x` up to operation `i`, listed in the order of their numbers, as a run
+-- of `spec` from its initial state to `s`.
 pub record ObjRunUpTo {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) (num : I → ℕ) (i : I) (s : spec.State) : Type ℓ where
   pub ops : List I
@@ -141,11 +141,11 @@ seq_exec_snoc f (k ∷ is) (seq_step h0 rest) h = seq_step h0 (seq_exec_snoc f i
 
 -- Sequential validity gives runs of the specification. Let `v` be the validity of the operations on
 -- `x`, for a numbering that gives distinct numbers to distinct operations on `x`. Then, for each
--- operation `i` on `x`, the operations on `x` numbered at most `num i`, in increasing number and with
--- `i` last, form a run of `spec` from `spec.init` to the post-state that `v` gives `i`.
+-- operation `i` on `x`, the operations on `x` numbered at most `num i`, in increasing number and
+-- with `i` last, form a run of `spec` from `spec.init` to the post-state that `v` gives `i`.
 -- `Linearizable`, `SeqConsistent` and `ObjLinearizable` each provide the validity and the distinct
--- numbers. Without distinct numbers no such list need exist: two operations on `x` may share the
--- number of `i`, and a list in strictly increasing number holds only one of them.
+-- numbers. Without distinct numbers no such list need exist: another operation on `x` may have the
+-- number of `i`, and a list in strictly increasing number holds only one of the two.
 pub obj_order_valid_gives_run {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {x : Obj} {spec : SeqSpec Op Resp}
     {num : I → ℕ} (v : ObjOrderValid H x spec num)
@@ -155,7 +155,8 @@ pub obj_order_valid_gives_run {ℓ} :
 obj_order_valid_gives_run {I = I} {H = H} {x = x} {spec = spec} {num = num} v inj i hi =
     up_to (suc (num i)) i hi omega
   where
-    -- A run by the operations on `x` numbered below `i`, ending in the pre-state of `i`, and then `i`.
+    -- `i` goes at the end of a run by the operations on `x` numbered below it, if the run ends in
+    -- the pre-state of `i`.
     extend : (i : I) (is : List I)
         → (H.ev i).obj ≡ x
         → Increasing num is
