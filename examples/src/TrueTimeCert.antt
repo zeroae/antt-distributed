@@ -30,11 +30,10 @@ gw_cal wall_t = record {
 pub concrete_window_width : {w₁ w₂ t_sub t_obs : ℕ}
     → ValidSample (gw_cal w₁) 5000 t_sub
     → ValidSample (gw_cal w₂) 5000 t_obs
-    → t_sub ≤ t_obs
     → t_obs - t_sub ≤ 12
     → upper (gw_cal w₂) 5000 - lower (gw_cal w₁) 5000 ≤ 24
-concrete_window_width vs1 vs2 ord elapsed =
-    let b = certified_width_bound vs1 vs2 ord omega in omega (b, elapsed)
+concrete_window_width vs1 vs2 elapsed =
+    let b = certified_width_bound vs1 vs2 in omega only (b, elapsed)
 
 -- Two gateway samples 12 ms apart, each off by its full 3 ms radius: the submit clock shows 5997 at
 -- true time 6000, and the observe clock shows 6015 at true time 6012.
