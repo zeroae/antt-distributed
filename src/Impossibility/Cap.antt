@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch, SIGACT News 2002):
--- no one value is the result of a read of an atomic register both when nothing was written and after
--- a completed `write 1`, if both histories are linearizable. This is not the CAP theorem: nodes,
--- messages, partitions and availability are not modelled, and nothing here says that a partitioned
--- node must return the same value in both histories.
+-- no one value is the result of the read of an atomic register both in a history that only reads
+-- and in a history of one write of `1` and then the read, if both are linearizable. This is not the
+-- CAP theorem: nodes, messages, partitions and availability are not modeled, and nothing here says
+-- that a partitioned node must return the same value in both histories.
 from Prim.Native.Nat use ℕ, ◌<◌
 from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History, Linearizable, ObjOrderValid
@@ -107,8 +107,8 @@ write_then_read_history v = record {
   ];
 }
 
--- Lemma 2: in a linearizable history where a write of `1` returns before the read is invoked, the read
--- returns `1`.
+-- Lemma 2: if the write-then-read history is linearizable, its read returns `1`. The write of `1`
+-- is the only write in it.
 pub linearizable_write_then_read_returns_one :
     (v : ℕ) → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 1
 unfolding write_then_read_history
@@ -125,9 +125,9 @@ linearizable_write_then_read_returns_one v L =
     ] in
     read_result (vo.step_valid ev_read refl) starts_at_one
 
--- The two-history lemma (after Gilbert & Lynch 2002): no value `v` is the read's result both in a
--- linearizable read-only history and in a linearizable history where a write of `1` returns before the
--- read is invoked.
+-- The two-history lemma (after Gilbert & Lynch 2002): for no value `v` are both the read-only
+-- history whose read returns `v` and the write-then-read history whose read returns `v`
+-- linearizable.
 pub cap_two_history_lemma : (v : ℕ)
     → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
     → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)

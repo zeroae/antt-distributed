@@ -77,7 +77,7 @@ pub dedup_replay_noop {ℓ} :
 dedup_replay_noop seen (dedup_fresh not_seen) = absurd (not_seen seen)
 dedup_replay_noop seen (dedup_replay _) = refl
 
--- Count how many times request `id` actually mutates the base state (`dedup_fresh`) in an execution.
+-- Count how many times request `id` is applied to the base state (`dedup_fresh`) in an execution.
 -- Unfoldable: a user can compute it on a concrete execution, by an `unfolding` line that also names
 -- the decision `dec` and the execution where those are shut.
 unfoldable pub count_effects {ℓ} :

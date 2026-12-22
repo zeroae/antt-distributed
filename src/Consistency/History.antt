@@ -39,7 +39,9 @@ rt_asym {a = a} {b = b} h1 h2 = absurd (omega (a.well_formed, b.well_formed, h1,
 
 -- Program order: `e₁` and `e₂` are of one process, and `e₁` returned before `e₂` was invoked. It is
 -- read off the events, so a history cannot supply another one. Two operations of one process whose
--- intervals meet are not ordered.
+-- intervals meet are not ordered, not even when they share only an endpoint (`[0, 1]` and
+-- `[1, 2]`): a history of processes that issue one operation at a time should give them disjoint
+-- intervals.
 abbrev pub ProgramBefore {ℓ} :
     {Obj Op Resp : Type ℓ} → OpEvent Obj Op Resp → OpEvent Obj Op Resp → Type 0
 ProgramBefore e₁ e₂ = (e₁.proc ≡ e₂.proc) × RealTimeBefore e₁ e₂

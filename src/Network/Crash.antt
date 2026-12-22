@@ -115,7 +115,8 @@ pub data FencedStep {ℓ} {Val : Type ℓ}
       → Granted s tok
       → s.fence ≤ tok
       → FencedStep s (commit_write tok v) (record s { fence = tok; stored = v })
-  -- Takeover / boot registration durably raises storage's fence to a granted token `tok`.
+  -- Takeover / boot registration durably sets storage's fence to a granted token `tok`, never lower
+  -- than the fence it replaces.
   f_install : {s : FencedState Val} {tok : ℕ}
       → s.fence ≤ tok
       → Granted s tok

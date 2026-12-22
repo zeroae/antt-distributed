@@ -28,9 +28,12 @@ ImmediatelyBeforeOn H x num j i =
     × (num j < num i)
     × ((k : _) → (H.ev k).obj ≡ x → num j < num k → ¬ (num k < num i))
 
--- Sequential validity of the operations on object `x`, taken in the order of their numbers: each has a
--- state before it (`pre`) and one after it (`post`), it is a step of `spec` from the one to the other,
--- and `pre_source` says where its pre-state comes from. No pre-state is left open.
+-- Sequential validity of the operations on object `x`, taken in the order of their numbers: each
+-- has a state before it (`pre`) and one after it (`post`), it is a step of `spec` from the one to
+-- the other, and `pre_source` says where its pre-state comes from. No pre-state is left open. `num`
+-- is meant to give distinct numbers to distinct operations on `x`: the record does not ask for it,
+-- and two operations with one number may both be first. `SeqConsistent`, `Linearizable` and
+-- `ObjLinearizable` each require it beside this record.
 pub record ObjOrderValid {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) (num : I → ℕ) : Type ℓ where
   pub pre : I → spec.State

@@ -3,9 +3,9 @@
 -- Master theorem catalogue for `antt-distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
 -- every headline theorem across all six layers, with its exact statement and proof name.
--- The names follow the literature; where a statement is narrower than the theorem it is named
--- after, its comment says so, and the README section "What the theorems say, and what they do
--- not" gives the detail.
+-- A name says what is stated. Where the statement is only a part of a known result, its comment
+-- says what is missing, and the README section "What the theorems say, and what they do not" gives
+-- the detail.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupLTS, DedupState, count_effects
@@ -84,7 +84,8 @@ pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} :
 forward_sim_trace = Simulation.forward_sim_trace
 
 -- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
--- action sequence, internal actions included; external traces and `Compatible` play no part.
+-- action sequence, internal actions included, not an external trace. `Compatible` is needed to form
+-- the composition; the proof does not use what it says.
 pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
     {sA tA : A.State} {sB tB : B.State}
@@ -237,8 +238,8 @@ certified_width_bound = BoundedClock.certified_width_bound
 
 -- Lease mutual exclusion under bounded clock uncertainty (after Gray & Cheriton 1989): when the
 -- intervals of two leases do not overlap, their two-sided guards cannot both pass on samples valid
--- at one physical instant. A `Lease` is non-empty, and a guard that passes means the lease is valid
--- at that instant (`Lease.lease_guard_sound`).
+-- at one physical instant. A `Lease` is non-empty, and a guard that passes on a valid sample means
+-- the lease is valid at that instant (`Lease.lease_guard_sound`).
 pub lease_mutual_exclusion : (l₁ l₂ : Lease) {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
     → (l₁.expiry ≤ l₂.start) ⊎ (l₂.expiry ≤ l₁.start)
     → ValidSample cal₁ a₁ t
@@ -346,10 +347,10 @@ rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- ---- Layer 6: Impossibility and Separation Results ----
 
--- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): no value `v` is
--- the read's result both in a linearizable read-only history and in a linearizable history where a
--- write of `1` returns before the read is invoked. This is not the CAP theorem: nodes, messages,
--- partitions and availability are not modelled.
+-- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): for no value
+-- `v` are both of two fixed histories linearizable, one where a register is only read and the read
+-- returns `v`, and one where a write of `1`, the only write, returns before a read that returns
+-- `v`. This is not the CAP theorem: nodes, messages, partitions and availability are not modeled.
 pub cap_two_history_lemma : (v : ℕ)
     → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
     → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
@@ -364,7 +365,7 @@ lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_abse
 
 -- A monotone predicate that holds of the join of some updates holds of the join of any superset:
 -- the monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
--- coordination are not modelled.
+-- coordination are not modeled.
 pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
     → (xs global : List L.A) → SubBag xs global
