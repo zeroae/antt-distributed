@@ -297,31 +297,21 @@ pub cap_impossibility : (P : PartitionedAvailableProtocol)
     → ⊥
 cap_impossibility = Cap.cap_impossibility
 
--- No exact commit-time expiry check without an observable commit clock. The guard takes no time
--- argument, so the hypothesis asks one Boolean to be both `true` and `false`.
-pub no_exact_expiry_without_clock {ℓ} :
-    {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
-    → t₁ < expiry
-    → expiry ≤ t₂
-    → ((t : ℕ) → (t < expiry → guard s cmd ≡ true) × (expiry ≤ t → guard s cmd ≡ false))
-    → ⊥
-no_exact_expiry_without_clock = Ambiguity.no_exact_expiry_without_clock
-
 -- Absence in a lagging secondary index never certifies absence in primary storage.
 pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)
     → ((H : StoreHistory K V) → LaggingRead H ret_v k none → H ret_v k ≡ none)
     → ⊥
 lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
 
--- The monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013): a monotone
--- predicate that holds of the join of some updates holds of the join of any superset. Programs and
+-- A monotone predicate that holds of the join of some updates holds of the join of any superset: the
+-- monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
 -- coordination are not modelled.
-pub calm_monotone_coordination_free {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
     → (xs global : List L.A) → SubBag xs global
     → P (fold_join {L = L} xs)
     → P (fold_join {L = L} global)
-calm_monotone_coordination_free = Calm.calm_monotone_coordination_free
+monotone_pred_holds_of_larger_fold = Calm.monotone_pred_holds_of_larger_fold
 
 -- Non-monotone conflict refutes monotonicity.
 pub conflict_refutes_monotonicity {ℓ μ} :
