@@ -20,8 +20,7 @@ use distributed.Algebra.Semilattice
 from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
-    AbstractExec, Causal, Eventual, MonotonicReads, ReadYourWrites, Serializable, SnapshotIsolation,
-    StrictSerializable
+    AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
 from distributed.Consistency.History use SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
@@ -226,7 +225,7 @@ linearizability_local = Linearizability.linearizability_local
 
 -- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
 -- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
--- values; `Eventual` is `vis ⊆ ar` alone, and the last two results are field projections.
+-- values.
 pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
 strict_ser_implies_ser = Axiomatic.strict_ser_implies_ser
 
@@ -238,12 +237,6 @@ si_implies_causal = Axiomatic.si_implies_causal
 
 pub causal_implies_mr {ℓ} : {E : AbstractExec {ℓ}} → Causal E → MonotonicReads E
 causal_implies_mr = Axiomatic.causal_implies_mr
-
-pub causal_implies_ryw {ℓ} : {E : AbstractExec {ℓ}} → Causal E → ReadYourWrites E
-causal_implies_ryw = Axiomatic.causal_implies_ryw
-
-pub causal_implies_eventual {ℓ} : {E : AbstractExec {ℓ}} → Causal E → Eventual E
-causal_implies_eventual = Axiomatic.causal_implies_eventual
 
 -- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
 
