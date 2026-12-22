@@ -107,9 +107,10 @@ certified_interval {cal₁ = cal₁} {cal₂ = cal₂} {a₁ = a₁} {a₂ = a�
 -- Width Bound Theorem:
 -- The certified interval width is bounded by `physical_elapsed + 2 * radius₁ + 2 * radius₂`
 -- (factor of 2 covers both unfavorable hardware offset and the symmetric safety margin).
--- It also holds when the submit display underflows, where `lower₁` is 0, and when the times are
--- reversed, where `physical_elapsed` is 0. `certified_width_bound_attained` below shows that the
--- bound is tight.
+-- The bound on `upper₂ - lower₁` also holds when the submit display underflows, where `lower₁` is 0,
+-- and when the times are reversed, where `physical_elapsed` is 0. Reversed times have no commit
+-- instant between them, so there `upper₂ - lower₁` is not the width of a certified interval.
+-- `certified_width_bound_attained` below shows that the bound is tight.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs

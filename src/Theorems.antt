@@ -234,8 +234,9 @@ pub truetime_order_sound :
 truetime_order_sound = BoundedClock.truetime_order_sound
 
 -- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`. The bound is tight:
--- `BoundedClock.certified_width_bound_attained` meets it with equality. It also holds when the
--- submit display underflows and when the times are reversed: `lower` and `elapsed` stop at 0.
+-- `BoundedClock.certified_width_bound_attained` meets it with equality. The inequality also holds
+-- when the submit display underflows and when the times are reversed. Reversed times have no
+-- certified interval, so there `U₂ - L₁` is not the width of one.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
