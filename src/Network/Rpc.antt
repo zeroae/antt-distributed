@@ -52,7 +52,7 @@ pub data RpcOutcome {ℓ} {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s :
   -- 5. Request is dropped before reaching server; state unchanged, client sees timeout.
   request_lost : RpcOutcome spec s op not_executed timeout
 
--- Predicate identifying whether an effect mutated the server via a commit.
+-- `DidCommit eff` holds when the server committed. The commit may leave the state as it was.
 abbrev pub DidCommit {ℓ} : {S Resp : Type ℓ} → ServerEffect S Resp → Type 0
 DidCommit (committed _ _) = Unit
 DidCommit (rejected _) = ⊥

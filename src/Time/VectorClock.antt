@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Vector clocks, pointwise join-semilattice order, and the Fidge-Mattern causality isomorphism.
+-- Vector clocks, their pointwise join-semilattice order, and what the vector clock rules say of
+-- happens-before.
 -- Follows Fidge (1988) and Mattern (1989), "Virtual Time and Global States of Distributed Systems".
 from Prim.Native.Nat use max, suc, ℕ, ◌<◌, ◌≤◌
 from distributed.Time.HappensBefore use
@@ -100,7 +101,7 @@ vc_receive_dom_msg p loc m = (vc_le_trans (vc_join_right loc m) (vc_tick_le p (v
 
 -- Vector clock assignment axioms over an `EventSystem` (Fidge 1988; Mattern 1989). They are assumed
 -- of `V`: this module does not show that clocks built with `vc_tick` and `vc_join` along an
--- execution satisfy them, and `vc_past_complete` is the converse direction of the theorem below.
+-- execution satisfy them, and `vc_past_complete` is what `vc_complete` below rests on.
 pub record VectorClockRules {ℓ} (S : EventSystem {ℓ}) (proc : S.Event → ℕ) (V : S.Event → VC)
     : Type ℓ where
   pub vc_local : (a b : S.Event) → S.local_ord a b → vc_lt (V a) (V b)
@@ -128,18 +129,21 @@ vc_complete {V = V} rules a b lt = elim (rules.vc_past_complete a b (lt.0 _)) [
   | inr hb ↦ hb
 ]
 
--- Fidge-Mattern characterization (1988/1989): `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
--- `VectorClockRules`.
-pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+-- The rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
+-- `VectorClockRules`. The converse direction rests on the assumed rule `vc_past_complete`, so this
+-- is not the Fidge-Mattern theorem, which proves the equivalence of the clocks that processes build
+-- by ticking and joining.
+pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
     → VectorClockRules S proc V
     → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-fidge_mattern_iff rules a b = (vc_sound rules a b, vc_complete rules a b)
+vc_rules_characterize_hb rules a b = (vc_sound rules a b, vc_complete rules a b)
 
--- Concurrency characterization: incomparable vector clocks certify concurrent events.
+-- Incomparable vector clocks of two different events certify that the events are concurrent.
 pub vc_incomparable_concurrent {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
     → VectorClockRules S proc V
-    → (a b : S.Event) → ¬ vc_lt (V a) (V b)
+    → (a b : S.Event) → a ≢ b
+    → ¬ vc_lt (V a) (V b)
     → ¬ vc_lt (V b) (V a)
     → Concurrent S a b
-vc_incomparable_concurrent rules a b n1 n2 =
-    (λ h. n1 (vc_sound rules a b h), λ h. n2 (vc_sound rules b a h))
+vc_incomparable_concurrent rules a b neq n1 n2 =
+    (neq, λ h. n1 (vc_sound rules a b h), λ h. n2 (vc_sound rules b a h))

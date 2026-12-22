@@ -1,6 +1,6 @@
 # `antt-distributed`
 
-Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries with **zero axioms** (`"native-extensions": ["nat"]` only).
+Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries with **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, network calculus, and a two-history lemma from the CAP argument.
 
 Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/solver` in `anthropics/rattle`): a single project file (`antt-project.json`, naming the library `distributed`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
 
@@ -78,92 +78,315 @@ See [`docs/npm-packaging.md`](docs/npm-packaging.md) for the full `1 + 2` `.antt
 Then import directly, e.g.:
 
 ```antt
-from distributed.Transition.IOA use Compatible, Compose, IOA, compose_exec_pasting
-from distributed.Consistency.Axiomatic use AbstractExec, StrictSerializable, ser_implies_si, strict_ser_implies_ser
-from distributed.Algebra.Semilattice use JoinSemilattice, fold_join, sec_convergence
+from distributed.Algebra.Semilattice use JoinSemilattice, fold_join, fold_join_same_elements
+from distributed.Consistency.Axiomatic use
+    AbstractExec, StrictSerializable, ser_implies_si, strict_ser_implies_ser
+from distributed.Transition.IOA use Compatible, IOA, compose, compose_exec_pasting
 ```
+
+To move a project from 0.1, see [Upgrading from 0.1](#upgrading-from-01).
 
 ## Module inventory
 
-Modules are organized into six academic layers, in dependency order. The names follow the literature. Several statements are narrower than the theorems they are named after: [What the theorems say, and what they do not](#what-the-theorems-say-and-what-they-do-not) lists each gap.
+Modules are organized into six layers, in dependency order. A name says what is stated. Where a statement is only a part of a known result, [What the theorems say, and what they do not](#what-the-theorems-say-and-what-they-do-not) says what is missing.
+
+Values and theorems have names in snake case. Apart from the modules, a capitalized name is always a type, a record or a proposition. (A few relations are in snake case too: `le`, `vc_le`, `vc_lt`, and fields of some records.)
 
 ### `Theorems`
 
-Master summary of 35 headline theorems across all six layers, stating each theorem explicitly and linking it to its proof module (mirroring `reals.Theorems` in `anthropics/rattle`).
+The index of the headline theorems of all six layers. Each entry gives the exact statement and the name of its proof (mirroring `reals.Theorems` in `anthropics/rattle`).
 
 ### Layer 1 — `Transition`: Operational Semantics, Composition & Refinement
 
-- `Transition.LTS` — Labeled transition systems (`LTS`), finite executions (`Exec`), reachability (`Reachable`), trace prefix closure (`trace_prefix_closed`), inductive invariants (`invariant_sound`), relative induction (`invariant_strengthen`), and Abadi–Lamport history-variable augmentation (`HistoryLTS`, `history_invariant`). After Keller (1976), Lynch (1996), and Abadi & Lamport (1991).
-- `Transition.Simulation` — Forward simulations in which the simulation itself picks the action map (`ForwardSim`, field `map_act`), execution lifting (`forward_sim_exec`), trace inclusion under that map (`forward_sim_trace`), invariant transfer (`forward_sim_invariant`), reflexivity/transitivity (`sim_id`, `sim_comp`), Abadi–Lamport refinement mappings (`RefinementMap`), and stuttering/erasure refinements (`StutterRefinement`, `stutter_invariant_transfer`). After Lynch & Vaandrager (1995).
-- `Transition.IOA` — Input/Output Automata (`IOA`) with input-enabledness, signature compatibility (`Compatible`), parallel composition (`Compose`), left/right stuttering projections (`project_left_refinement`, `project_right_refinement`), compositional invariant lifting (`compose_invariant_left`, `compose_invariant_right`), and **execution pasting** (`compose_exec_pasting`): executions of the two components over their parts of one action sequence paste into an execution of `Compose A B`. After Lynch & Tuttle (1987, 1989).
-- `Transition.Temporal` — Infinite behaviors (`Behavior`), `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften`, `EventuallyAlways`, stuttering-invariant runs (`StutterRun`), stuttering invariance of safety (`stutter_run_invariant`), `leads_to_trans`, weak and strong fairness over state predicates (`WeakFairness`, `StrongFairness`, `sf_implies_wf`), constructive WF1 refutation (`wf_refutes_forever`), and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). After Lamport (1994) and Manna & Pnueli (1995).
+- `Transition.LTS` — Labeled transition systems (`LTS`), finite executions (`Exec`), reachability (`Reachable`), prefix closure of finite traces (`Trace`, `trace_prefix_closed`), inductive invariants (`InductiveInvariant`, `invariant_sound`), relative induction (`invariant_strengthen`), and Abadi–Lamport history-variable augmentation (`history_lts`, `history_invariant`). After Keller (1976), Lynch (1996), and Abadi & Lamport (1991).
+- `Transition.Simulation` — Forward simulations against an observation of each system's actions (`ForwardSim`, `observe`): each step of the first system is matched by an execution of the second that shows exactly what the step shows, which is nothing or one observation. A simulation gives execution lifting (`forward_sim_exec`), inclusion of observable traces (`ObsTrace`, `forward_sim_trace`), and transfer of reachability and of invariants (`forward_sim_reachable`, `forward_sim_invariant`). Simulations have an identity and compose (`sim_id`, `sim_comp`). There are two special cases. In a refinement map (`RefinementMap`, `refinement_to_sim`) every action is observed and no two actions are merged. In a stutter refinement (`StutterRefinement`, `stutter_to_sim`, `stutter_invariant_transfer`) the type names the projection that erases actions. After Lynch & Vaandrager (1995) and Abadi & Lamport (1991).
+- `Transition.IOA` — Input/output automata (`IOA`) with input-enabledness, signature compatibility (`Compatible`), and parallel composition (`compose`). A composition refines each of its components, where the actions that the component takes part in are observed (`project_left_refinement`, `project_right_refinement`), so an invariant of a component holds in the composition (`compose_invariant_left`, `compose_invariant_right`). **Execution pasting** (`compose_exec_pasting`, in the index as `ioa_exec_pasting`): executions of the two components over their parts of one full action sequence paste into an execution of the composition. After Lynch & Tuttle (1987, 1989).
+- `Transition.Temporal` — Infinite behaviors (`Behavior`) and the operators `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften` and `EventuallyAlways`; `Always` of a state predicate is the predicate at every step (`always_lift_iff`). Stuttering runs (`StutterRun`), stuttering invariance of safety (`stutter_run_invariant`), transitivity of leads-to (`leads_to_trans`), weak and strong fairness of state predicates (`StateWeakFairness`, `StateStrongFairness`, `sf_implies_wf`), a constructive, contrapositive form of WF1 (`wf_refutes_forever`), and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). After Lamport (1994) and Manna & Pnueli (1995).
 
 ### Layer 2 — `Network`: Channels, Failures & Ambiguous RPCs
 
-- `Network.Channel` — Inductive membership (`InList`), single-occurrence removal (`Remove`), element inclusion (`SubBag`, which ignores multiplicity), and four channel models: `FifoChannel`, `ReorderChannel`, `LossyChannel`, and `AsyncChannel` (loss + duplication + reordering, no forgery). Builds a forward simulation for each step of the chain `FifoChannel → ReorderChannel → LossyChannel → AsyncChannel` and their composite (`fifo_refines_reorder`, `reorder_refines_lossy`, `lossy_refines_async`, `fifo_refines_async`), and proves the authenticated no-forgery invariant (`async_no_forgery`). After Lynch (1996) Ch. 14 and Wilcox et al. (Verdi, PLDI 2015).
-- `Network.Crash` — Crash-stop wrapper (`CrashStopLTS`, `crashed_cannot_step`), crash-recovery nodes separating durable and volatile state with monotonic boot incarnations (`RecoveryLTS`, `boot_monotone`), and monotonic fencing storage over an adversarial asynchronous network (`FencedLTS`, `fence_monotone`, `fenced_invariant`, **Monotonic Fencing Exclusion Theorem** `stale_token_excluded`). After Lynch (1996) and Kleppmann (2016).
-- `Network.Rpc` — Request/response semantics separating `ServerEffect` (`committed`, `rejected`, `not_executed`) from `ClientObs` (`ack`, `nack`, `timeout`) across the five canonical network outcomes (`RpcOutcome`). Proves `ack_certifies_commit`, `nack_certifies_unchanged`, `timeout_is_ambiguous`, and `no_client_commit_oracle`: the lost-reply ambiguity of Gray (1978).
+- `Network.Channel` — List membership (`InList`), removal of one occurrence (`Remove`), and element inclusion (`ListSubset`, which does not count how often an element occurs). Four channel models with the actions send, deliver and drop: `fifo_channel`, `reorder_channel`, `lossy_channel`, and `async_channel` (loss, duplication and reordering, no forgery). Each step of the chain `fifo_channel → reorder_channel → lossy_channel → async_channel`, and the whole chain, is a forward simulation where both sides observe every action (`fifo_refines_reorder`, `reorder_refines_lossy`, `lossy_refines_async`, `fifo_refines_async`), so every trace of a channel is a trace of the next one. Given one message, the async channel does not refine the FIFO channel (`async_not_refines_fifo`). When only messages that satisfy a predicate may be sent (`valid_async_channel`), only such messages are ever in the channel (`async_no_forgery`). After Lynch (1996) Ch. 14 and Wilcox et al. (Verdi, PLDI 2015).
+- `Network.Crash` — A crash-stop wrapper (`crash_stop_lts`, `crashed_cannot_step`). Crash-recovery nodes with durable and volatile state, whose boot counter never decreases (`recovery_lts`, `boot_monotone`). Fenced storage over an adversarial asynchronous network (`fenced_lts`): the granted tokens are 1 up to the number issued (`Granted`), and only a granted token can enqueue a write, commit one or become the fence. The fence never decreases (`fence_monotone`). In every reachable state each write in flight carries a granted token, and so does the last write committed (`fenced_invariant`, `fenced_writes_granted`). Nothing is committed before the first grant (`nothing_committed_before_grant`). **Monotonic Fencing Exclusion Theorem** (`stale_token_excluded`): once the fence has reached a token, no write with a smaller token commits again. After Lynch (1996) and Kleppmann (2016).
+- `Network.Rpc` — Request/response semantics that separate the effect on the server (`ServerEffect`: `committed`, `rejected`, `not_executed`) from what the client observes (`ClientObs`: `ack`, `nack`, `timeout`) across five outcomes (`RpcOutcome`). Proves `ack_certifies_commit`, `nack_certifies_unchanged`, `timeout_is_ambiguous`, and `no_client_commit_oracle`: the lost-reply ambiguity of Gray (1978).
 
 ### Layer 3 — `Time`: Logical Time, Physical Uncertainty & Leases
 
-- `Time.HappensBefore` — Abstract event systems (`EventSystem`), transitive happens-before (`HappensBefore`), concurrency (`Concurrent`), Lamport's Clock Condition, **Lamport's Clock Theorem** (`lamport_clock_theorem`), acyclicity/asymmetry (`hb_irreflexive`, `hb_asymmetric`), and Lamport's tie-broken order (`LamportTotal`, `lamport_total_extends_hb`): a strict order that extends happens-before. After Lamport (1978).
-- `Time.VectorClock` — Vector clocks (`VC = ℕ → ℕ`), `vc_tick`, `vc_join`, pointwise partial order and join-semilattice laws (`vc_join_lub`, `vc_join_comm`, `vc_join_assoc`, `vc_join_idem`), strict advance on local ticks and message receipt (`vc_tick_lt`, `vc_receive_dom_local`, `vc_receive_dom_msg`), and the **Fidge–Mattern characterization** `a ≺ b ↔ V(a) < V(b)` (`fidge_mattern_iff`, `vc_incomparable_concurrent`) for any clock assignment that satisfies `VectorClockRules`. After Fidge (1988) and Mattern (1989).
-- `Time.BoundedClock` — Closed physical intervals (`Interval`), TrueTime external consistency ordering (`truetime_order_sound`), drift-bounded local calibrations (`Calibration`, `radius`, `lower`, `upper`, `ValidSample`, `sample_sound`), two-sample commit certification (`certify_commit`, `certify_window`), and the **commit-interval width bound** `upper₂ - lower₁ ≤ (t_obs - t_sub) + 2 r₁ + 2 r₂` (`certified_width_bound`). After Marzullo & Owicki (1983), Corbett et al. (Spanner TrueTime, OSDI 2012), and Kaynar et al. (Timed I/O Automata).
-- `Time.Lease` — Bounded-clock lease guards (`LeaseGuard`, `lease_guard_sound`), the **Gray–Cheriton Lease Mutual Exclusion Theorem** (`lease_mutual_exclusion`), and nondeterministic delayed-deletion TTL semantics (`TtlStep`, `ttl_safe_before_expiry`, `ttl_ambiguous_after_expiry`, `bounded_idempotency_protected`). After Gray & Cheriton (1989).
+- `Time.HappensBefore` — Abstract event systems (`EventSystem`), happens-before (`HappensBefore`), and concurrency of two different events (`Concurrent`, `concurrent_sym`, `concurrent_irrefl`). **Lamport's Clock Theorem** (`lamport_clock_theorem`): the two local clock rules (`LocalClockRules`) imply the clock condition (`ClockCondition`), and under that condition happens-before is irreflexive and asymmetric (`hb_irreflexive`, `hb_asymmetric`). Lamport's tie-broken order (`LamportTotal`) is a strict order (`lamport_total_irrefl`, `lamport_total_trans`), and for a clock that satisfies the clock condition it extends happens-before (`lamport_total_extends_hb`). It relates any two distinct events (`lamport_total_is_total`), for a clock that satisfies the local rules, when any two distinct events of one process are locally ordered. After Lamport (1978).
+- `Time.VectorClock` — Vector clocks (`VC`, which is `ℕ → ℕ`), `vc_tick`, `vc_join`, the pointwise order (`vc_le`, `vc_lt`), the join-semilattice laws (`vc_join_lub`, `vc_join_comm`, `vc_join_assoc`, `vc_join_idem`), and strict advance on a local tick and on the receipt of a message (`vc_tick_lt`, `vc_receive_dom_local`, `vc_receive_dom_msg`). For any clock assignment `V` that satisfies `VectorClockRules`: **soundness**, `a ≺ b` implies `V(a) < V(b)` (`vc_sound`); the equivalence `a ≺ b ↔ V(a) < V(b)`, which rests on the assumed rule `vc_past_complete` (`vc_rules_characterize_hb`); and two different events with incomparable clocks are concurrent (`vc_incomparable_concurrent`). After Fidge (1988) and Mattern (1989).
+- `Time.BoundedClock` — Closed physical intervals (`Interval`), the order of instants in two disjoint intervals, which is the clock step of TrueTime's external consistency (`truetime_order_sound`), drift-bounded local calibrations (`Calibration`, `radius`, `lower`, `upper`, `ValidSample`, `sample_sound`), two-sample commit certification (`certify_commit`, `certify_window`, `certified_interval`), and the **commit-interval width bound** `upper₂ - lower₁ ≤ (t_obs - t_sub) + 2 r₁ + 2 r₂` (`certified_width_bound`). The bound is tight: an example meets it with equality (`certified_width_bound_attained`). After Marzullo & Owicki (1983), Corbett et al. (Spanner TrueTime, OSDI 2012), and Kaynar et al. (Timed I/O Automata).
+- `Time.Lease` — Leases that are never empty (`Lease`, with `start < expiry`) and guards that check both ends of a lease against a bounded clock (`LeaseGuard`). A guard that passes on a valid sample means that the lease is valid at that instant (`lease_guard_sound`, `LeaseValidAt`). **Lease mutual exclusion** (`lease_mutual_exclusion`): when the intervals of two leases do not overlap, both guards cannot pass on samples valid at one instant. Also a model of TTL with delayed deletion (`TtlStep`, `ttl_safe_before_expiry`, `ttl_ambiguous_after_expiry`, `bounded_idempotency_protected`). After Gray & Cheriton (1989).
 
 ### Layer 4 — `Consistency`: Histories, Linearizability & Axiomatic Isolation
 
-- `Consistency.History` — Operation intervals (`OpEvent`), strict real-time precedence (`RealTimeBefore`, `rt_irrefl`, `rt_trans`, `rt_asym`), sequential object specifications (`SeqSpec`), and prefix-closed sequential executions (`SeqExec`, `seq_exec_prefix`). After Herlihy & Wing (1990).
-- `Consistency.Linearizability` — Concurrent histories (`History`), strict total orders (`StrictTotalOrder`), sequential validity (`ObjOrderValid`), sequential consistency (`SeqConsistent`), linearizability by linearization points (`Linearizable`), **`linearizable_implies_sc`**, and a **locality theorem** (`linearizability_local`): per-object witnesses with distinct linearization points compose into a global one. After Lamport (1979) and Herlihy & Wing (1990).
-- `Consistency.Axiomatic` — Abstract executions (`AbstractExec` with `so`, `vis`, `ar`, `rt`, `conflict`) and a machine-checked implication hierarchy between constraints on those relations:
-  `StrictSerializable ⇒ Serializable ⇒ SnapshotIsolation ⇒ Causal`, and from `Causal` each of `ReadYourWrites`, `MonotonicReads` and `Eventual`. `ReadYourWrites ∧ MonotonicReads` does not imply `Eventual`.
+- `Consistency.History` — Operation intervals (`OpEvent`), strict real-time precedence (`RealTimeBefore`, `rt_irrefl`, `rt_trans`, `rt_asym`), program order read off the events (`ProgramBefore`: same process, and the first returned strictly before the second was invoked), sequential object specifications (`SeqSpec`), and prefix-closed sequential executions (`SeqExec`, `seq_exec_prefix`). After Herlihy & Wing (1990).
+- `Consistency.Linearizability` — Concurrent histories (`History`) and two consistency conditions on them. In a history a process has one operation at a time: two operations of one process are the same operation, or one returned strictly before the other was invoked (`History.one_at_a_time`). Herlihy and Wing (1990) call a history well-formed when each process's part of it is sequential; they order invocations and responses in one sequence, and here they have times, so a response and the next invocation of its process need different times. So two operations of one process whose intervals share an instant, if only an endpoint, are the same operation (`same_proc_same_instant_same_op`), and program order relates any two different operations of one process, one way or the other. Both conditions order the operations by an injective numbering with natural numbers, so each operation has finitely many before it. The operations on one object are valid under a numbering (`ObjOrderValid`) when each is a legal step from the initial state, if it is the first, or from the post-state of its immediate predecessor on the object. Sequential consistency (`SeqConsistent`) asks for a numbering that respects program order; linearizability (`Linearizable`) asks for one that respects linearization points inside the operations' intervals. A linearization respects real-time order (`linearizable_respects_rt`), and every linearizable history is sequentially consistent (`linearizable_implies_sc`). Under such a numbering, the operations on an object up to any one of them, taken in order, form a run of the object's specification from its initial state (`obj_order_valid_gives_run`). A **locality theorem** (`locality_with_distinct_points`): per-object witnesses with distinct linearization points (`ObjLinearizable`) compose into a linearization of the whole history, when the objects have distinct numbers below a bound. After Lamport (1979) and Herlihy & Wing (1990).
+- `Consistency.Axiomatic` — Abstract executions (`AbstractExec` with `so`, `vis`, `ar`, `rt`, `conflict`) and a machine-checked hierarchy of implications between constraints on those relations:
+  `StrictSerializable ⇒ Serializable ⇒ SnapshotIsolation ⇒ Causal` (`strict_ser_implies_ser`, `ser_implies_si`, `si_implies_causal`), and from `Causal` each of `ReadYourWrites`, `MonotonicReads` and `VisWithinAr`, which says that visibility lies within arbitration (`causal_implies_ryw`, `causal_implies_mr`, `causal_implies_vis_within_ar`).
   After Burckhardt (2014) and Cerone, Bernardi & Gotsman (CONCUR 2015).
-- `Consistency.Store` — Versioned key-value histories (`StoreHistory`), `StrongRead`, `EventualRead`, `SnapshotPairRead`, `BatchPairRead`, `LaggingRead`, inclusions (`strong_implies_eventual`, `snapshot_implies_batch`, `eventual_implies_lagging`), freshness (`strong_read_observes_committed`), and separation witnesses (`batch_read_fractured_witness`, `lagging_absence_does_not_exclude`).
+- `Consistency.Store` — Versioned key-value histories (`StoreHistory`) and what a read may return: `StrongRead`, `StaleRead` (any version up to the return, with no bound on the staleness), `SnapshotPairRead`, `BatchPairRead`, `LaggingRead`. Inclusions (`strong_implies_stale`, `snapshot_implies_batch`, `stale_implies_lagging`), freshness (`strong_read_observes_committed`), and separation witnesses (`batch_read_fractured_witness`, `lagging_absence_does_not_exclude`).
 
-### Layer 5 — `Algebra`: Coordination-Free State, Ownership, Deduplication & Rate
+### Layer 5 — `Algebra`: Semilattices, Ownership, Deduplication & Rate
 
-- `Algebra.Semilattice` — Bounded join-semilattices (`JoinSemilattice`), induced partial order, list folding (`fold_join`), **join convergence** (`sec_convergence`: two lists with the same elements have the same join, the algebraic core of strong eventual consistency), and inflationary CvRDT execution monotonicity (`CvRdtLTS`, `cvrdt_monotone`). After Shapiro, Preguiça, Baquero & Zawirski (SSS 2011).
-- `Algebra.PCM` — Partial Commutative Monoids (`PCM`), compatibility (`Compat`), frame-preserving updates (`FramePreserving`), exclusive ownership (`ExclPCM`, `excl_no_double_ownership`, `excl_update_fpu`), and escrow / bounded-counter conservation laws (`EscrowState`, `Conserved`, `escrow_local_spend_conserved`, `escrow_settle_conserved`). After Calcagno, O'Hearn & Yang (LICS 2007), O'Neil (1986), and Balegas et al. (EuroSys 2015).
-- `Algebra.Idempotency` — Idempotent operations (`IsIdempotent`, `idempotent_iterate`) and the Verdi-style at-most-once deduplication wrapper (`DedupLTS`, `dedup_seen_monotone`, `dedup_replay_noop`, **At-Most-Once Execution Theorem** `dedup_at_most_once`). After Wilcox et al. (Verdi, PLDI 2015).
-- `Algebra.NetworkCalculus` — Discrete deterministic network calculus: cumulative flows (`Flow`), arrival curves (`HasArrivalCurve`), min-plus service curves (`HasServiceCurve`), **Backlog Bound Theorem** (`backlog_bound`), **Rate-Latency Token-Bucket Backlog Formula** `A(t) - D(t) ≤ b + r * T` (`rate_latency_backlog`), and discrete leaky-bucket state-machine soundness for guarded debits (`bucket_step_preserves`). After Le Boudec & Thiran (2001).
+- `Algebra.Semilattice` — Bounded join-semilattices (`JoinSemilattice`), the induced partial order (`le`), and the join of a list (`fold_join`), which is the least upper bound of its elements (`fold_join_mem`, `fold_join_lub`). Two lists with the same elements, in any order and with any duplication, have the same join (`fold_join_same_elements`): a fact about folds that the convergence argument for state-based CRDTs uses. Replicas of a state-based CRDT (`cvrdt_lts`), whose state never moves down the order (`cvrdt_monotone`). After Shapiro, Preguiça, Baquero & Zawirski (SSS 2011).
+- `Algebra.PCM` — Partial commutative monoids (`PCM`), compatibility (`Compat`), frame-preserving updates (`FramePreserving`), exclusive ownership (`excl_pcm`, `excl_no_double_ownership`, `excl_update_fpu`), and escrow / bounded-counter conservation laws (`EscrowState`, `Conserved`, `escrow_local_spend_conserved`, `escrow_settle_conserved`). After Calcagno, O'Hearn & Yang (LICS 2007), O'Neil (1986), and Balegas et al. (EuroSys 2015).
+- `Algebra.Idempotency` — Idempotent operations (`IsIdempotent`, `idempotent_iterate`) and a deduplication wrapper in the style of Verdi (`dedup_lts`, `dedup_seen_monotone`, `dedup_replay_noop`). **At-Most-Once Execution Theorem** (`dedup_at_most_once`): in any execution each request identifier takes effect at most once. `count_effects` counts the effects, and a user module can unfold it to compute the count of a concrete execution. After Wilcox et al. (Verdi, PLDI 2015).
+- `Algebra.NetworkCalculus` — Discrete deterministic network calculus: cumulative flows (`Flow`), arrival curves (`HasArrivalCurve`), min-plus service curves (`HasServiceCurve`), **Backlog Bound Theorem** (`backlog_bound`), and the **Rate-Latency Token-Bucket Backlog Formula** `A(t) - D(t) ≤ b + r * T` (`rate_latency_backlog`). A discrete token bucket (`bucket_step`) spends a cost that the refilled tokens cover (`bucket_step_covered`) and refuses one that they do not (`bucket_step_refused`); every step preserves its invariant (`BucketInv`, `bucket_step_preserves`). After Le Boudec & Thiran (2001).
 
-### Layer 6 — `Impossibility`: Lower Bounds & Separation Theorems
+### Layer 6 — `Impossibility`: Impossibility & Separation Results
 
-- `Impossibility.Cap` — The two-history core of the **CAP** argument (`cap_impossibility`): a read of an atomic register that returns the same value alone and after a completed `write 1` cannot be linearizable in both histories. The library does not model nodes, messages, partitions or availability. After Gilbert & Lynch (SIGACT News 2002).
-- `Impossibility.Ambiguity` — Observability limits: `timeout_oracle_impossible` (`no_client_commit_oracle` under another name), `no_exact_expiry_without_clock` (a guard that takes no time argument cannot answer differently before and after an expiry), and `lagging_read_cannot_certify_absence`.
-- `Impossibility.Calm` — The monotone half of the **CALM** intuition: a monotone predicate that holds of the join of some updates holds of the join of any superset (`calm_monotone_coordination_free`), and a predicate with a conflict witness is not monotone (`conflict_refutes_monotonicity`, `concurrent_overspend_witness`). After Hellerstein / Ameloot, Neven & Van den Bussche (JACM 2013).
+- `Impossibility.Cap` — The sequential specification of an atomic register (`atomic_reg_spec`). In a linearizable history of registers a read returns the initial value or the value of a write on the same register that is numbered before it (`linearizable_read_returns_initial_or_written`). The two-history lemma at the core of the **CAP** argument (`cap_two_history_lemma`): for no value `v` are both of two histories linearizable, one where a register is only read and the read returns `v` (`read_only_history`), and one where a write of 1 returns before a read that returns `v` (`write_then_read_history`). After Gilbert & Lynch (SIGACT News 2002).
+- `Impossibility.Ambiguity` — A lagging read that returns `none` does not certify that the store holds nothing for the key (`lagging_read_cannot_certify_absence`).
+- `Impossibility.Calm` — The monotone half of the **CALM** intuition: a monotone predicate (`MonotonePred`) that holds of the join of some updates holds of the join of any list with at least the same elements (`monotone_pred_holds_of_larger_fold`), and a predicate with a conflict witness (`NonMonotoneConflict`) is not monotone (`conflict_refutes_monotonicity`). After Hellerstein / Ameloot, Neven & Van den Bussche (JACM 2013).
 
 ## What the theorems say, and what they do not
 
-Every statement below is checked. What is listed is the distance between a statement and the theorem it is named after. Version 0.2.0 is planned to close these gaps; until then, build on the statements, not the names.
+Every theorem here is checked. What is listed is the distance that remains between a statement and the known result it comes from. Each item has an issue.
 
-- **Refinement (`ForwardSim`, `fifo_refines_async`).** A `ForwardSim M₁ M₂` chooses its own `map_act`, so its type says only that `M₂` can follow `M₁` under some map. With a map that erases every action, any system simulates into any other that has an initial state, and `ForwardSim (AsyncChannel M) (FifoChannel M)` is inhabited too. The channel simulations use the identity map, but they are shut definitions, so a consumer cannot use that fact.
-- **Execution pasting (`compose_exec_pasting`, `ioa_trace_pasting`).** It pastes executions over one full action sequence of the composition, internal actions included and already interleaved. Lynch and Tuttle's theorem is about external traces: nothing here hides internal actions (`is_external` is unused), and the proof does not use `Compatible`.
-- **Fairness (`WeakFairness`, `StrongFairness`).** `En` and `Taken` are predicates on states. Nothing ties them to an `LTS` or says that an action occurred.
-- **Fencing (`FencedLTS`).** Token 0 counts as issued from the start, so a write with token 0 can commit before any `grant_token`.
-- **Timeout ambiguity (`no_client_commit_oracle`, `timeout_oracle_impossible`).** A one-step indistinguishability argument: a lost reply and a lost request look the same to the client. The knowledge-theoretic results of Halpern & Moses (1990) are not formalized.
-- **Lamport's order (`LamportTotal`).** Irreflexive, transitive, and an extension of happens-before. It is total only when clock value and process id together tell events apart, which is neither assumed nor proved. `Concurrent a a` holds for every event that does not precede itself.
-- **Fidge–Mattern (`fidge_mattern_iff`).** `VectorClockRules` assumes both directions: `vc_local` and `vc_msg` give `a ≺ b → V(a) < V(b)`, and the field `vc_past_complete` is the converse. The library does not show that clocks built with `vc_tick` and `vc_join` over an execution satisfy the rules.
-- **Width bound (`certified_width_bound`).** An upper bound; no example shows it is attained. Its hypothesis `radius cal₁ a₁ ≤ display cal₁ a₁` is not needed.
-- **Leases (`Lease`, `LeaseGuard`).** `non_empty` is `start ≤ expiry`, which admits the empty lease `[t, t)`. `LeaseGuard` checks the expiry only, not the start.
-- **Linearizability and sequential consistency (`Linearizable`, `SeqConsistent`).** The index type may be infinite and the order need not have a first event. `ObjOrderValid` constrains the first event and adjacent pairs only, so over an order that descends forever a read may return a value nobody wrote. A history supplies its own `prog_ord`, which is not derived from `proc`: one that leaves it empty puts no per-process constraint on `SeqConsistent`.
-- **Locality (`linearizability_local`).** It needs `ObjLinearizable` for each object, which demands distinct linearization points for distinct events (`pt_distinct`). A linearizable one-object history whose operations must share an instant has no such witness, so the theorem covers fewer histories than Herlihy and Wing's.
-- **Axiomatic models (`AbstractExec`).** An abstract execution has relations and no operations or return values, so each model is a constraint on `so`, `vis`, `ar` and `rt`. `Eventual` is `vis ⊆ ar` alone: it says nothing about convergence or about every write becoming visible. `causal_implies_eventual` and `causal_implies_ryw` are field projections.
-- **Stores (`EventualRead`).** A read may return any version at or before its return time, forever. Nothing bounds the staleness.
-- **Join convergence (`sec_convergence`).** A fact about folding lists. It is not stated about executions of `CvRdtLTS`.
-- **Token bucket (`bucket_step`).** Subtraction stops at 0: a debit above the available tokens books its whole cost in `spent`. `bucket_step_preserves` covers guarded debits only.
-- **CAP (`cap_impossibility`).** `PartitionedAvailableProtocol` is two numbers and an assumed equality between them. That a partitioned node cannot tell the two runs apart is the assumption, not a result.
-- **Expiry (`no_exact_expiry_without_clock`).** The guard takes no time argument, so the hypothesis asks one Boolean to be both `true` and `false`.
-- **CALM (`calm_monotone_coordination_free`).** There is no model of a distributed program or of coordination. `concurrent_overspend_witness` is the arithmetic fact `6 ≤ 10`, `6 ≤ 10`, `¬ (12 ≤ 10)`.
-- **Shut definitions.** `certified_interval`, `count_effects`, `sim_id`, `sim_comp` and the channel simulations cannot be unfolded outside their modules and export no equations. A consumer can name them and use the lemmas about them, but cannot compute with them.
-- **Negative controls.** Each shows that the checker refuses one wrong proof of a false claim, not that the claim has no proof.
+- **CAP** ([#3](https://github.com/zeroae/antt-distributed/issues/3)). `cap_two_history_lemma` speaks of two fixed histories. Nodes, messages, partitions and availability are not modeled, and nothing says that a partitioned node returns the same value in both histories. It is not the CAP theorem.
+- **Vector clocks** ([#4](https://github.com/zeroae/antt-distributed/issues/4)). `VectorClockRules` is assumed of a clock assignment, and its rule `vc_past_complete` carries the direction from clocks to happens-before. The library does not show that clocks built with `vc_tick` and `vc_join` along an execution satisfy the rules.
+- **Pasting of automata** ([#5](https://github.com/zeroae/antt-distributed/issues/5)). `compose_exec_pasting` is about one full action sequence of the composition, internal actions included and already interleaved. Lynch and Tuttle's theorem is about external traces. Nothing here hides internal actions (`is_external` is unused), and no proof uses the fields of `Compatible`.
+- **Fairness** ([#6](https://github.com/zeroae/antt-distributed/issues/6)). `StateWeakFairness` and `StateStrongFairness` are conditions on two state predicates. Nothing ties them to an `LTS` or says that an action occurred.
+- **Locality** ([#7](https://github.com/zeroae/antt-distributed/issues/7)). `locality_with_distinct_points` asks for distinct linearization points for distinct operations on one object, and for distinct object numbers below a bound. Operations on one object that must share an instant have no such witness, so the theorem covers fewer histories than Herlihy and Wing's. The converse is not stated.
+- **Convergence and monotonicity** ([#8](https://github.com/zeroae/antt-distributed/issues/8)). `fold_join_same_elements` and `monotone_pred_holds_of_larger_fold` are facts about folds of lists. They are not stated about executions of `cvrdt_lts`, and there is no model of a distributed program or of coordination.
+- **Width bound** ([#9](https://github.com/zeroae/antt-distributed/issues/9)). `certified_width_bound` has a hypothesis that it does not need: `radius cal₁ a₁ ≤ display cal₁ a₁`.
+- **Pending operations** ([#20](https://github.com/zeroae/antt-distributed/issues/20)). Every operation of a `History` has a response and a return time. An operation that was invoked and has not returned, because its process crashed or the history ends first, cannot be written down. Herlihy and Wing allow it: there, a history is linearizable when some of its pending operations can be given responses, the others dropped, and the completed history linearized. Here a write that never returned, but whose value a later read returns, must be given an invented response and return time, or left out.
+
+Two facts stand, and no issue changes them:
+
+- **Axiomatic models.** An `AbstractExec` has relations and no operations or return values, so each model is a constraint on the relations, not on what a client observes.
+- **Negative controls.** Each shows that the checker refuses one wrong proof of a false claim, not that the claim has no proof. The header of a control names the library theorem that refutes its claim, or says that there is none.
+
+## Upgrading from 0.1
+
+Version 0.2.0 changes names and definitions. The tables list, module by module, every name that was renamed, removed or changed. They hold for 0.1.0 and 0.1.1, which have the same names. An empty last column means a plain rename.
+
+- A name such as `Lease.non_empty` is a field of the record before the dot.
+- "Changed" means that the name is the same and something else is not: what it states, what it takes, what it computes, or whether a module of yours can unfold it.
+- A theorem that only follows a definition in the tables is not listed if you call it as before.
+- The tables do not list universe levels. If you write them, compare them with the new declaration: `npx -y @zeroae/antt print <file> <name>` prints it, with the levels in braces after the name. `ForwardSim`, `sim_id`, `sim_comp` and the `forward_sim_…` theorems take the level of the observations, `ο`, as well, right after the levels of the systems. `Linearizable`, `SeqConsistent`, `ObjOrderValid`, `linearizable_implies_sc` and `linearizable_respects_rt` no longer take the level of an order, and `obj_order_valid_congr` no longer takes two. `ForwardSim` is now in `Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂ ⊔ ο ⊔ (μ + 1))`, and `History`, `Linearizable`, `SeqConsistent` and `ObjOrderValid` are now in `Type ℓ`.
+
+### `Transition.LTS`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `HistoryLTS` | `history_lts` | |
+
+### `Transition.Simulation`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `ForwardSim` | Changed | Give the observation of each system's actions, `obs₁` and `obs₂`, after the two systems. `some` observes every action. |
+| `ForwardSim.map_act` | Removed | Return the matching actions of the second system from `sim_step`. |
+| `ForwardSim.sim_step` | Changed | Return the list of actions first, and before the relation a proof that they show what the step shows. |
+| `forward_sim_exec` | Changed | It returns the list of actions first, and before the relation a proof that both executions show the same. |
+| `forward_sim_trace` | Changed | It takes and gives an `ObsTrace`, not a `Trace`. For `t : Trace M₁ xs`, give `(xs, t, refl)`, which shows `observe obs₁ xs`; where `obs₁` is `some`, `(xs, t, filter_map-some xs)` (from `std.List`) shows `xs` itself. Where `obs₂` is `some`, a result `r` gives back a `Trace M₂`: `subst (Trace M₂) (sym (filter_map-some r.0) ∙ r.2) r.1`. |
+| `RefinementMap` | Changed | Give the map of actions, `act`, after the two systems, and a proof `act_inj` that it is injective. |
+| `RefinementMap.map_act` | Removed | Give `act`. If the map erases or merges actions, use `StutterRefinement`; if it makes several actions of one, use `ForwardSim`. |
+| `RefinementMap.ref_step` | Changed | Give one step labeled `act a`, not an execution. |
+| `refinement_to_sim` | Changed | Call it as before. Its type now says that every action is observed. |
+| `StutterRefinement` | Changed | Give the projection, `project`, after the two systems. |
+| `StutterRefinement.project` | Removed | It is a parameter of the type. |
+| `stutter_to_refinement` | `stutter_to_sim` | It gives the simulation itself: drop `refinement_to_sim` around it. |
+| `stutter_act` | Removed | Write `observe project [ a ]` for one action, and `observe project xs` for a list. Where `project a` is `none` or `some b`, it computes under a line `unfolding filter_map` (from `std.List`). Where `project a` is unknown, the old proof by `refl` is refused: split on `project a` first. |
+| `sim_id` | Changed | Give the observation after the system. |
+| `sim_comp` | Changed | Call it as before. Both simulations must observe the middle system in the same way. |
+
+### `Transition.IOA`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `Compose` | `compose` | |
+| `project_left_refinement` | Changed | Call it as before. Its type names the projection, `restrict_act A`. |
+| `project_right_refinement` | Changed | Call it as before. Its type names the projection, `restrict_act B`. |
+
+### `Transition.Temporal`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `WeakFairness` | `StateWeakFairness` | |
+| `StrongFairness` | `StateStrongFairness` | |
+| `always_lift_iff` | Changed | It states both directions, and takes `P` and `σ` explicitly. `(always_lift_iff P σ).0` is the old statement. |
+
+### `Network.Channel`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `FifoChannel` | `fifo_channel` | |
+| `ReorderChannel` | `reorder_channel` | |
+| `LossyChannel` | `lossy_channel` | |
+| `AsyncChannel` | `async_channel` | |
+| `ValidAsyncChannel` | `valid_async_channel` | |
+| `SubBag` | `ListSubset` | |
+| `remove_subbag` | `remove_list_subset` | |
+| `fifo_refines_reorder`, `reorder_refines_lossy`, `lossy_refines_async`, `fifo_refines_async` | Changed | Call them as before. Their types say that both sides observe every action (`some`). |
+
+### `Network.Crash`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `CrashStopLTS` | `crash_stop_lts` | |
+| `RecoveryLTS` | `recovery_lts` | |
+| `FencedLTS` | `fenced_lts` | |
+| `FencedStep` | Changed | Token 0 is never granted, so a run from an initial state needs a `grant_token` before its first write or `install_fence`. |
+| `f_enqueue` | Changed | Give `Granted s tok`, the pair of `1 ≤ tok` and `tok ≤ s.issued`, in place of the second alone. |
+| `f_commit` | Changed | Give `Granted s tok` as the second argument, before `s.fence ≤ tok`. |
+| `f_install` | Changed | Give `Granted s tok` in place of `tok ≤ s.issued`. |
+| `FencedInv.pool_bounded` | `FencedInv.pool_granted` | It gives `Granted s tok`. The second part is the old bound. |
+
+### `Time.HappensBefore`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `Concurrent` | Changed | Give a proof that the two events differ as the first part. The two old parts are now `.1` and `.2`. |
+
+### `Time.VectorClock`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `fidge_mattern_iff` | `vc_rules_characterize_hb` | |
+| `vc_incomparable_concurrent` | Changed | Give a proof that the two events differ, before the two proofs about the clocks. |
+
+### `Time.BoundedClock`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `certified_interval` | Changed | Nothing. A line `unfolding certified_interval` in your module now computes its ends. |
+
+### `Time.Lease`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `Lease.non_empty` | Changed | Prove `start < expiry`, not `start ≤ expiry`. There is no empty lease. |
+| `LeaseGuard` | Changed | Give a pair: `l.start ≤ lower cal age`, and the old guard. |
+| `lease_guard_sound` | Changed | Give the lease as the first argument. It concludes `LeaseValidAt l t`, whose second part is the old conclusion. |
+| `lease_mutual_exclusion` | Changed | Put `inl` before the old proof of order, since either lease may come first. Both guards are now whole pairs: the first also needs `l₁.start ≤ lower cal₁ a₁`, and the second also needs `upper cal₂ a₂ < l₂.expiry`. |
+
+### `Consistency.Linearizability`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `History` | Changed | Give a second field, `one_at_a_time`. For any two operations and a proof that their process numbers are equal, return `inl h`, where `h` proves that they are the same operation; `inr (inl h)`, where `h` proves that the first returned strictly before the second was invoked; or `inr (inr h)`, where `h` proves that the second returned strictly before the first was invoked. If their process numbers differ, refute the given proof. A history is refused if a process has two operations at once, or two that share only an endpoint, such as `[0, 1]` and `[1, 2]`: give the operations of one process disjoint intervals, and concurrent operations different process numbers. If you move an endpoint for this, check the operations of the other processes: two that were concurrent may now be ordered, and the history may no longer be linearizable. In 0.1 no definition or theorem read the process numbers. |
+| `History.prog_ord`, `History.prog_real_time` | Removed | Drop both fields. Program order is `ProgramBefore`, read off the events. It relates one operation to another exactly when they are of one process and the first returned strictly before the second was invoked, so in a history it relates any two different operations of one process, one way or the other. In 0.1 a `prog_ord` could leave out such a pair, or relate operations of two processes. |
+| `StrictTotalOrder` | Removed | An order of operations is now an injective numbering, `num : I → ℕ`. |
+| `SeqConsistent`, `Linearizable` | Changed | Every operation has finitely many before it, and its pre-state is the initial state or the post-state of its immediate predecessor on the object, so some histories that 0.1 accepted are refused. Others can no longer be written: those where a process has two operations at once (see `History` above). `Linearizable` accepts no history that it refused in 0.1. Neither does `SeqConsistent`, unless the history's `prog_ord` related operations of two processes: a history is no longer held to that part of the order. |
+| `ObjOrderValid` | Changed | Give a numbering in place of an order. |
+| `ObjOrderValid.init_first`, `ObjOrderValid.adjacent_chain` | `ObjOrderValid.pre_source` | Say for each operation on the object where its pre-state comes from: the initial state, if it is the first, or the post-state of its immediate predecessor, which you name. |
+| `SeqConsistent.ord`, `SeqConsistent.is_total` | `SeqConsistent.num`, `SeqConsistent.num_inj` | Give a numbering, and a proof that it is injective. |
+| `SeqConsistent.respects_prog` | Changed | It is about `ProgramBefore`, not about an order that the history supplies, and it concludes `num i < num j`. |
+| `Linearizable.ord`, `Linearizable.is_total` | `Linearizable.num`, `Linearizable.num_inj` | Give a numbering, and a proof that it is injective. |
+| `Linearizable.respects_pt` | Changed | It concludes `num i < num j`. |
+| `SeqConsistent.valid_obj`, `Linearizable.valid_obj`, `ObjLinearizable.valid` | Changed | They give `ObjOrderValid` for a numbering. In `ObjLinearizable` the numbering is `pt`. |
+| `ObjLinearizable.pt_distinct` | Changed | Prove that equal points give equal operations, not that distinct operations have distinct points. |
+| `linearizable_respects_rt` | Changed | It concludes `L.num i < L.num j`. |
+| `obj_order_valid_congr` | Changed | It relates two numberings, not two orders. |
+| `linearizability_local` | `locality_with_distinct_points` | Give after `oid` a bound, and a proof that every object's number is below it. |
+
+### `Consistency.Axiomatic`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `Eventual` | `VisWithinAr` | |
+| `Causal.eventual`, `SnapshotIsolation.eventual`, `Serializable.eventual`, `StrictSerializable.eventual` | `Causal.vis_in_ar`, `SnapshotIsolation.vis_in_ar`, `Serializable.vis_in_ar`, `StrictSerializable.vis_in_ar` | |
+| `causal_implies_eventual` | `causal_implies_vis_within_ar` | |
+| `eventual_vis_irrefl` | `vis_within_ar_irrefl` | |
+| `eventual_vis_asym` | `vis_within_ar_asym` | |
+
+### `Consistency.Store`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `EventualRead` | `StaleRead` | |
+| `strong_implies_eventual` | `strong_implies_stale` | |
+| `eventual_implies_lagging` | `stale_implies_lagging` | |
+
+### `Algebra.Semilattice`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `CvRdtLTS` | `cvrdt_lts` | |
+| `fold_join_subbag` | `fold_join_list_subset` | |
+| `sec_convergence` | `fold_join_same_elements` | |
+
+### `Algebra.PCM`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `ExclPCM` | `excl_pcm` | |
+
+### `Algebra.Idempotency`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `DedupLTS` | `dedup_lts` | |
+| `count_effects` | Changed | Nothing. A line `unfolding count_effects` in your module now opens its definition. |
+
+### `Algebra.NetworkCalculus`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `bucket_step` | Changed | A cost above the refilled tokens is refused and spends nothing. In 0.1 it was spent whole. |
+| `bucket_step_preserves` | Changed | Drop the last argument. It holds for every cost. |
+
+### `Impossibility.Cap`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `AtomicRegSpec` | `atomic_reg_spec` | |
+| `partitioned_history` | `write_then_read_history` | |
+| `PartitionedAvailableProtocol` | Removed | It was two numbers and an assumed equality between them. Use one number. |
+| `cap_impossibility` | `cap_two_history_lemma` | Give the value of the read in place of the record. |
+
+### `Impossibility.Ambiguity`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `timeout_oracle_impossible` | Removed | Use `no_client_commit_oracle` from `Network.Rpc`, which has the same statement. |
+| `no_exact_expiry_without_clock` | Removed | Nothing replaces it: its guard took no time, so it asked one Boolean to be both `true` and `false`. |
+
+### `Impossibility.Calm`
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `calm_monotone_coordination_free` | `monotone_pred_holds_of_larger_fold` | |
+| `concurrent_overspend_witness` | Removed | Nothing replaces it: it was arithmetic about 6 and 10, tied to no definition. |
+
+### `Theorems`
+
+An index entry whose statement changed is not listed again here: it changed as its proof did in the tables above.
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `ioa_trace_pasting` | `ioa_exec_pasting` | |
+| `fidge_mattern_iff` | `vc_rules_characterize_hb` | |
+| `linearizability_local` | `locality_with_distinct_points` | See `Consistency.Linearizability`. |
+| `sec_convergence` | `fold_join_same_elements` | |
+| `calm_monotone_coordination_free` | `monotone_pred_holds_of_larger_fold` | |
+| `cap_impossibility` | `cap_two_history_lemma` | See `Impossibility.Cap`. |
+| `causal_implies_eventual` | Removed | Use `causal_implies_vis_within_ar` from `Consistency.Axiomatic`. |
+| `causal_implies_ryw` | Removed | Use it from `Consistency.Axiomatic`. |
+| `no_exact_expiry_without_clock` | Removed | See `Impossibility.Ambiguity`. |
+
+### Examples and negative controls
+
+These are in the repository, not in the npm package.
+
+| 0.1 | 0.2 | What to do |
+|---|---|---|
+| `GCounterLat` | `gcounter_lat` | |
+| `gcounter_sec_convergence` | `gcounter_fold_join_same_elements` | |
+| `gcounter_threshold_coordination_free` | `gcounter_threshold_holds_of_larger_fold` | |
+| `stale_local_read_refutes_linearizability` | `stale_read_after_write_is_not_linearizable` | Drop the first argument: the example now proves it. |
+| `concrete_lease_exclusive` | Changed | Both guards are now whole pairs, as for `lease_mutual_exclusion`. |
+| `bad_cap` | Changed | It claims that the read after the write returns 0. |
+| `FalseEventualSer` | `FalseVisWithinArSer` | The module and its file. |
+| `bad_eventual_is_ser` | `bad_vis_within_ar_is_ser` | |
 
 ## Worked examples (`examples/`)
 
-- `examples/src/GCounter.antt` — Grow-only counter CvRDT: join convergence and a monotone threshold predicate.
-- `examples/src/FencedDedup.antt` — Instantiates at-most-once deduplication, monotonic leader fencing, and escrow conservation, as three separate lemmas (no single execution joins them).
-- `examples/src/TrueTimeCert.antt` — Concrete 200 ppm clock certification width bound, lease handover mutual exclusion, and rate-latency backlog bound.
-- `examples/src/RegisterCap.antt` — Positive linearizability proof of an atomic register trace alongside an instance of the two-history CAP argument.
+- `examples/src/GCounter.antt` — Grow-only counter CvRDT: two lists with the same counter states have the same join, and "entry `p` is at least `k`" is a monotone predicate.
+- `examples/src/FencedDedup.antt` — A deduplicated run where a repeated debit changes nothing, a fenced run that starts with a grant and refuses the old owner's write after a takeover, and escrow conservation, as three separate parts (no single execution joins them).
+- `examples/src/TrueTimeCert.antt` — A 200 ppm clock: the width bound on concrete numbers, the computed ends of a certified interval, a lease guard that passes, mutual exclusion of two leases that meet, and a rate-latency backlog bound.
+- `examples/src/RegisterCap.antt` — Two register histories that are linearizable; one with a stale read after a completed write, which is not, by the two-history lemma; a process that reads its own write under sequential consistency; and a write and a stale read of one process that no history holds together, since their intervals share an instant.
 
 ## Not yet
 

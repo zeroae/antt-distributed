@@ -48,7 +48,7 @@ abbrev pub to_lts {ℓ κ} : {Act : Type κ} → IOA {ℓ, κ} Act → LTS {ℓ,
 to_lts {Act = Act} A = record { State = A.State; Action = Act; Init = A.Init; Step = A.Step }
 
 -- Signature compatibility (Lynch & Tuttle 1989): no shared outputs, and internal actions are private.
--- `Compose` takes it as an argument; no proof in this module uses its fields.
+-- `compose` takes it as an argument; no proof in this module uses its fields.
 pub record Compatible {ℓ₁ ℓ₂ κ} {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act)
     : Type κ where
   pub no_shared_output : (a : Act) → A.role a ≡ output → B.role a ≢ output
@@ -70,11 +70,11 @@ compose_role _ internal = internal
 abbrev pub CompStep {ℓ κ} : {Act : Type κ} (A : IOA {ℓ, κ} Act) → A.State → Act → A.State → Type ℓ
 CompStep A s a t = cond (participates (A.role a)) (A.Step s a t) (s ≡ t)
 
--- Parallel composition `Compose A B` of two compatible I/O automata (Lynch & Tuttle 1989).
-abbrev pub Compose {ℓ₁ ℓ₂ κ} : {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act)
+-- Parallel composition `compose A B` of two compatible I/O automata (Lynch & Tuttle 1989).
+abbrev pub compose {ℓ₁ ℓ₂ κ} : {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act)
     → Compatible A B
     → IOA {ℓ₁ ⊔ ℓ₂, κ} Act
-Compose {Act = Act} A B C = record {
+compose {Act = Act} A B C = record {
   State = A.State × B.State;
   Init = λ p. A.Init p.0 × B.Init p.1;
   Step = λ p a q.
@@ -170,13 +170,13 @@ restrict_trace A [] = []
 restrict_trace A (a ∷ tr) =
     cond (participates (A.role a)) (a ∷ restrict_trace A tr) (restrict_trace A tr)
 
--- Left projection: `Compose A B` refines `A` under stuttering erasure of B-only actions.
+-- Left projection: `compose A B` refines `A`, where exactly the actions that `A` takes part in are
+-- observed (`restrict_act A`) and the others leave the state of `A` as it is.
 pub project_left_refinement {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
-    → StutterRefinement (to_lts (Compose A B C)) (to_lts A)
+    → StutterRefinement (to_lts (compose A B C)) (to_lts A) (restrict_act A)
 project_left_refinement {Act = Act} A B C = record {
   ref = λ p. p.0;
-  project = restrict_act A;
   ref_init = λ p hi. hi.0;
   ref_step = λ p q a h. go (participates (A.role a)) h.1;
 }
@@ -188,13 +188,13 @@ project_left_refinement {Act = Act} A B C = record {
     go true st = st
     go false eq = eq
 
--- Right projection: `Compose A B` refines `B` under stuttering erasure of A-only actions.
+-- Right projection: `compose A B` refines `B`, where exactly the actions that `B` takes part in are
+-- observed (`restrict_act B`) and the others leave the state of `B` as it is.
 pub project_right_refinement {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
-    → StutterRefinement (to_lts (Compose A B C)) (to_lts B)
+    → StutterRefinement (to_lts (compose A B C)) (to_lts B) (restrict_act B)
 project_right_refinement {Act = Act} A B C = record {
   ref = λ p. p.1;
-  project = restrict_act B;
   ref_init = λ p hi. hi.1;
   ref_step = λ p q a h. go (participates (B.role a)) h.2;
 }
@@ -206,12 +206,13 @@ project_right_refinement {Act = Act} A B C = record {
     go true st = st
     go false eq = eq
 
--- Compositional invariant lifting: any invariant of `A` holds on all reachable states of `Compose A B`.
+-- Compositional invariant lifting: any invariant of `A` holds on all reachable states of
+-- `compose A B`.
 pub compose_invariant_left {ℓ₁ ℓ₂ κ μ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
     {P : A.State → Type μ}
     → ((s : A.State) → Reachable (to_lts A) s → P s)
-    → (p : (Compose A B C).State) → Reachable (to_lts (Compose A B C)) p
+    → (p : (compose A B C).State) → Reachable (to_lts (compose A B C)) p
     → P p.0
 unfolding project_left_refinement
 compose_invariant_left A B C invA = stutter_invariant_transfer (project_left_refinement A B C) invA
@@ -221,13 +222,13 @@ pub compose_invariant_right {ℓ₁ ℓ₂ κ μ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
     {P : B.State → Type μ}
     → ((s : B.State) → Reachable (to_lts B) s → P s)
-    → (p : (Compose A B C).State) → Reachable (to_lts (Compose A B C)) p
+    → (p : (compose A B C).State) → Reachable (to_lts (compose A B C)) p
     → P p.1
 unfolding project_right_refinement
 compose_invariant_right A B C invB =
     stutter_invariant_transfer (project_right_refinement A B C) invB
 
--- Predicate that every action in a trace belongs to at least one component of `Compose A B`.
+-- Predicate that every action in a trace belongs to at least one component of `compose A B`.
 abbrev pub AllActive {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) → List Act → Type 0
 AllActive A B [] = Unit
@@ -248,7 +249,7 @@ peel_component X s t a rest false eb ex =
 
 -- Execution pasting (after Lynch & Tuttle): given one action sequence `tr` of the composition,
 -- internal actions included, executions of `A` and `B` over their restrictions of `tr` paste into an
--- execution of `Compose A B` over `tr`. This is not the theorem about external traces, in which
+-- execution of `compose A B` over `tr`. This is not the theorem about external traces, in which
 -- internal actions are hidden and the interleaving has to be found.
 pub compose_exec_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
@@ -256,13 +257,13 @@ pub compose_exec_pasting {ℓ₁ ℓ₂ κ} :
     → AllActive A B tr
     → Exec (to_lts A) sA (restrict_trace A tr) tA
     → Exec (to_lts B) sB (restrict_trace B tr) tB
-    → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
+    → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
 unfolding restrict_trace
 compose_exec_pasting A B C [] {sA} {tA} {sB} {tB} _ exA exB =
     let eqA : sA ≡ tA = exec_nil_eq exA in
     let eqB : sB ≡ tB = exec_nil_eq exB in
-    subst (λ x. Exec (to_lts (Compose A B C)) (sA, sB) [] (x, tB)) eqA
-      (subst (λ y. Exec (to_lts (Compose A B C)) (sA, sB) [] (sA, y)) eqB nil)
+    subst (λ x. Exec (to_lts (compose A B C)) (sA, sB) [] (x, tB)) eqA
+      (subst (λ y. Exec (to_lts (compose A B C)) (sA, sB) [] (sA, y)) eqB nil)
 compose_exec_pasting A B C (a ∷ rest) {sA} {tA} {sB} {tB} act exA exB =
     let pA = peel_component A sA tA a rest (participates (A.role a)) refl exA in
     let pB = peel_component B sB tB a rest (participates (B.role a)) refl exB in

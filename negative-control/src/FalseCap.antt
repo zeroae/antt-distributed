@@ -1,10 +1,15 @@
 -- expect: reject [TypeMismatch] bad_cap
 -- SPDX-License-Identifier: Apache-2.0
--- MUST BE REFUSED: claims an available partitioned register can linearize both solo and partitioned runs.
+-- MUST BE REFUSED: claims that if the write-then-read history is linearizable, its read returns
+-- `0`, the value from before the write. The claim is refuted by
+-- `Impossibility.Cap.linearizable_write_then_read_returns_one`: the read returns `1`, and with `1`
+-- the history is linearizable (`write_then_read_one_is_linearizable` in the register example). The
+-- same proof is accepted when the claim says `1`.
+from Prim.Native.Nat use ℕ
 from distributed.Consistency.Linearizability use Linearizable
-from distributed.Impossibility.Cap use AtomicRegSpec, PartitionedAvailableProtocol, partitioned_history, read_only_history
+from distributed.Impossibility.Cap use
+    atomic_reg_spec, linearizable_write_then_read_returns_one, write_then_read_history
+from std.Path use ◌≡◌
 
-pub bad_cap : (P : PartitionedAvailableProtocol)
-    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
-bad_cap P h = h
+pub bad_cap : (v : ℕ) → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec) → v ≡ 0
+bad_cap v L = linearizable_write_then_read_returns_one v L

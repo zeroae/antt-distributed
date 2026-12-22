@@ -1,0 +1,12 @@
+-- expect: reject [TypeMismatch] bad_vis_within_ar_is_ser
+-- SPDX-License-Identifier: Apache-2.0
+-- MUST BE REFUSED: claims visibility within arbitration (`VisWithinAr`) implies serializability.
+-- The library proves no refutation of this claim: the control shows one refused proof only.
+from distributed.Consistency.Axiomatic use AbstractExec, Serializable, VisWithinAr
+
+pub bad_vis_within_ar_is_ser {ℓ} : {E : AbstractExec {ℓ}} → VisWithinAr E → Serializable E
+bad_vis_within_ar_is_ser within = record {
+  vis_in_ar = within;
+  total_vis = λ a b h. h;
+  so_in_ar = λ a b h. h;
+}

@@ -4,27 +4,26 @@
 --   1. A monotone predicate over join-semilattice state is preserved by merging in more updates.
 --   2. A predicate with a conflict witness (two safe states whose join is unsafe) is not monotone.
 -- There is no model of a distributed program or of coordination here, so this is not the CALM theorem.
-from Prim.Native.Nat use ◌+◌, ◌≤◌
 from distributed.Algebra.Semilattice use
-    JoinSemilattice, fold_join, fold_join_subbag, le, le_join_left
-from distributed.Network.Channel use SubBag
+    JoinSemilattice, fold_join, fold_join_list_subset, le, le_join_left
+from distributed.Network.Channel use ListSubset
 from std.List use List
 
 -- A predicate `P` on a join-semilattice `L` is monotone if growing state preserves `P`.
 abbrev pub MonotonePred {ℓ μ} : (L : JoinSemilattice {ℓ}) → (L.A → Type μ) → Type (ℓ ⊔ μ)
 MonotonePred L P = (x y : L.A) → le {L = L} x y → P x → P y
 
--- Theorem 1 (monotone predicates survive merging):
--- If `P` is monotone on semilattice `L`, then any replica observing a local subset `xs` of the
--- global update set `global` (`SubBag xs global`) where `P (fold_join xs)` holds can safely
--- conclude `P (fold_join global)` WITHOUT coordinating with other replicas.
-pub calm_monotone_coordination_free {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+-- Theorem 1 (a monotone predicate holds of a larger fold):
+-- If `P` is monotone on `L`, every element of `xs` is an element of `global`
+-- (`ListSubset xs global`), and `P` holds of the join of `xs`, then `P` holds of the join of
+-- `global`.
+pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
-    → (xs global : List L.A) → SubBag xs global
+    → (xs global : List L.A) → ListSubset xs global
     → P (fold_join {L = L} xs)
     → P (fold_join {L = L} global)
-calm_monotone_coordination_free L P mono xs global sub px =
-    mono _ _ (fold_join_subbag {L = L} xs global sub) px
+monotone_pred_holds_of_larger_fold L P mono xs global sub px =
+    mono _ _ (fold_join_list_subset {L = L} xs global sub) px
 
 -- A non-monotone safety invariant witness: two local replica states `x` and `y` each satisfy
 -- the guard `P` independently, yet their merged state `L.join x y` violates `P`.
@@ -36,17 +35,10 @@ pub record NonMonotoneConflict {ℓ μ} (L : JoinSemilattice {ℓ}) (P : L.A →
   pub right_safe : P right_local
   pub merged_unsafe : ¬ P (L.join left_local right_local)
 
--- Theorem 2 (Non-Monotone Guard Cannot Be Monotone):
--- Any invariant exhibiting a `NonMonotoneConflict` is provably NOT monotone on `L`, so local
--- uncoordinated evaluation cannot guarantee global preservation across merges.
+-- Theorem 2 (a conflict refutes monotonicity):
+-- A predicate with a `NonMonotoneConflict` on `L` is not monotone on `L`.
 pub conflict_refutes_monotonicity {ℓ μ} :
     {L : JoinSemilattice {ℓ}} {P : L.A → Type μ} → NonMonotoneConflict L P → ¬ MonotonePred L P
 conflict_refutes_monotonicity {L = L} c mono = c.merged_unsafe (
     mono c.left_local (L.join c.left_local c.right_local)
       (le_join_left {L = L} c.left_local c.right_local) c.left_safe)
-
--- An arithmetic illustration of concurrent overspend (`limit = 10`), not tied to the definitions above:
--- Two replicas independently check `local_spend + 6 ≤ 10` against a stale global spend of `0`;
--- both pass locally (`6 ≤ 10`), yet their combined spend is `12 > 10`.
-pub concurrent_overspend_witness : (0 + 6 ≤ 10) × (0 + 6 ≤ 10) × ¬ (6 + 6 ≤ 10)
-concurrent_overspend_witness = (omega, omega, λ h. absurd (omega h))

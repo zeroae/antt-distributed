@@ -56,8 +56,8 @@ excl_op unowned y = some y
 excl_op (owned v) unowned = some (owned v)
 excl_op (owned _) (owned _) = none
 
-abbrev pub ExclPCM {ℓ} : Type ℓ → PCM {ℓ}
-ExclPCM V = record {
+abbrev pub excl_pcm {ℓ} : Type ℓ → PCM {ℓ}
+excl_pcm V = record {
   A = Excl V;
   unit = unowned;
   op = excl_op;
@@ -81,14 +81,15 @@ ExclPCM V = record {
     assoc (owned u) (owned v) unowned = refl
     assoc (owned u) (owned v) (owned w) = refl
 
--- Mutual Exclusion Theorem for `ExclPCM`: two `owned` tokens can NEVER coexist in a valid composition.
+-- Mutual Exclusion Theorem for `excl_pcm`: two `owned` tokens can NEVER coexist in a valid
+-- composition.
 pub excl_no_double_ownership {ℓ} :
-    {V : Type ℓ} (u v : V) → Compat (ExclPCM V) (owned u) (owned v) → ⊥
+    {V : Type ℓ} (u v : V) → Compat (excl_pcm V) (owned u) (owned v) → ⊥
 excl_no_double_ownership u v h = subst (λ o. elim o [ none ↦ Unit | some _ ↦ ⊥ ]) h.1 tt
 
 -- Frame-preserving update of an exclusive token: the sole owner can freely change its value
 -- without invalidating any concurrent frame (since any compatible frame must be `unowned`).
-pub excl_update_fpu {ℓ} : {V : Type ℓ} (u v : V) → FramePreserving (ExclPCM V) (owned u) (owned v)
+pub excl_update_fpu {ℓ} : {V : Type ℓ} (u v : V) → FramePreserving (excl_pcm V) (owned u) (owned v)
 excl_update_fpu u v unowned _ = (owned v, refl)
 excl_update_fpu u v (owned w) h = absurd (subst (λ o. elim o [ none ↦ Unit | some _ ↦ ⊥ ]) h.1 tt)
 

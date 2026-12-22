@@ -1,65 +1,68 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Master theorem catalogue for `antt-distributed`, with zero axioms.
+-- Master theorem catalog for `antt-distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
 -- every headline theorem across all six layers, with its exact statement and proof name.
--- The names follow the literature; where a statement is narrower than the theorem it is named
--- after, its comment says so, and the README section "What the theorems say, and what they do
--- not" gives the detail.
+-- A name says what is stated. Where the statement is only a part of a known result, its comment
+-- says what is missing, and the README section "What the theorems say, and what they do not" gives
+-- the detail.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use distributed.Algebra.Idempotency
-from distributed.Algebra.Idempotency use DedupAct, DedupLTS, DedupState, count_effects
+from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
     Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
     token_bucket_curve
 use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
-    Compat, Conserved, EscrowState, ExclPCM, get_share, owned, set_share
+    Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
 use distributed.Algebra.Semilattice
 from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
-    AbstractExec, Causal, Eventual, MonotonicReads, ReadYourWrites, Serializable, SnapshotIsolation,
-    StrictSerializable
+    AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
 from distributed.Consistency.History use SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
-    History, Linearizable, ObjLinearizable, SeqConsistent
+    History, Linearizable, ObjLinearizable, ObjOrderValid, ObjRunUpTo, SeqConsistent
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
 from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
 use distributed.Impossibility.Cap
 from distributed.Impossibility.Cap use
-    AtomicRegSpec, PartitionedAvailableProtocol, partitioned_history, read_only_history
+    RegOp, RegResp, atomic_reg_spec, read_only_history, read_val, reg_read, reg_write,
+    write_then_read_history
 use distributed.Network.Channel
-from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
+from distributed.Network.Channel use
+    InList, ListSubset, async_channel, fifo_channel, valid_async_channel
 use distributed.Network.Crash
-from distributed.Network.Crash use FencedAct, FencedLTS, FencedState, FencedStep, commit_write
+from distributed.Network.Crash use
+    FencedAct, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write, fenced_lts
 use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
 from distributed.Time.BoundedClock use
     Calibration, Contains, Interval, StrictlyBefore, ValidSample, display, lower, radius, upper
 use distributed.Time.HappensBefore
-from distributed.Time.HappensBefore use ClockCondition, EventSystem, HappensBefore, LocalClockRules
+from distributed.Time.HappensBefore use
+    ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
 use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
 from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
 use distributed.Transition.IOA
-from distributed.Transition.IOA use AllActive, Compatible, Compose, IOA, restrict_trace, to_lts
+from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restrict_trace, to_lts
 use distributed.Transition.LTS
-from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable, Trace
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
 use distributed.Transition.Simulation
-from distributed.Transition.Simulation use ForwardSim
+from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
+    Always, Behavior, LeadsTo, LiftPred, StateWeakFairness, StutterRun
 from std.Bool use Bool, false, true
-from std.List use List, flat_map
-from std.Logic use ◌↔◌
+from std.List use List, []
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -72,25 +75,28 @@ pub invariant_sound {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → P s
 invariant_sound = LTS.invariant_sound
 
--- Forward simulation implies trace inclusion under the simulation's own action map `S.map_act`
--- (after Lynch & Vaandrager 1995). The map is free, so this says nothing about observable traces.
-pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
-    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
-    {xs : List M₁.Action}
-    → Trace M₁ xs
-    → Trace M₂ (flat_map S.map_act xs)
+-- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995): given a simulation of `M₁`
+-- by `M₂` for the observations `obs₁` and `obs₂` of their actions, every observable trace of `M₁` is
+-- an observable trace of `M₂`.
+pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} :
+    {Obs : Type ο} {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} {obs₁ : M₁.Action → Option Obs}
+    {obs₂ : M₂.Action → Option Obs}
+    → ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, ο, μ} M₁ M₂ obs₁ obs₂
+    → {os : List Obs} → ObsTrace M₁ obs₁ os
+    → ObsTrace M₂ obs₂ os
 forward_sim_trace = Simulation.forward_sim_trace
 
 -- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
--- action sequence, internal actions included; external traces and `Compatible` play no part.
-pub ioa_trace_pasting {ℓ₁ ℓ₂ κ} :
+-- action sequence, internal actions included, not an external trace. `Compatible` is needed to form
+-- the composition; the proof does not use what it says.
+pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
     {sA tA : A.State} {sB tB : B.State}
     → AllActive A B tr
     → Exec (to_lts A) sA (restrict_trace A tr) tA
     → Exec (to_lts B) sB (restrict_trace B tr) tB
-    → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
-ioa_trace_pasting = IOA.compose_exec_pasting
+    → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
+ioa_exec_pasting = IOA.compose_exec_pasting
 
 -- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
 pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
@@ -112,7 +118,7 @@ leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ} =
 -- state predicates, not actions of a transition system.
 pub wf_refutes_forever {ℓ μ ν ξ} :
     {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
-    → WeakFairness En Taken σ
+    → StateWeakFairness En Taken σ
     → ((s : S) → P s → En s)
     → ((s : S) → P s → Taken s → ⊥)
     → Always (LiftPred P) σ
@@ -122,15 +128,24 @@ wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
 -- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
 
 -- Verdi / Lynch network hierarchy: a forward simulation from FIFO to adversarial async (loss +
--- duplication + reordering). Its action map is the identity but is not visible here, and a
--- `ForwardSim` in the reverse direction exists too (with another map).
+-- duplication + reordering) where both sides observe every action, so every trace of sends,
+-- deliveries and drops of the FIFO channel is one of the async channel.
 pub fifo_refines_async {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M)
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (fifo_channel M) (async_channel M) some some
 fifo_refines_async = Channel.fifo_refines_async
 
--- No-forgery invariant of authenticated asynchronous channels.
+-- The converse fails: given one message, no forward simulation from async to FIFO exists where both
+-- sides observe every action (one send followed by two deliveries is a trace of async alone).
+pub async_not_refines_fifo {ℓ μ} : (M : Type ℓ)
+    → M
+    → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (async_channel M) (fifo_channel M) some some
+    → ⊥
+async_not_refines_fifo = Channel.async_not_refines_fifo
+
+-- No forgery: in the asynchronous channel where only messages that satisfy `P` may be sent
+-- (`valid_async_channel P`), every message in a reachable state satisfies `P`.
 pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)
-    → Reachable (ValidAsyncChannel P) q
+    → Reachable (valid_async_channel P) q
     → (m : M) → InList m q
     → P m
 async_no_forgery = Channel.async_no_forgery
@@ -141,10 +156,31 @@ pub stale_token_excluded {ℓ} :
     {t_old t_new : ℕ} {v : Val}
     → t_old < t_new
     → t_new ≤ s₁.fence
-    → Exec (FencedLTS v0) s₁ xs s₂
+    → Exec (fenced_lts v0) s₁ xs s₂
     → FencedStep s₂ (commit_write t_old v) s₃
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
+
+-- Granted writes: after any run from an initial state, each write in flight carries a token from 1 up
+-- to the number issued. Either the run commits nothing and storage holds the initial value, or
+-- storage holds the last write committed, whose token lies in that range too.
+pub fenced_writes_granted {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
+    → (fenced_lts v0).Init s₀
+    → Exec (fenced_lts v0) s₀ xs s
+    → ((tok : ℕ) (v : Val) → InList (tok, v) s.pool → Granted s tok)
+      × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
+fenced_writes_granted = Crash.fenced_writes_granted
+
+-- Nothing before the first grant: a run from an initial state that ends with no token issued leaves
+-- no write in flight, has committed none, and leaves the initial value in storage.
+pub nothing_committed_before_grant {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
+    → (fenced_lts v0).Init s₀
+    → Exec (fenced_lts v0) s₀ xs s
+    → s.issued ≡ 0
+    → (s.pool ≡ []) × NoCommit xs × (s.stored ≡ v0)
+nothing_committed_before_grant = Crash.nothing_committed_before_grant
 
 -- Timeout ambiguity (the lost-reply case of Gray 1978): no client oracle distinguishes committed
 -- from dropped RPCs.
@@ -164,20 +200,42 @@ pub lamport_clock_theorem {ℓ} :
     {S : EventSystem {ℓ}} {C : S.Event → ℕ} → LocalClockRules S C → ClockCondition S C
 lamport_clock_theorem = HappensBefore.lamport_clock_theorem
 
--- Fidge-Mattern characterization (1988/1989): `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
--- `VectorClockRules`. The rules assume the converse direction (`vc_past_complete`).
-pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+-- Totality of Lamport's tie-broken order (1978): it relates any two distinct events one way or the
+-- other, for a clock that satisfies the local rules, when two distinct events of one process
+-- (`pid a ≡ pid b`) are locally ordered one way or the other.
+pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ} (pid : S.Event → ℕ)
+    → LocalClockRules S C
+    → ((a b : S.Event) → a ≢ b → pid a ≡ pid b → S.local_ord a b ⊎ S.local_ord b a)
+    → (a b : S.Event) → a ≢ b
+    → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
+lamport_total_is_total = HappensBefore.lamport_total_is_total
+
+-- Vector clock soundness (Fidge 1988; Mattern 1989): `a ≺ b` implies `V(a) < V(b)`, for any `V`
+-- that satisfies `VectorClockRules`. The proof uses the local and message rules only.
+pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → HappensBefore S a b
+    → vc_lt (V a) (V b)
+vc_sound = VectorClock.vc_sound
+
+-- The vector clock rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that
+-- satisfies `VectorClockRules`. The converse of soundness rests on the assumed rule
+-- `vc_past_complete`; it is not shown that ticking and joining give clocks that satisfy it.
+pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
     → VectorClockRules S proc V
     → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-fidge_mattern_iff = VectorClock.fidge_mattern_iff
+vc_rules_characterize_hb = VectorClock.vc_rules_characterize_hb
 
--- TrueTime external consistency ordering (Corbett et al. 2012).
+-- TrueTime interval ordering (after Corbett et al. 2012): instants in two disjoint intervals are
+-- ordered as the intervals are. This is the clock step of external consistency only: transactions,
+-- commit timestamps and commit wait are not modeled.
 pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound = BoundedClock.truetime_order_sound
 
--- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂` (an upper bound, not
--- shown tight; the fourth hypothesis is not needed).
+-- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`. The bound is tight:
+-- `BoundedClock.certified_width_bound_attained` meets it with equality. The fourth hypothesis is
+-- not needed.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
@@ -186,13 +244,16 @@ pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs
     → upper cal₂ a₂ - lower cal₁ a₁ ≤ (t_obs - t_sub) + 2 * radius cal₁ a₁ + 2 * radius cal₂ a₂
 certified_width_bound = BoundedClock.certified_width_bound
 
--- Gray-Cheriton Lease Mutual Exclusion Theorem under bounded clock uncertainty (1989).
+-- Lease mutual exclusion under bounded clock uncertainty (after Gray & Cheriton 1989): when the
+-- intervals of two leases do not overlap, their two-sided guards cannot both pass on samples valid
+-- at one physical instant. A `Lease` is non-empty, and a guard that passes on a valid sample means
+-- the lease is valid at that instant (`Lease.lease_guard_sound`).
 pub lease_mutual_exclusion : (l₁ l₂ : Lease) {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
-    → l₁.expiry ≤ l₂.start
+    → (l₁.expiry ≤ l₂.start) ⊎ (l₂.expiry ≤ l₁.start)
     → ValidSample cal₁ a₁ t
     → ValidSample cal₂ a₂ t
     → LeaseGuard l₁ cal₁ a₁
-    → l₂.start ≤ lower cal₂ a₂
+    → LeaseGuard l₂ cal₂ a₂
     → ⊥
 lease_mutual_exclusion = Lease.lease_mutual_exclusion
 
@@ -206,27 +267,62 @@ bounded_idempotency_protected = Lease.bounded_idempotency_protected
 
 -- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
 
--- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both definitions admit
--- an infinite index with no first event, over which they accept histories no register produces.
-pub linearizable_implies_sc {ℓ κ} :
+-- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both number the operations
+-- injectively by natural numbers, so each operation has finitely many before it, and both give
+-- every operation's pre-state: the initial state, or the post-state of its immediate predecessor on
+-- the object. Program order is read off the events (`ProgramBefore`). In a `History` a process has
+-- one operation at a time, so program order relates any two different operations of one process,
+-- one way or the other.
+pub linearizable_implies_sc {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
-    → Linearizable {ℓ, κ} H specs
-    → SeqConsistent {ℓ, κ} H specs
+    → Linearizable H specs
+    → SeqConsistent H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Locality (after Herlihy & Wing 1990): per-object witnesses with distinct linearization points
--- (`ObjLinearizable`) compose globally. Some linearizable one-object histories have no such witness.
-pub linearizability_local {ℓ} :
+-- Sequential validity gives runs of the specification: for a numbering that gives distinct numbers
+-- to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`) of
+-- exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
+-- `i` last. Their operations and responses are a run of `spec` from its initial state to the
+-- post-state of `i`. The numbering of a linearizable or a sequentially consistent history is such a
+-- numbering for every object.
+pub obj_order_valid_gives_run {ℓ} :
+    {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {x : Obj} {spec : SeqSpec Op Resp}
+    {num : I → ℕ} (v : ObjOrderValid H x spec num)
+    → ((i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → num i ≡ num j → i ≡ j)
+    → (i : I) → (H.ev i).obj ≡ x
+    → ObjRunUpTo H x spec num i (v.post i)
+obj_order_valid_gives_run = Linearizability.obj_order_valid_gives_run
+
+-- A linearizable register returns no invented value: in a linearizable history of registers with
+-- initial value `0`, each read returns `0` or the value of a write on the same register that the
+-- linearization numbers before the read. It does not say that this write is the last one before it.
+pub linearizable_read_returns_initial_or_written :
+    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. atomic_reg_spec)
+    (i : I)
+    → (H.ev i).op ≡ reg_read
+    → (v : ℕ) × ((H.ev i).resp ≡ read_val v)
+      × ((v ≡ 0)
+          ⊎ ((j : I) × ((H.ev j).obj ≡ (H.ev i).obj)
+              × ((H.ev j).op ≡ reg_write v)
+              × (L.num j < L.num i)))
+linearizable_read_returns_initial_or_written = Cap.linearizable_read_returns_initial_or_written
+
+-- Locality with distinct points (after Herlihy & Wing 1990): per-object witnesses whose linearization
+-- points are distinct for distinct operations (`ObjLinearizable`) compose to a linearization of the
+-- whole history, when the objects are numbered injectively below a bound. Herlihy and Wing's theorem
+-- has neither restriction; some linearizable one-object histories have no such witness.
+pub locality_with_distinct_points {ℓ} :
     {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
-    (oid : Obj → ℕ)
+    (oid : Obj → ℕ) (bound : ℕ)
+    → ((x : Obj) → oid x < bound)
     → ((x y : Obj) → oid x ≡ oid y → x ≡ y)
     → ((x : Obj) → ObjLinearizable H x (specs x))
-    → Linearizable {ℓ, 0} H specs
-linearizability_local = Linearizability.linearizability_local
+    → Linearizable H specs
+locality_with_distinct_points = Linearizability.locality_with_distinct_points
 
 -- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
 -- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
--- values; `Eventual` is `vis ⊆ ar` alone, and the last two results are field projections.
+-- values.
 pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
 strict_ser_implies_ser = Axiomatic.strict_ser_implies_ser
 
@@ -239,25 +335,20 @@ si_implies_causal = Axiomatic.si_implies_causal
 pub causal_implies_mr {ℓ} : {E : AbstractExec {ℓ}} → Causal E → MonotonicReads E
 causal_implies_mr = Axiomatic.causal_implies_mr
 
-pub causal_implies_ryw {ℓ} : {E : AbstractExec {ℓ}} → Causal E → ReadYourWrites E
-causal_implies_ryw = Axiomatic.causal_implies_ryw
-
-pub causal_implies_eventual {ℓ} : {E : AbstractExec {ℓ}} → Causal E → Eventual E
-causal_implies_eventual = Axiomatic.causal_implies_eventual
-
 -- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
 
--- Join convergence, the algebraic core of Strong Eventual Consistency (Shapiro et al. 2011): lists
--- with the same elements have the same join. Not stated about executions of `CvRdtLTS`.
-pub sec_convergence {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
-    → SubBag xs ys
-    → SubBag ys xs
+-- Two lists with the same elements, in any order and with any duplication, have the same join: a
+-- fact about folds, used in the convergence argument of Shapiro et al. (2011). Not stated about
+-- replicas or executions of `cvrdt_lts`.
+pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
+    → ListSubset xs ys
+    → ListSubset ys xs
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
-sec_convergence = Semilattice.sec_convergence
+fold_join_same_elements = Semilattice.fold_join_same_elements
 
--- Mutual exclusion of exclusive ownership in `ExclPCM` (Calcagno-O'Hearn-Yang 2007).
+-- Mutual exclusion of exclusive ownership in `excl_pcm` (Calcagno-O'Hearn-Yang 2007).
 pub excl_no_double_ownership {ℓ} :
-    {V : Type ℓ} (u v : V) → Compat (ExclPCM V) (owned u) (owned v) → ⊥
+    {V : Type ℓ} (u v : V) → Compat (excl_pcm V) (owned u) (owned v) → ⊥
 excl_no_double_ownership = PCM.excl_no_double_ownership
 
 -- Escrow / bounded-counter local spend conservation (O'Neil 1986; Balegas et al. 2015).
@@ -272,7 +363,7 @@ escrow_local_spend_conserved = PCM.escrow_local_spend_conserved
 pub dedup_at_most_once {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
-    (ex : Exec (DedupLTS s0 apply) s xs t)
+    (ex : Exec (dedup_lts s0 apply) s xs t)
     → count_effects id dec ex ≤ 1
 dedup_at_most_once = Idempotency.dedup_at_most_once
 
@@ -292,26 +383,17 @@ pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
     → (t : ℕ) → A.cum t - D.cum t ≤ b + r * T
 rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
--- ---- Layer 6: Classical Impossibilities & Lower Bounds ----
+-- ---- Layer 6: Impossibility and Separation Results ----
 
--- The two-history core of the CAP argument (after Gilbert & Lynch 2002): a read that returns the
--- same value alone and after a completed `write 1` is not linearizable in both histories. `P` is
--- two numbers and an assumed equality; nodes, messages, partitions and availability are not modelled.
-pub cap_impossibility : (P : PartitionedAvailableProtocol)
-    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+-- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): for no value
+-- `v` are both of two fixed histories linearizable, one where a register is only read and the read
+-- returns `v`, and one where a write of `1`, the only write, returns before a read that returns
+-- `v`. This is not the CAP theorem: nodes, messages, partitions and availability are not modeled.
+pub cap_two_history_lemma : (v : ℕ)
+    → Linearizable (read_only_history v) (λ _. atomic_reg_spec)
+    → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec)
     → ⊥
-cap_impossibility = Cap.cap_impossibility
-
--- No exact commit-time expiry check without an observable commit clock. The guard takes no time
--- argument, so the hypothesis asks one Boolean to be both `true` and `false`.
-pub no_exact_expiry_without_clock {ℓ} :
-    {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
-    → t₁ < expiry
-    → expiry ≤ t₂
-    → ((t : ℕ) → (t < expiry → guard s cmd ≡ true) × (expiry ≤ t → guard s cmd ≡ false))
-    → ⊥
-no_exact_expiry_without_clock = Ambiguity.no_exact_expiry_without_clock
+cap_two_history_lemma = Cap.cap_two_history_lemma
 
 -- Absence in a lagging secondary index never certifies absence in primary storage.
 pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)
@@ -319,15 +401,15 @@ pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V)
     → ⊥
 lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
 
--- The monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013): a monotone
--- predicate that holds of the join of some updates holds of the join of any superset. Programs and
--- coordination are not modelled.
-pub calm_monotone_coordination_free {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+-- A monotone predicate that holds of the join of some updates holds of the join of any superset:
+-- the monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
+-- coordination are not modeled.
+pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
-    → (xs global : List L.A) → SubBag xs global
+    → (xs global : List L.A) → ListSubset xs global
     → P (fold_join {L = L} xs)
     → P (fold_join {L = L} global)
-calm_monotone_coordination_free = Calm.calm_monotone_coordination_free
+monotone_pred_holds_of_larger_fold = Calm.monotone_pred_holds_of_larger_fold
 
 -- Non-monotone conflict refutes monotonicity.
 pub conflict_refutes_monotonicity {ℓ μ} :

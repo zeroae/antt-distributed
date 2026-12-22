@@ -4,48 +4,57 @@
 -- Follows Gray & Cheriton (1989), "Leases: An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency".
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Time.BoundedClock use Calibration, ValidSample, lower, upper
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
 -- A granted lease specifies an owner ID, physical start time, and physical expiry deadline `[start, expiry)`.
--- `non_empty` is `start ≤ expiry`, which admits the empty lease `[t, t)`.
+-- `non_empty` is `start < expiry`, so there is no empty lease `[t, t)`.
 pub record Lease : Type 0 where
   pub owner : ℕ
   pub start : ℕ
   pub expiry : ℕ
-  pub non_empty : start ≤ expiry
+  pub non_empty : start < expiry
 
--- Guard condition for an owner to act locally under its lease: its conservative upper clock bound
--- must still be strictly below the lease expiry. It does not check the lease's start.
+-- Guard condition for an owner to act locally under its lease: its conservative lower clock bound
+-- must be at or after the lease's start, and its conservative upper clock bound strictly below the
+-- lease's expiry.
 abbrev pub LeaseGuard : Lease → Calibration → ℕ → Type 0
-LeaseGuard l cal age = upper cal age < l.expiry
+LeaseGuard l cal age = (l.start ≤ lower cal age) × (upper cal age < l.expiry)
 
 -- True physical validity of a lease at instant `t`: `l.start ≤ t < l.expiry`.
 abbrev pub LeaseValidAt : Lease → ℕ → Type 0
 LeaseValidAt l t = (l.start ≤ t) × (t < l.expiry)
 
+-- A lease is never empty: it is valid at its own start.
+pub lease_valid_at_start : (l : Lease) → LeaseValidAt l l.start
+lease_valid_at_start l = (omega, l.non_empty)
+
 -- Soundness of local lease checking: if an owner holds a valid clock sample and passes `LeaseGuard`,
--- then true physical time is strictly before the lease expiry (`t < l.expiry`).
-pub lease_guard_sound : {l : Lease} {cal : Calibration} {age t : ℕ}
+-- then the lease is valid at true physical time `t`: `l.start ≤ t < l.expiry`.
+pub lease_guard_sound : (l : Lease) {cal : Calibration} {age t : ℕ}
     → ValidSample cal age t
     → LeaseGuard l cal age
-    → t < l.expiry
-lease_guard_sound vs g = omega (vs.err_hi, g)
+    → LeaseValidAt l t
+lease_guard_sound l vs g = (omega (vs.err_lo, g.0), omega (vs.err_hi, g.1))
 
--- Gray-Cheriton Lease Mutual Exclusion Theorem (1989):
--- If lease `l₂` is only granted after `l₁.expiry` (`l₁.expiry ≤ l₂.start`), and owner 1 only acts
--- while its bounded-clock upper bound is `< l₁.expiry`, while owner 2 only acts at physical times
--- `≥ l₂.start` (e.g., certified by `l₂.start ≤ lower cal₂ age₂`), then at no physical instant `t`
--- can both owners simultaneously act under valid leases.
+-- Lease mutual exclusion (after Gray & Cheriton 1989): when the intervals of two leases do not
+-- overlap (one expires at or before the other starts), the guards of both cannot pass on samples
+-- valid at one physical instant `t`, whatever clock each owner reads.
 pub lease_mutual_exclusion : (l₁ l₂ : Lease) {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
-    → l₁.expiry ≤ l₂.start
+    → (l₁.expiry ≤ l₂.start) ⊎ (l₂.expiry ≤ l₁.start)
     → ValidSample cal₁ a₁ t
     → ValidSample cal₂ a₂ t
     → LeaseGuard l₁ cal₁ a₁
-    → l₂.start ≤ lower cal₂ a₂
+    → LeaseGuard l₂ cal₂ a₂
     → ⊥
-lease_mutual_exclusion l₁ l₂ sep vs1 vs2 g1 s2 =
-    absurd (omega (sep, vs1.err_hi, vs2.err_lo, g1, s2))
+lease_mutual_exclusion l₁ l₂ sep vs1 vs2 g1 g2 =
+    let v1 = lease_guard_sound l₁ vs1 g1 in
+    let v2 = lease_guard_sound l₂ vs2 g2 in
+    elim sep [
+      | inl before ↦ absurd (omega (before, v1.1, v2.0))
+      | inr after ↦ absurd (omega (after, v2.1, v1.0))
+    ]
 
 -- Nondeterministic delayed-deletion TTL model (models DynamoDB TTL, lazy cache eviction, idempotency windows).
 -- An item with payload `v` and expiry timestamp `exp` may NOT be evicted before `exp`,
@@ -73,7 +82,8 @@ pub ttl_ambiguous_after_expiry {ℓ} : {V : Type ℓ} (e : TtlEntry V) (t : ℕ)
 ttl_ambiguous_after_expiry e t ge = (ttl_retain, ttl_evict ge)
 
 -- Bounded-window idempotency safety: if a deduplication marker is written with retention `expiry`,
--- any retry arriving at physical time `t < expiry` is guaranteed to find the marker intact.
+-- a step of the store at a time `t < expiry` leaves the marker in place. The statement is about one
+-- step; a run of them follows by induction.
 pub bounded_idempotency_protected {ℓ} :
     {V : Type ℓ} {e : TtlEntry V} {t : ℕ} {o : Option (TtlEntry V)}
     → t < e.expiry

@@ -49,8 +49,8 @@ pub data DedupStep {ℓ} {S Id Op : Type ℓ} (apply : S → Op → S)
       → InList id s.seen
       → DedupStep apply s (record { req_id = id; op = op }) s
 
-abbrev pub DedupLTS {ℓ} : {S Id Op : Type ℓ} → S → (S → Op → S) → LTS {ℓ, ℓ}
-DedupLTS {S = S} {Id = Id} {Op = Op} s0 apply = record {
+abbrev pub dedup_lts {ℓ} : {S Id Op : Type ℓ} → S → (S → Op → S) → LTS {ℓ, ℓ}
+dedup_lts {S = S} {Id = Id} {Op = Op} s0 apply = record {
   State = DedupState S Id;
   Action = DedupAct Id Op;
   Init = λ s. (s.base ≡ s0) × (s.seen ≡ []);
@@ -61,7 +61,7 @@ DedupLTS {S = S} {Id = Id} {Op = Op} s0 apply = record {
 pub dedup_seen_monotone {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} {id : Id}
-    → Exec (DedupLTS s0 apply) s xs t
+    → Exec (dedup_lts s0 apply) s xs t
     → InList id s.seen
     → InList id t.seen
 dedup_seen_monotone nil h = h
@@ -77,14 +77,14 @@ pub dedup_replay_noop {ℓ} :
 dedup_replay_noop seen (dedup_fresh not_seen) = absurd (not_seen seen)
 dedup_replay_noop seen (dedup_replay _) = refl
 
--- Count how many times request `id` actually mutates the base state (`dedup_fresh`) in an execution.
--- Shut: users cannot evaluate it on an execution; they have `dedup_at_most_once` and
--- `dedup_zero_after_seen`.
-pub count_effects {ℓ} :
+-- Count how many times request `id` is applied to the base state (`dedup_fresh`) in an execution.
+-- Unfoldable: a user can compute it on a concrete execution, by an `unfolding` line that also names
+-- the decision `dec` and the execution where those are shut.
+unfoldable pub count_effects {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} (id : Id)
     → ((x : Id) → Dec (x ≡ id))
-    → Exec (DedupLTS s0 apply) s xs t
+    → Exec (dedup_lts s0 apply) s xs t
     → ℕ
 count_effects id dec nil = 0
 count_effects id dec (step (dedup_fresh {id = k} _) rest) = elim (dec k) [
@@ -98,7 +98,7 @@ pub dedup_zero_after_seen {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
     → InList id s.seen
-    → (ex : Exec (DedupLTS s0 apply) s xs t) → count_effects id dec ex ≡ 0
+    → (ex : Exec (dedup_lts s0 apply) s xs t) → count_effects id dec ex ≡ 0
 unfolding count_effects
 dedup_zero_after_seen id dec seen nil = refl
 dedup_zero_after_seen id dec seen (step (dedup_fresh {id = k} not_seen) rest) =
@@ -113,12 +113,12 @@ dedup_zero_after_seen id dec seen (step (dedup_replay _) rest) =
     dedup_zero_after_seen id dec seen rest
 
 -- At-Most-Once Execution Theorem:
--- Across ANY finite execution of `DedupLTS` (under arbitrary network duplication and reordering),
+-- Across ANY finite execution of `dedup_lts` (under arbitrary network duplication and reordering),
 -- every request ID `id` triggers `apply` AT MOST ONCE (`count_effects id ≤ 1`).
 pub dedup_at_most_once {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
-    (ex : Exec (DedupLTS s0 apply) s xs t)
+    (ex : Exec (dedup_lts s0 apply) s xs t)
     → count_effects id dec ex ≤ 1
 unfolding count_effects
 dedup_at_most_once id dec nil = omega

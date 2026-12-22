@@ -4,7 +4,7 @@
 -- Follows Marzullo & Owicki (1983), Corbett et al. (Spanner TrueTime, OSDI 2012), and Kaynar et al. (Timed IOA).
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from std.Bool use Bool, true
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 -- A closed non-empty physical time interval `[lo, hi]`.
 pub record Interval : Type 0 where
@@ -20,8 +20,8 @@ Contains iv t = (iv.lo ≤ t) × (t ≤ iv.hi)
 abbrev pub StrictlyBefore : Interval → Interval → Type 0
 StrictlyBefore a b = a.hi < b.lo
 
--- TrueTime External Consistency Lemma: if `[a.lo, a.hi]` strictly precedes `[b.lo, b.hi]`,
--- then any physical instants inside them are strictly ordered (`t₁ < t₂`).
+-- TrueTime interval ordering, the clock step of external consistency: if `[a.lo, a.hi]` strictly
+-- precedes `[b.lo, b.hi]`, then any physical instants inside them are strictly ordered (`t₁ < t₂`).
 pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound a b c1 c2 sb = omega (c1.1, c2.0, sb)
@@ -89,9 +89,10 @@ pub certify_commit : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_o
     → (lower cal₁ a₁ ≤ t_commit) × (t_commit ≤ upper cal₂ a₂)
 certify_commit vs1 vs2 le1 le2 = (omega (vs1.err_lo, le1), omega (vs2.err_hi, le2))
 
--- Certified commit interval constructed from two valid bracketing samples. Shut: users cannot
--- compute its `lo` and `hi`; `certify_commit` states the same bounds as a lemma.
-pub certified_interval : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs : ℕ}
+-- Certified commit interval constructed from two valid bracketing samples: `[lower₁, upper₂]`. A
+-- user module computes its `lo` and `hi` under the line `unfolding certified_interval`;
+-- `certify_commit` states that the interval contains the commit instant.
+unfoldable pub certified_interval : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
     → t_sub ≤ t_commit
@@ -106,8 +107,8 @@ certified_interval {cal₁ = cal₁} {cal₂ = cal₂} {a₁ = a₁} {a₂ = a�
 -- Width Bound Theorem:
 -- The certified interval width is bounded by `physical_elapsed + 2 * radius₁ + 2 * radius₂`
 -- (factor of 2 covers both unfavorable hardware offset and the symmetric safety margin).
--- This is an upper bound; nothing here shows it is attained. The hypothesis `radius₁ ≤ display₁`
--- is not needed: the bound also holds when the submit display underflows zero.
+-- `certified_width_bound_attained` below shows that the bound is tight. The hypothesis
+-- `radius₁ ≤ display₁` is not needed: the bound also holds when the submit display underflows zero.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
@@ -116,8 +117,34 @@ pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs
     → upper cal₂ a₂ - lower cal₁ a₁ ≤ (t_obs - t_sub) + 2 * radius cal₁ a₁ + 2 * radius cal₂ a₂
 certified_width_bound vs1 vs2 ord no_underflow = omega (vs1.err_hi, vs2.err_lo, ord, no_underflow)
 
--- Half-open window certification: checking `start ≤ lower₁` and `upper₂ < end` on observable clock bounds
--- certifies that the true unobservable commit instant lies strictly inside `[start, end)`.
+-- A healthy clock without drift, off by at most 1, whose display at age 0 is `wall_t`.
+abbrev pub unit_radius_cal : ℕ → Calibration
+unit_radius_cal wall_t = record {
+  wall = wall_t;
+  init_err = 1;
+  drift_ppm = 0;
+  max_age = 0;
+  healthy = true;
+}
+
+-- The width bound is attained: both radii are 1, the submit clock shows 9 at true time 10 and the
+-- observe clock shows 21 at true time 20. Both samples are valid, the submit display does not
+-- underflow, and the width is equal to the bound: `22 - 8 = 14 = 10 + 2 + 2`.
+pub certified_width_bound_attained :
+    ValidSample (unit_radius_cal 9) 0 10
+    × ValidSample (unit_radius_cal 21) 0 20
+    × (radius (unit_radius_cal 9) 0 ≤ display (unit_radius_cal 9) 0)
+    × (upper (unit_radius_cal 21) 0 - lower (unit_radius_cal 9) 0
+        ≡ (20 - 10) + 2 * radius (unit_radius_cal 9) 0 + 2 * radius (unit_radius_cal 21) 0)
+    × (upper (unit_radius_cal 21) 0 - lower (unit_radius_cal 9) 0 ≡ 14)
+certified_width_bound_attained =
+    (record { is_healthy = refl; within_age = omega; err_hi = omega; err_lo = omega },
+      record { is_healthy = refl; within_age = omega; err_hi = omega; err_lo = omega }, omega, refl,
+      refl)
+
+-- Half-open window certification: for valid samples taken at or before the commit and at or after
+-- it, checking `start ≤ lower₁` and `upper₂ < end` on the observable clock bounds certifies that the
+-- true unobservable commit instant lies in `[start, end)`, `start` included.
 pub certify_window : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs start end : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs

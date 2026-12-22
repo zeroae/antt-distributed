@@ -1,189 +1,377 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Linearizability (Herlihy & Wing 1990), Sequential Consistency (Lamport 1979),
--- and the Herlihy-Wing Locality (Composability) Theorem.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from distributed.Consistency.History use OpEvent, RealTimeBefore, SeqSpec
-from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+-- and locality (after Herlihy & Wing 1990) for histories with distinct linearization points.
+-- Operations are ordered by an injective numbering with natural numbers, so every operation has
+-- finitely many operations before it. Such an order gives a run of each object's sequential
+-- specification up to each of its operations (`obj_order_valid_gives_run`).
+-- The theorems are numbered for this module; the numbers are not those of the papers.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Consistency.History use
+    OpEvent, ProgramBefore, RealTimeBefore, SeqExec, SeqSpec, seq_nil, seq_step
+from distributed.Network.Channel use InList, here, in_append_left, in_snoc_last, there
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use refl, subst, sym, ◌≡◌
 
 -- A concurrent history over event index type `I`, targeting objects in `Obj`. `I` may be infinite.
--- `prog_ord` is supplied by the history and is not derived from `proc`: a history may leave it empty.
-pub record History {ℓ} (I Obj Op Resp : Type ℓ) : Type (ℓ + 1) where
+-- A process has one operation at a time (`one_at_a_time`). This is the condition that Herlihy and
+-- Wing (1990, section 2.1) call well-formed, for operations with times: they order invocations and
+-- responses in one sequence, and here a response and the next invocation of its process need
+-- different times.
+-- Program order is not a field. It is `ProgramBefore`, read off the events, and in a history it
+-- relates any two different operations of one process, one way or the other.
+pub record History {ℓ} (I Obj Op Resp : Type ℓ) : Type ℓ where
   pub ev : I → OpEvent Obj Op Resp
-  -- Single-process program order respects real-time precedence (a process waits for each response
-  -- before invoking its next operation).
-  pub prog_ord : I → I → Type ℓ
-  pub prog_real_time : (i j : I) → prog_ord i j → RealTimeBefore (ev i) (ev j)
+  -- Two operations of one process are the same operation, or one returned strictly before the other
+  -- was invoked. This asks nothing of operations of different processes.
+  pub one_at_a_time : (i j : I)
+      → (ev i).proc ≡ (ev j).proc
+      → (i ≡ j) ⊎ (RealTimeBefore (ev i) (ev j) ⊎ RealTimeBefore (ev j) (ev i))
 
--- Strict total order predicate on an index type `I`.
-pub record StrictTotalOrder {ℓ κ} (I : Type ℓ) (R : I → I → Type κ) : Type (ℓ ⊔ κ) where
-  pub irrefl : (i : I) → ¬ R i i
-  pub trans : (i j k : I) → R i j → R j k → R i k
-  pub total : (i j : I) → i ≢ j → R i j ⊎ R j i
+-- In a history, two operations of one process whose intervals share an instant `t` are the same
+-- operation. An endpoint is in the interval, so `[0, 1]` and `[1, 2]` share the instant 1.
+pub same_proc_same_instant_same_op {ℓ} :
+    {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (i j : I) (t : ℕ)
+    → (H.ev i).proc ≡ (H.ev j).proc
+    → ((H.ev i).inv_t ≤ t) × (t ≤ (H.ev i).ret_t)
+    → ((H.ev j).inv_t ≤ t) × (t ≤ (H.ev j).ret_t)
+    → i ≡ j
+same_proc_same_instant_same_op H i j t same_proc in_i in_j = elim (H.one_at_a_time i j same_proc) [
+  | inl same ↦ same
+  | inr (inl before) ↦ absurd (omega (in_i.1, before, in_j.0))
+  | inr (inr after) ↦ absurd (omega (in_j.1, after, in_i.0))
+]
 
--- Object-local sequential validity of an ordering `ord` on events targeting object `x`:
--- there exists a state assignment `pre`/`post` per event on `x` matching `spec` where
--- every immediate predecessor's post-state chains into the successor's pre-state, and
--- any event with no predecessor starts at `spec.init`.
--- Over an order with no first event and no adjacent pairs to break the chain (an infinite descending
--- one, say) these conditions do not pin the states to `spec.init`, and responses nobody produced pass.
-pub record ObjOrderValid {ℓ κ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
-    (spec : SeqSpec Op Resp) (ord : I → I → Type κ) : Type (ℓ ⊔ κ) where
+-- No operation on object `x` has a smaller number than `i`.
+abbrev pub FirstOn {ℓ} :
+    {I Obj Op Resp : Type ℓ} → History I Obj Op Resp → Obj → (I → ℕ) → I → Type ℓ
+FirstOn H x num i = (k : _) → (H.ev k).obj ≡ x → ¬ (num k < num i)
+
+-- `j` is the immediate predecessor of `i` on object `x`: it is on `x`, its number is smaller, and no
+-- operation on `x` has a number between the two.
+abbrev pub ImmediatelyBeforeOn {ℓ} :
+    {I Obj Op Resp : Type ℓ} → History I Obj Op Resp → Obj → (I → ℕ) → I → I → Type ℓ
+ImmediatelyBeforeOn H x num j i =
+    ((H.ev j).obj ≡ x)
+    × (num j < num i)
+    × ((k : _) → (H.ev k).obj ≡ x → num j < num k → ¬ (num k < num i))
+
+-- Sequential validity of the operations on object `x`, taken in the order of their numbers: each
+-- has a state before it (`pre`) and one after it (`post`), it is a step of `spec` from the one to
+-- the other, and `pre_source` says where its pre-state comes from. No pre-state is left open. `num`
+-- is meant to give distinct numbers to distinct operations on `x`: the record does not ask for it,
+-- and two operations with one number may both be first. `SeqConsistent`, `Linearizable` and
+-- `ObjLinearizable` each require it beside this record.
+pub record ObjOrderValid {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
+    (spec : SeqSpec Op Resp) (num : I → ℕ) : Type ℓ where
   pub pre : I → spec.State
   pub post : I → spec.State
-  -- Every event on `x` is a legal step of `spec` from `pre i` to `post i`.
+  -- Every operation on `x` is a legal step of `spec` from `pre i` to `post i`.
   pub step_valid : (i : I) → (H.ev i).obj ≡ x → spec.step (pre i) (H.ev i).op (H.ev i).resp (post i)
-  -- An event on `x` with no strictly earlier event on `x` starts from `spec.init`.
-  pub init_first :
-      (i : I) → (H.ev i).obj ≡ x → ((k : I) → (H.ev k).obj ≡ x → ¬ ord k i) → pre i ≡ spec.init
-  -- Adjacent events `i < j` on `x` (no intermediate event `k` on `x`) chain `post i ≡ pre j`.
-  pub adjacent_chain : (i j : I)
+  -- Either `i` is the first operation on `x` and starts from `spec.init`, or it starts from the
+  -- post-state of its immediate predecessor on `x`, which is named.
+  pub pre_source : (i : I)
       → (H.ev i).obj ≡ x
-      → (H.ev j).obj ≡ x
-      → ord i j
-      → ((k : I) → (H.ev k).obj ≡ x → ord i k → ¬ ord k j)
-      → post i ≡ pre j
+      → (FirstOn H x num i × (pre i ≡ spec.init))
+        ⊎ ((j : I) × ImmediatelyBeforeOn H x num j i × (post j ≡ pre i))
 
--- Sequential validity transfers across any two orders that agree on object `x`.
-pub obj_order_valid_congr {ℓ κ₁ κ₂} :
+-- Sequential validity transfers across any two numberings that order the operations on `x` alike.
+pub obj_order_valid_congr {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {x : Obj} {spec : SeqSpec Op Resp}
-    {ord₁ : I → I → Type κ₁} {ord₂ : I → I → Type κ₂}
-    → ((i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → ord₁ i j ↔ ord₂ i j)
-    → ObjOrderValid H x spec ord₁
-    → ObjOrderValid H x spec ord₂
-obj_order_valid_congr eqv v = record {
-  pre = v.pre;
-  post = v.post;
-  step_valid = v.step_valid;
-  init_first = λ i hi no2. v.init_first i hi λ k hk o1. no2 k hk ((eqv k i hk hi).0 o1);
-  adjacent_chain = λ i j hi hj o2 mid2.
-      v.adjacent_chain i j hi hj ((eqv i j hi hj).1 o2)
-        λ k hk o1 o1'. mid2 k hk ((eqv i k hi hk).0 o1) ((eqv k j hk hj).0 o1');
-}
+    {num₁ num₂ : I → ℕ}
+    → ((i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → (num₁ i < num₁ j) ↔ (num₂ i < num₂ j))
+    → ObjOrderValid H x spec num₁
+    → ObjOrderValid H x spec num₂
+obj_order_valid_congr {I = I} {H = H} {x = x} {spec = spec} {num₁ = num₁} {num₂ = num₂} eqv v =
+    record {
+      pre = v.pre;
+      post = v.post;
+      step_valid = v.step_valid;
+      pre_source = λ i hi. source i hi (v.pre_source i hi);
+    }
+  where
+    source : (i : I)
+        → (H.ev i).obj ≡ x
+        → (FirstOn H x num₁ i × (v.pre i ≡ spec.init))
+          ⊎ ((j : I) × ImmediatelyBeforeOn H x num₁ j i × (v.post j ≡ v.pre i))
+        → (FirstOn H x num₂ i × (v.pre i ≡ spec.init))
+          ⊎ ((j : I) × ImmediatelyBeforeOn H x num₂ j i × (v.post j ≡ v.pre i))
+    source i hi (inl (first, eq)) = inl (λ k hk lt. first k hk ((eqv k i hk hi).1 lt), eq)
+    source i hi (inr (j, (hj, lt, none_between), eq)) = inr (j, (hj, (eqv j i hj hi).0 lt,
+          λ k hk lt1 lt2. none_between k hk ((eqv j k hj hk).1 lt1) ((eqv k i hk hi).1 lt2)),
+        eq)
 
--- Sequential Consistency (after Lamport 1979): there exists a global strict total order `ord` extending
--- program order `prog_ord` such that every object's restricted order is sequentially legal.
-pub record SeqConsistent {ℓ κ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
-    (specs : Obj → SeqSpec Op Resp) : Type ((ℓ ⊔ κ) + 1) where
-  pub ord : I → I → Type κ
-  pub is_total : StrictTotalOrder I ord
-  pub respects_prog : (i j : I) → H.prog_ord i j → ord i j
-  pub valid_obj : (x : Obj) → ObjOrderValid H x (specs x) ord
+-- The operation and the response of event `i`, as a sequential specification reads them.
+abbrev pub op_resp {ℓ} : {I Obj Op Resp : Type ℓ} → History I Obj Op Resp → I → Op × Resp
+op_resp H i = ((H.ev i).op, (H.ev i).resp)
 
--- Linearizability (Herlihy & Wing 1990) via linearization points:
--- Each event `i` is assigned a linearization instant `pt i ∈ [inv_t, ret_t]`,
--- together with a global strict total order `ord` compatible with `pt` and sequentially legal.
-pub record Linearizable {ℓ κ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
-    (specs : Obj → SeqSpec Op Resp) : Type ((ℓ ⊔ κ) + 1) where
+-- `is` is in strictly increasing number: each operation's number is smaller than the number of
+-- every operation after it.
+pub data Increasing {ℓ} {I : Type ℓ} (num : I → ℕ) : List I → Type ℓ where
+  inc_nil : Increasing num []
+  inc_cons : {i : I} {is : List I}
+      → ((k : I) → InList k is → num i < num k)
+      → Increasing num is
+      → Increasing num (i ∷ is)
+
+-- The operations on object `x` up to operation `i`, listed in the order of their numbers, as a run
+-- of `spec` from its initial state to `s`.
+pub record ObjRunUpTo {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
+    (spec : SeqSpec Op Resp) (num : I → ℕ) (i : I) (s : spec.State) : Type ℓ where
+  pub ops : List I
+  -- `i` is the last operation of the list.
+  pub ends_in : (before : List I) × (ops ≡ before ++ [ i ])
+  -- The numbers strictly increase along the list.
+  pub increasing : Increasing num ops
+  -- The list holds the operations on `x` numbered at most `num i`, all of them and nothing else.
+  pub members : (k : I) → InList k ops ↔ (((H.ev k).obj ≡ x) × (num k ≤ num i))
+  -- Their operations and responses, in the order of the list, take `spec` from `spec.init` to `s`.
+  pub run : SeqExec spec spec.init (map (op_resp H) ops) s
+
+-- Two numbers are equal, or one is smaller.
+three_way : (a b : ℕ) → (a < b) ⊎ ((a ≡ b) ⊎ (b < a))
+three_way a b = grind
+
+-- A member of `xs ++ [ i ]` is a member of `xs` or is `i`.
+in_snoc_inv {ℓ} :
+    {A : Type ℓ} {x i : A} (xs : List A) → InList x (xs ++ [ i ]) → InList x xs ⊎ (x ≡ i)
+in_snoc_inv [] here = inr refl
+in_snoc_inv [] (there h) = elim h [ ]
+in_snoc_inv (y ∷ xs) here = inl here
+in_snoc_inv (y ∷ xs) (there h) = elim (in_snoc_inv xs h) [ inl m ↦ inl (there m) | inr e ↦ inr e ]
+
+-- An operation numbered above a whole list goes at its end.
+increasing_snoc {ℓ} : {I : Type ℓ} {num : I → ℕ} {is : List I} {i : I}
+    → Increasing num is
+    → ((k : I) → InList k is → num k < num i)
+    → Increasing num (is ++ [ i ])
+increasing_snoc inc_nil above = inc_cons (λ k hk. elim hk [ ]) inc_nil
+increasing_snoc {num = num} {i = i} (inc_cons {i = j} {is = is} head rest) above =
+    inc_cons (λ k hk. later k (in_snoc_inv is hk)) (increasing_snoc rest λ k hk. above k (there hk))
+  where
+    later : (k : _) → InList k is ⊎ (k ≡ i) → num j < num k
+    later k (inl hk) = head k hk
+    later k (inr eq) = subst (λ z. num j < num z) (sym eq) (above j here)
+
+-- One more step goes at the end of a run. `f` reads an item as an operation and a response.
+seq_exec_snoc {ℓ} :
+    {I Op Resp : Type ℓ} {spec : SeqSpec Op Resp} (f : I → Op × Resp) (is : List I) {i : I}
+    {s t u : spec.State}
+    → SeqExec spec s (map f is) t
+    → spec.step t (f i).0 (f i).1 u
+    → SeqExec spec s (map f (is ++ [ i ])) u
+seq_exec_snoc f [] seq_nil h = seq_step h seq_nil
+seq_exec_snoc f (k ∷ is) (seq_step h0 rest) h = seq_step h0 (seq_exec_snoc f is rest h)
+
+-- Sequential validity gives runs of the specification. Let `v` be the validity of the operations on
+-- `x`, for a numbering that gives distinct numbers to distinct operations on `x`. Then, for each
+-- operation `i` on `x`, the operations on `x` numbered at most `num i`, in increasing number and
+-- with `i` last, form a run of `spec` from `spec.init` to the post-state that `v` gives `i`.
+-- `Linearizable`, `SeqConsistent` and `ObjLinearizable` each provide the validity and the distinct
+-- numbers. Without distinct numbers no such list need exist: another operation on `x` may have the
+-- number of `i`, and a list in strictly increasing number holds only one of the two.
+pub obj_order_valid_gives_run {ℓ} :
+    {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {x : Obj} {spec : SeqSpec Op Resp}
+    {num : I → ℕ} (v : ObjOrderValid H x spec num)
+    → ((i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → num i ≡ num j → i ≡ j)
+    → (i : I) → (H.ev i).obj ≡ x
+    → ObjRunUpTo H x spec num i (v.post i)
+obj_order_valid_gives_run {I = I} {H = H} {x = x} {spec = spec} {num = num} v inj i hi =
+    up_to (suc (num i)) i hi omega
+  where
+    -- `i` goes at the end of a run by the operations on `x` numbered below it, if the run ends in
+    -- the pre-state of `i`.
+    extend : (i : I) (is : List I)
+        → (H.ev i).obj ≡ x
+        → Increasing num is
+        → ((k : I) → InList k is ↔ (((H.ev k).obj ≡ x) × (num k < num i)))
+        → SeqExec spec spec.init (map (op_resp H) is) (v.pre i)
+        → ObjRunUpTo H x spec num i (v.post i)
+    extend i is hi inc below ex = record {
+      ops = is ++ [ i ];
+      ends_in = (is, refl);
+      increasing = increasing_snoc inc λ k hk. ((below k).0 hk).1;
+      members = λ k.
+          (λ m. is_member k (in_snoc_inv is m), λ h. has_member k h (three_way (num k) (num i)));
+      run = seq_exec_snoc _ is ex (v.step_valid i hi);
+    }
+      where
+        is_member : (k : I) → InList k is ⊎ (k ≡ i) → ((H.ev k).obj ≡ x) × (num k ≤ num i)
+        is_member k (inl m) = let h = (below k).0 m in (h.0, omega h.1)
+        is_member k (inr e) = subst (λ z. ((H.ev z).obj ≡ x) × (num z ≤ num i)) (sym e) (hi, omega)
+
+        has_member : (k : I)
+            → ((H.ev k).obj ≡ x) × (num k ≤ num i)
+            → (num k < num i) ⊎ ((num k ≡ num i) ⊎ (num i < num k))
+            → InList k (is ++ [ i ])
+        has_member k (hk, _) (inl lt) = in_append_left is [ i ] ((below k).1 (hk, lt))
+        has_member k (hk, _) (inr (inl eq)) =
+            subst (λ z. InList z (is ++ [ i ])) (sym (inj k i hk hi eq)) (in_snoc_last is i)
+        has_member k (_, le) (inr (inr gt)) = absurd (omega (le, gt))
+
+    -- `i` is the first operation on `x`: nothing is numbered below it.
+    first_run : (i : I)
+        → (H.ev i).obj ≡ x
+        → FirstOn H x num i
+        → v.pre i ≡ spec.init
+        → ObjRunUpTo H x spec num i (v.post i)
+    first_run i hi first eq =
+        extend i [] hi inc_nil (λ k. (λ m. elim m [ ], λ h. absurd (first k h.0 h.1)))
+          (subst (λ s. SeqExec spec spec.init [] s) (sym eq) seq_nil)
+
+    -- `j` is the immediate predecessor of `i`: numbered below `i` is numbered at most `num j`.
+    next_run : (i j : I)
+        → (H.ev i).obj ≡ x
+        → ImmediatelyBeforeOn H x num j i
+        → v.post j ≡ v.pre i
+        → ObjRunUpTo H x spec num j (v.post j)
+        → ObjRunUpTo H x spec num i (v.post i)
+    next_run i j hi (_, j_lt, none_between) eq R =
+        extend i R.ops hi R.increasing
+          (λ k. (λ m. let h = (R.members k).0 m in (h.0, omega (h.1, j_lt)),
+            λ h. (R.members k).1 (h.0, at_most_j k h (three_way (num j) (num k)))))
+          (subst (λ s. SeqExec spec spec.init (map (op_resp H) R.ops) s) eq R.run)
+      where
+        at_most_j : (k : I)
+            → ((H.ev k).obj ≡ x) × (num k < num i)
+            → (num j < num k) ⊎ ((num j ≡ num k) ⊎ (num k < num j))
+            → num k ≤ num j
+        at_most_j k (hk, lt) (inl gt) = absurd (none_between k hk gt lt)
+        at_most_j k _ (inr (inl e)) = omega e
+        at_most_j k _ (inr (inr lt)) = omega lt
+
+    -- Strong induction on the number of `i`, by a bound `n` above it.
+    up_to : (n : ℕ) (i : I) → (H.ev i).obj ≡ x → num i < n → ObjRunUpTo H x spec num i (v.post i)
+    up_to zero i hi lt = absurd (omega lt)
+    up_to (suc n) i hi lt = elim (v.pre_source i hi) [
+      | inl (first, eq) ↦ first_run i hi first eq
+      | inr (j, before, eq) ↦ next_run i j hi before eq (up_to n j before.0 (omega (before.1, lt)))
+    ]
+
+-- Sequential Consistency (after Lamport 1979): there is an injective numbering of the operations
+-- that respects program order (same process, and returned strictly before the other was invoked)
+-- and under which each object's operations are sequentially valid.
+pub record SeqConsistent {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
+    (specs : Obj → SeqSpec Op Resp) : Type ℓ where
+  pub num : I → ℕ
+  pub num_inj : (i j : I) → num i ≡ num j → i ≡ j
+  pub respects_prog : (i j : I) → ProgramBefore (H.ev i) (H.ev j) → num i < num j
+  pub valid_obj : (x : Obj) → ObjOrderValid H x (specs x) num
+
+-- Linearizability (Herlihy & Wing 1990) via linearization points: each operation `i` has an instant
+-- `pt i ∈ [inv_t, ret_t]`, and there is an injective numbering of the operations that gives a
+-- smaller number to a smaller point and under which each object's operations are sequentially
+-- valid. Operations of different processes may share a point; the numbering then orders them.
+pub record Linearizable {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
+    (specs : Obj → SeqSpec Op Resp) : Type ℓ where
   pub pt : I → ℕ
-  pub ord : I → I → Type κ
-  pub is_total : StrictTotalOrder I ord
+  pub num : I → ℕ
+  pub num_inj : (i j : I) → num i ≡ num j → i ≡ j
   pub in_interval : (i : I) → ((H.ev i).inv_t ≤ pt i) × (pt i ≤ (H.ev i).ret_t)
-  pub respects_pt : (i j : I) → pt i < pt j → ord i j
-  pub valid_obj : (x : Obj) → ObjOrderValid H x (specs x) ord
+  pub respects_pt : (i j : I) → pt i < pt j → num i < num j
+  pub valid_obj : (x : Obj) → ObjOrderValid H x (specs x) num
 
--- Linearizability respects real-time precedence globally (`e₁ <_H e₂ ⇒ ord e₁ e₂`).
-pub linearizable_respects_rt {ℓ κ} :
+-- A linearization respects real-time precedence: if `i` returned before `j` was invoked, then `i` has
+-- the smaller number.
+pub linearizable_respects_rt {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
-    (L : Linearizable {ℓ, κ} H specs) (i j : I)
+    (L : Linearizable H specs) (i j : I)
     → RealTimeBefore (H.ev i) (H.ev j)
-    → L.ord i j
+    → L.num i < L.num j
 linearizable_respects_rt L i j rt =
     L.respects_pt i j (omega ((L.in_interval i).1, rt, (L.in_interval j).0))
 
--- Theorem 1 (Herlihy & Wing 1990): Every linearizable history is sequentially consistent.
-pub linearizable_implies_sc {ℓ κ} :
+-- Theorem 1 (Herlihy & Wing 1990): every linearizable history is sequentially consistent, by the same
+-- numbering.
+pub linearizable_implies_sc {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
-    → Linearizable {ℓ, κ} H specs
-    → SeqConsistent {ℓ, κ} H specs
-linearizable_implies_sc {H = H} L = record {
-  ord = L.ord;
-  is_total = L.is_total;
-  respects_prog = λ i j po. linearizable_respects_rt L i j (H.prog_real_time i j po);
+    → Linearizable H specs
+    → SeqConsistent H specs
+linearizable_implies_sc L = record {
+  num = L.num;
+  num_inj = L.num_inj;
+  respects_prog = λ i j po. linearizable_respects_rt L i j po.1;
   valid_obj = L.valid_obj;
 }
 
--- Per-object linearizability witness for a single object `x`: linearization instants inside each
--- event's interval, distinct for distinct events on `x`, and sequentially legal under `pt i < pt j`.
--- `pt_distinct` is stronger than linearizability of `x`: operations that must share an instant
--- (two with the same one-instant interval, say) have no such witness.
+-- Per-object linearizability witness for a single object `x`: a linearization instant inside each
+-- operation's interval, distinct for distinct operations on `x`, and sequential validity in the
+-- order of the instants.
+-- `pt_distinct` is stronger than linearizability of `x`: operations that must share an instant (two
+-- of different processes with the same one-instant interval, say) have no such witness.
 pub record ObjLinearizable {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) : Type ℓ where
   pub pt : I → ℕ
   pub in_interval : (i : I) → (H.ev i).obj ≡ x → ((H.ev i).inv_t ≤ pt i) × (pt i ≤ (H.ev i).ret_t)
-  pub pt_distinct : (i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → i ≢ j → pt i ≢ pt j
-  pub valid : ObjOrderValid {ℓ, 0} H x spec λ i j. pt i < pt j
+  -- Operations on `x` with the same instant are the same operation.
+  pub pt_distinct : (i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → pt i ≡ pt j → i ≡ j
+  pub valid : ObjOrderValid H x spec pt
 
--- Theorem 2 (after Herlihy & Wing 1990 — Locality / Composability):
--- If every individual object `x` in a multi-object history `H` has an `ObjLinearizable` witness
--- (with injective object numbering `oid : Obj → ℕ`), then the entire multi-object history `H` is linearizable.
-pub linearizability_local {ℓ} :
+-- `p * b + m` with `m < b` is ordered by `p` first, and determines both `p` and `m`.
+pair_lt : (b p q m n : ℕ) → m < b → p < q → p * b + m < q * b + n
+pair_lt b p q m n hm h = grind
+
+pair_inj : (b p q m n : ℕ) → m < b → n < b → p * b + m ≡ q * b + n → (p ≡ q) × (m ≡ n)
+pair_inj b p q m n hm hn eq = elim (three_way p q) [
+  | inl lt ↦ absurd (omega (pair_lt b p q m n hm lt, eq))
+  | inr (inl e) ↦ (e, omega (subst (λ r. r * b + m ≡ q * b + n) e eq))
+  | inr (inr gt) ↦ absurd (omega (pair_lt b q p n m hn gt, eq))
+]
+
+pair_lt_fst : (b p q m : ℕ) → m < b → p * b + m < q * b + m → p < q
+pair_lt_fst b p q m hm h = elim (three_way p q) [
+  | inl lt ↦ lt
+  | inr (inl e) ↦ absurd (omega (subst (λ r. r * b + m < q * b + m) e h))
+  | inr (inr gt) ↦ absurd (omega (pair_lt b q p m m hm gt, h))
+]
+
+-- Theorem 2 (locality with distinct points and boundedly many objects, after Herlihy & Wing 1990):
+-- if every object `x` of the history has an `ObjLinearizable` witness, whose instants are distinct for
+-- distinct operations on `x`, and `oid` numbers the objects injectively below `bound`, then the whole
+-- history is linearizable. The global number of an operation is its instant times `bound`, plus the
+-- number of its object. Herlihy and Wing's theorem has neither restriction.
+pub locality_with_distinct_points {ℓ} :
     {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
-    (oid : Obj → ℕ)
+    (oid : Obj → ℕ) (bound : ℕ)
+    → ((x : Obj) → oid x < bound)
     → ((x y : Obj) → oid x ≡ oid y → x ≡ y)
     → ((x : Obj) → ObjLinearizable H x (specs x))
-    → Linearizable {ℓ, 0} H specs
-linearizability_local {I = I} {Obj = Obj} H specs oid oid_inj local = record {
+    → Linearizable H specs
+locality_with_distinct_points {I = I} {Obj = Obj} H specs oid bound oid_lt oid_inj local = record {
   pt = g_pt;
-  ord = g_ord;
-  is_total = record { irrefl = go_irrefl; trans = go_trans; total = go_total };
+  num = g_num;
+  num_inj = g_inj;
   in_interval = λ i. (local (H.ev i).obj).in_interval i refl;
-  respects_pt = λ i j lt. inl lt;
+  respects_pt = λ i j lt. pair_lt bound _ _ _ _ (oid_lt _) lt;
   valid_obj = λ x. obj_order_valid_congr (agree_on_x x) (local x).valid;
 }
   where
     g_pt : I → ℕ
     g_pt i = (local (H.ev i).obj).pt i
 
-    g_ord : I → I → Type 0
-    g_ord i j = (g_pt i < g_pt j) ⊎ ((g_pt i ≡ g_pt j) × (oid (H.ev i).obj < oid (H.ev j).obj))
+    g_num : I → ℕ
+    g_num i = g_pt i * bound + oid (H.ev i).obj
 
-    go_irrefl : (i : I) → ¬ g_ord i i
-    go_irrefl i (inl lt) = absurd (omega lt)
-    go_irrefl i (inr p) = absurd (omega p.1)
+    g_inj : (i j : I) → g_num i ≡ g_num j → i ≡ j
+    g_inj i j eq =
+        let both : (g_pt i ≡ g_pt j) × (oid (H.ev i).obj ≡ oid (H.ev j).obj) =
+          pair_inj bound _ _ _ _ (oid_lt _) (oid_lt _) eq in
+        let same_obj : (H.ev i).obj ≡ (H.ev j).obj = oid_inj _ _ both.1 in
+        let same_pt : (local (H.ev j).obj).pt i ≡ (local (H.ev j).obj).pt j =
+          subst (λ y. (local y).pt i ≡ (local (H.ev j).obj).pt j) same_obj both.0 in
+        (local (H.ev j).obj).pt_distinct i j same_obj refl same_pt
 
-    go_trans : (i j k : I) → g_ord i j → g_ord j k → g_ord i k
-    go_trans i j k (inl lt1) (inl lt2) = inl (omega (lt1, lt2))
-    go_trans i j k (inl lt1) (inr e2) = inl (omega (lt1, e2.0))
-    go_trans i j k (inr e1) (inl lt2) = inl (omega (e1.0, lt2))
-    go_trans i j k (inr e1) (inr e2) = inr (omega (e1.0, e2.0), omega (e1.1, e2.1))
-
-    nat_tri : (a b : ℕ) → (a < b) ⊎ ((a ≡ b) ⊎ (b < a))
-    nat_tri a b = grind
-
-    go_total : (i j : I) → i ≢ j → g_ord i j ⊎ g_ord j i
-    go_total i j neq = elim (nat_tri (g_pt i) (g_pt j)) [
-      | inl lt ↦ inl (inl lt)
-      | inr rest ↦ elim rest [
-        | inl eq_pt ↦ elim (nat_tri (oid (H.ev i).obj) (oid (H.ev j).obj)) [
-          | inl lt_o ↦ inl (inr (eq_pt, lt_o))
-          | inr rest_o ↦ elim rest_o [
-            | inl eq_o ↦
-                let same_obj : (H.ev i).obj ≡ (H.ev j).obj = oid_inj _ _ eq_o in
-                let pi_eq : (local (H.ev j).obj).pt i ≡ (local (H.ev j).obj).pt j =
-                  subst (λ x. (local x).pt i ≡ (local (H.ev j).obj).pt j) same_obj eq_pt in
-                absurd ((local (H.ev j).obj).pt_distinct i j same_obj refl neq pi_eq)
-            | inr gt_o ↦ inr (inr (sym eq_pt, gt_o))
-          ]
-        ]
-        | inr gt ↦ inr (inl gt)
-      ]
-    ]
-
-    pt_eq_x : (x : Obj) (i : I) → (H.ev i).obj ≡ x → g_pt i ≡ (local x).pt i
-    pt_eq_x x i hi = subst (λ y. (local (H.ev i).obj).pt i ≡ (local y).pt i) hi refl
+    -- On `x`, the global number is the instant of `x`'s own witness times `bound`, plus `oid x`.
+    num_on_x : (x : Obj) (i : I) → (H.ev i).obj ≡ x → g_num i ≡ (local x).pt i * bound + oid x
+    num_on_x x i hi = subst (λ y. g_num i ≡ (local y).pt i * bound + oid y) hi refl
 
     agree_on_x : (x : Obj) (i j : I)
         → (H.ev i).obj ≡ x
         → (H.ev j).obj ≡ x
-        → ((local x).pt i < (local x).pt j) ↔ g_ord i j
-    agree_on_x x i j hi hj = (λ lt. inl (omega (pt_eq_x x i hi, pt_eq_x x j hj, lt)),
-        λ o. elim o [
-          | inl lt ↦ omega (pt_eq_x x i hi, pt_eq_x x j hj, lt)
-          | inr tie ↦
-              let eq_o : oid (H.ev i).obj ≡ oid (H.ev j).obj =
-                subst (λ y. oid (H.ev i).obj ≡ oid y) (sym hj)
-                  (subst (λ y. oid (H.ev i).obj ≡ oid y) hi refl) in
-              absurd (omega (eq_o, tie.1))
-        ])
+        → ((local x).pt i < (local x).pt j) ↔ (g_num i < g_num j)
+    agree_on_x x i j hi hj =
+        (λ lt. omega (num_on_x x i hi, num_on_x x j hj,
+            pair_lt bound ((local x).pt i) ((local x).pt j) (oid x) (oid x) (oid_lt x) lt),
+          λ lt.
+            pair_lt_fst bound _ _ (oid x) (oid_lt x) (omega (num_on_x x i hi, num_on_x x j hj, lt)))
