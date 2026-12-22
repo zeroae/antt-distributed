@@ -3,7 +3,9 @@
 -- Discrete deterministic network calculus: arrival curves, service curves, worst-case backlog bounds,
 -- rate-latency token-bucket envelopes, and discrete leaky-bucket capacity invariants.
 -- Follows Le Boudec & Thiran (2001), "Network Calculus: A Theory of Deterministic Queuing Systems".
-from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use leb
+from std.Bool use cond
 from std.Path use ◌≡◌
 
 -- A cumulative flow `F : ℕ → ℕ` is non-decreasing with `F 0 ≡ 0`.
@@ -83,25 +85,48 @@ pub record BucketState : Type 0 where
   pub refilled : ℕ
   pub spent : ℕ
 
--- One refill-and-debit step of a discrete token bucket with clipping at `cap`. Subtraction stops
--- at 0, so a `cost` above the available tokens is still booked whole in `spent`.
+-- What a bucket with `avail` tokens debits for a request of `cost`: the whole cost if the tokens
+-- cover it, and nothing otherwise.
+abbrev pub bucket_debit : ℕ → ℕ → ℕ
+bucket_debit avail cost = cond (leb cost avail) cost 0
+
+-- One step of a discrete token bucket: refill by `gain`, clipped at `cap`, then debit `cost` if the
+-- refilled tokens cover it. A cost that they do not cover is refused, and the refill stands.
 abbrev pub bucket_step : BucketState → ℕ → ℕ → BucketState
-bucket_step s gain cost = record {
-  cap = s.cap;
-  avail = min s.cap (s.avail + gain) - cost;
-  refilled = s.refilled + gain;
-  spent = s.spent + cost;
-}
+bucket_step s gain cost =
+    let refill : ℕ = min s.cap (s.avail + gain) in
+    let debit : ℕ = bucket_debit refill cost in
+    record {
+      cap = s.cap;
+      avail = refill - debit;
+      refilled = s.refilled + gain;
+      spent = s.spent + debit;
+    }
 
 -- Bucket safety invariant: available tokens never exceed `cap`, and `avail + spent ≤ cap + refilled`.
 abbrev pub BucketInv : BucketState → Type 0
 BucketInv s = (s.avail ≤ s.cap) × (s.avail + s.spent ≤ s.cap + s.refilled)
 
--- Theorem 3 — Token Bucket Envelope Soundness:
--- Every guarded debit (`cost ≤ min cap (avail + gain)`) preserves `avail ≤ cap` and
--- proves cumulative admissions `spent` are forever bounded by `cap + refilled`.
-pub bucket_step_preserves : (s : BucketState) (gain cost : ℕ)
-    → BucketInv s
+-- A cost above the refilled tokens is refused: the step spends nothing.
+pub bucket_step_refused : (s : BucketState) (gain cost : ℕ)
+    → min s.cap (s.avail + gain) < cost
+    → bucket_step s gain cost
+      ≡ record s { avail = min s.cap (s.avail + gain); refilled = s.refilled + gain }
+bucket_step_refused s gain cost over = grind
+
+-- A cost that the refilled tokens cover is spent whole.
+pub bucket_step_covered : (s : BucketState) (gain cost : ℕ)
     → cost ≤ min s.cap (s.avail + gain)
-    → BucketInv (bucket_step s gain cost)
-bucket_step_preserves s gain cost inv ok = (grind (inv.0, ok), grind (inv.0, inv.1, ok))
+    → bucket_step s gain cost ≡ record s {
+      avail = min s.cap (s.avail + gain) - cost;
+      refilled = s.refilled + gain;
+      spent = s.spent + cost;
+    }
+bucket_step_covered s gain cost ok = grind
+
+-- Theorem 3 — Token Bucket Envelope Soundness:
+-- Every step preserves the invariant, whatever its cost: available tokens stay within `cap`, and
+-- cumulative debits `spent` are bounded by `cap + refilled`.
+pub bucket_step_preserves :
+    (s : BucketState) (gain cost : ℕ) → BucketInv s → BucketInv (bucket_step s gain cost)
+bucket_step_preserves s gain cost inv = (grind inv.0, grind (inv.0, inv.1))
