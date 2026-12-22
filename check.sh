@@ -3,11 +3,26 @@ set -euo pipefail
 
 ANTT="${ANTT_BIN:-npx -y @zeroae/antt}"
 
-echo "=== 1. Checking core library (full kernel check, --no-cache, zero axioms) ==="
-$ANTT check --no-cache src
+# Checks the project in the current folder. The checker exits 0 on a warning (an unused import, a
+# pattern name that is no constructor), so a warning, `<file>:<line>:<col>: warning: …`, fails here.
+check_project() {
+  local out status=0
+  out="$($ANTT check --no-cache src 2>&1)" || status=$?
+  printf '%s\n' "$out"
+  if [ "$status" -ne 0 ]; then
+    return "$status"
+  fi
+  if grep -Eq '^[^ ].*:[0-9]+:[0-9]+: warning: ' <<<"$out"; then
+    echo "FAIL: the checker admitted $PWD/src with a warning" >&2
+    return 1
+  fi
+}
 
-echo "=== 2. Checking external examples consumer (--no-cache) ==="
-(cd examples && $ANTT check --no-cache src)
+echo "=== 1. Checking core library (full kernel check, --no-cache, zero axioms, zero warnings) ==="
+check_project
+
+echo "=== 2. Checking external examples consumer (--no-cache, zero warnings) ==="
+(cd examples && check_project)
 
 echo "=== 3. Verifying negative controls are refused ==="
 # A control passes only when the checker refuses it (exit status 1), every error it reports is
