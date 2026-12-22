@@ -62,7 +62,7 @@ lease2 = record { owner = 2; start = 1000; expiry = 2000; non_empty = omega }
 -- A freshly calibrated gateway clock that shows 500 passes the guard of lease 1: its interval
 -- `[498, 502]` lies inside `[0, 1000)`. So lease 1 is valid at the true time of any valid sample.
 pub concrete_lease_valid : {t : ℕ} → ValidSample (gw_cal 500) 0 t → LeaseValidAt lease1 t
-concrete_lease_valid vs = lease_guard_sound {l = lease1} vs (omega, omega)
+concrete_lease_valid vs = lease_guard_sound lease1 vs (omega, omega)
 
 -- Concrete lease handover safety: at no physical instant `t` do both owners hold a valid sample
 -- that passes the guard of their own lease.
