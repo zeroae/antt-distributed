@@ -24,13 +24,15 @@ from distributed.Consistency.Axiomatic use
 from distributed.Consistency.History use SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
-    History, Linearizable, ObjLinearizable, SeqConsistent
+    History, Linearizable, ObjLinearizable, ObjOrderValid, ObjRunUpTo, SeqConsistent
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
 from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
 use distributed.Impossibility.Cap
-from distributed.Impossibility.Cap use AtomicRegSpec, read_only_history, write_then_read_history
+from distributed.Impossibility.Cap use
+    AtomicRegSpec, RegOp, RegResp, read_only_history, read_val, reg_read, reg_write,
+    write_then_read_history
 use distributed.Network.Channel
 from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
 use distributed.Network.Crash
@@ -270,6 +272,34 @@ pub linearizable_implies_sc {ℓ} :
     → Linearizable H specs
     → SeqConsistent H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
+
+-- Sequential validity gives runs of the specification: for a numbering that gives distinct numbers
+-- to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`) of
+-- exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
+-- `i` last. Their operations and responses are a run of `spec` from its initial state to the
+-- post-state of `i`. The numbering of a linearizable or a sequentially consistent history is such a
+-- numbering for every object.
+pub obj_order_valid_gives_run {ℓ} :
+    {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {x : Obj} {spec : SeqSpec Op Resp}
+    {num : I → ℕ} (v : ObjOrderValid H x spec num)
+    → ((i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → num i ≡ num j → i ≡ j)
+    → (i : I) → (H.ev i).obj ≡ x
+    → ObjRunUpTo H x spec num i (v.post i)
+obj_order_valid_gives_run = Linearizability.obj_order_valid_gives_run
+
+-- A linearizable register returns no invented value: in a linearizable history of registers with
+-- initial value `0`, each read returns `0` or the value of a write on the same register that the
+-- linearization numbers before the read. It does not say that this write is the last one before it.
+pub linearizable_read_returns_initial_or_written :
+    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. AtomicRegSpec)
+    (i : I)
+    → (H.ev i).op ≡ reg_read
+    → (v : ℕ) × ((H.ev i).resp ≡ read_val v)
+      × ((v ≡ 0)
+          ⊎ ((j : I) × ((H.ev j).obj ≡ (H.ev i).obj)
+              × ((H.ev j).op ≡ reg_write v)
+              × (L.num j < L.num i)))
+linearizable_read_returns_initial_or_written = Cap.linearizable_read_returns_initial_or_written
 
 -- Locality with distinct points (after Herlihy & Wing 1990): per-object witnesses whose linearization
 -- points are distinct for distinct operations (`ObjLinearizable`) compose to a linearization of the
