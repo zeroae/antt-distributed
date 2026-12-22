@@ -344,7 +344,7 @@ pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
     → (t : ℕ) → A.cum t - D.cum t ≤ b + r * T
 rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
--- ---- Layer 6: Classical Impossibilities & Lower Bounds ----
+-- ---- Layer 6: Impossibility and Separation Results ----
 
 -- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): no value `v` is
 -- the read's result both in a linearizable read-only history and in a linearizable history where a
