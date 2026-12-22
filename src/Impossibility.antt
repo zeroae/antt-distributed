@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Impossibility and separation results: the two-history core of the CAP argument, absence in
--- lagging reads, and monotone and non-monotone predicates over joins.
+-- Impossibility and separation results: the two-history lemma behind CAP, absence in lagging reads,
+-- and monotone and non-monotone predicates over joins.
 pub mod Cap
 pub mod Ambiguity
 pub mod Calm

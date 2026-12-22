@@ -1,13 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- The two-history core of the CAP argument (after Gilbert & Lynch, SIGACT News 2002):
--- a read of an atomic register that returns the same value alone and after a completed `write 1`
--- is not linearizable in both histories. Nodes, messages, partitions and availability are not
--- modelled: that a partitioned node cannot tell the two runs apart is assumed, not proved.
-from Prim.Native.Nat use ℕ
+-- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch, SIGACT News 2002):
+-- no one value is the result of a read of an atomic register both when nothing was written and after
+-- a completed `write 1`, if both histories are linearizable. This is not the CAP theorem: nodes,
+-- messages, partitions and availability are not modelled, and nothing here says that a partitioned
+-- node must return the same value in both histories.
+from Prim.Native.Nat use ℕ, ◌<◌
 from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History, Linearizable, ObjOrderValid
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Operations and responses of a single read/write register over `ℕ` (initial value `0`).
 pub data RegOp : Type 0 where
@@ -34,11 +36,18 @@ read_val_inj {a = a} {b = b} eq = subst (λ r. a ≡ unpack r) eq refl
     unpack (read_val n) = n
     unpack write_ok = 0
 
+-- A read returns the state it starts from, and a write leaves the value it wrote.
+pub read_result : {s t v w : ℕ} → RegStep s reg_read (read_val v) t → s ≡ w → v ≡ w
+read_result step_read eq = eq
+
+pub write_result : {s t w : ℕ} → RegStep s (reg_write w) write_ok t → t ≡ w
+write_result step_write = refl
+
 -- Single-object identifier type.
 pub data SingleObj : Type 0 where
   reg0 : SingleObj
 
--- History `H_read_only v`: only Node 2 executes `Read` at `[2, 3]`, returning `v` (no writes occur).
+-- The read-only history: process 2 reads at `[2, 3]` and gets `v`. Nothing is written.
 pub data SoloIdx : Type 0 where
   ev_solo_read : SoloIdx
 
@@ -53,36 +62,29 @@ read_only_history v = record {
     ret_t = 3;
     well_formed = omega;
   };
-  prog_ord = λ _ _. ⊥;
-  prog_real_time = λ _ _ h. absurd h;
 }
 
--- Lemma 1: In any linearizable read-only execution of an atomic register initialized to `0`,
--- the solo read MUST return `0`.
+-- Lemma 1: in a linearizable read-only history of an atomic register initialized to `0`, the read
+-- returns `0`.
 pub linearizable_read_only_returns_zero :
-    (v : ℕ) → Linearizable {0, 0} (read_only_history v) (λ _. AtomicRegSpec) → v ≡ 0
+    (v : ℕ) → Linearizable (read_only_history v) (λ _. AtomicRegSpec) → v ≡ 0
 unfolding read_only_history
 linearizable_read_only_returns_zero v L =
-    let vo : ObjOrderValid (read_only_history v) reg0 AtomicRegSpec L.ord = L.valid_obj reg0 in
-    let pre0 : vo.pre ev_solo_read ≡ 0 = vo.init_first ev_solo_read refl λ k _ o. no_pred k o in
-    let st : RegStep (vo.pre ev_solo_read) reg_read (read_val v) (vo.post ev_solo_read) =
-      vo.step_valid ev_solo_read refl in
-    extract_read st pre0
-  where
-    no_pred : (k : SoloIdx) → L.ord k ev_solo_read → ⊥
-    no_pred ev_solo_read o = L.is_total.irrefl ev_solo_read o
+    let vo : ObjOrderValid (read_only_history v) reg0 AtomicRegSpec L.num = L.valid_obj reg0 in
+    let starts_at_zero : vo.pre ev_solo_read ≡ 0 = elim (vo.pre_source ev_solo_read refl) [
+      | inl (_, eq) ↦ eq
+      | inr (ev_solo_read, (_, lt, _), _) ↦ absurd (omega lt)
+    ] in
+    read_result (vo.step_valid ev_solo_read refl) starts_at_zero
 
-    extract_read : {s t : ℕ} → RegStep s reg_read (read_val v) t → s ≡ 0 → v ≡ 0
-    extract_read step_read eq = eq
-
--- History `H_partitioned v`: Node 1 executes `Write(1)` at `[0, 1]` returning `write_ok`,
--- followed in real time by Node 2 executing `Read` at `[2, 3]` returning `v`.
+-- The write-then-read history: process 1 writes `1` at `[0, 1]`, and process 2 reads at `[2, 3]` and
+-- gets `v`. The write returns before the read is invoked.
 pub data TwoIdx : Type 0 where
   ev_write : TwoIdx
   ev_read : TwoIdx
 
-unfoldable pub partitioned_history : ℕ → History TwoIdx SingleObj RegOp RegResp
-partitioned_history v = record {
+unfoldable pub write_then_read_history : ℕ → History TwoIdx SingleObj RegOp RegResp
+write_then_read_history v = record {
   ev = λ i. elim i [
     | ev_write ↦ record {
       proc = 1;
@@ -103,61 +105,33 @@ partitioned_history v = record {
       well_formed = omega;
     }
   ];
-  prog_ord = λ _ _. ⊥;
-  prog_real_time = λ _ _ h. absurd h;
 }
 
--- Lemma 2: In any linearizable execution where `Write(1)` finishes at `t = 1` strictly before
--- `Read` starts at `t = 2`, `Read` MUST return `1`.
+-- Lemma 2: in a linearizable history where a write of `1` returns before the read is invoked, the read
+-- returns `1`.
 pub linearizable_write_then_read_returns_one :
-    (v : ℕ) → Linearizable {0, 0} (partitioned_history v) (λ _. AtomicRegSpec) → v ≡ 1
-unfolding partitioned_history
+    (v : ℕ) → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 1
+unfolding write_then_read_history
 linearizable_write_then_read_returns_one v L =
-    let vo : ObjOrderValid (partitioned_history v) reg0 AtomicRegSpec L.ord = L.valid_obj reg0 in
-    let w_lt_r : L.ord ev_write ev_read =
+    let vo : ObjOrderValid (write_then_read_history v) reg0 AtomicRegSpec L.num =
+      L.valid_obj reg0 in
+    let write_first : L.num ev_write < L.num ev_read =
       L.respects_pt ev_write ev_read
         (omega ((L.in_interval ev_write).1, (L.in_interval ev_read).0)) in
-    let chain : vo.post ev_write ≡ vo.pre ev_read =
-      vo.adjacent_chain ev_write ev_read refl refl w_lt_r λ k _ o1 o2. no_mid k o1 o2 in
-    let sw : RegStep (vo.pre ev_write) (reg_write 1) write_ok (vo.post ev_write) =
-      vo.step_valid ev_write refl in
-    let sr : RegStep (vo.pre ev_read) reg_read (read_val v) (vo.post ev_read) =
-      vo.step_valid ev_read refl in
-    extract_chain sw sr chain
-  where
-    no_mid : (k : TwoIdx) → L.ord ev_write k → ¬ L.ord k ev_read
-    no_mid ev_write o1 _ = L.is_total.irrefl ev_write o1
-    no_mid ev_read _ o2 = L.is_total.irrefl ev_read o2
+    let starts_at_one : vo.pre ev_read ≡ 1 = elim (vo.pre_source ev_read refl) [
+      | inl (first, _) ↦ absurd (first ev_write refl write_first)
+      | inr (ev_write, _, eq) ↦ sym eq ∙ write_result (vo.step_valid ev_write refl)
+      | inr (ev_read, (_, lt, _), _) ↦ absurd (omega lt)
+    ] in
+    read_result (vo.step_valid ev_read refl) starts_at_one
 
-    extract_chain : {s1 t1 s2 t2 : ℕ}
-        → RegStep s1 (reg_write 1) write_ok t1
-        → RegStep s2 reg_read (read_val v) t2
-        → t1 ≡ s2
-        → v ≡ 1
-    extract_chain step_write step_read eq = sym eq
-
--- The assumption the argument rests on, as a record: two numbers and an equality between them.
--- It stands for a partitioned two-node register protocol that is available on both sides:
---   - `n2_solo_val` is what Node 2 returns in the read-only execution (no writes anywhere).
---   - `n2_part_val` is what Node 2 returns in the partitioned execution (Node 1 wrote `1` across the cut).
---   - `partition_indistinguishable`: because all cross-partition messages are dropped, Node 2 has the
---     exact same local view in both runs and therefore returns the same value (`n2_part_val ≡ n2_solo_val`).
--- Nothing in the record is a protocol: any number `n` gives one, with both values `n`.
-pub record PartitionedAvailableProtocol : Type 0 where
-  pub n2_solo_val : ℕ
-  pub n2_part_val : ℕ
-  pub partition_indistinguishable : n2_part_val ≡ n2_solo_val
-
--- The two-history core of CAP (after Gilbert & Lynch 2002):
--- if the read returns the same value in the solo-read history and in the write-then-read history,
--- the two histories are not both linearizable for an atomic register.
-pub cap_impossibility : (P : PartitionedAvailableProtocol)
-    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+-- The two-history lemma (after Gilbert & Lynch 2002): no value `v` is the read's result both in a
+-- linearizable read-only history and in a linearizable history where a write of `1` returns before the
+-- read is invoked.
+pub cap_two_history_lemma : (v : ℕ)
+    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
+    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
     → ⊥
-cap_impossibility P lin_solo lin_part =
-    let solo_zero : P.n2_solo_val ≡ 0 =
-      linearizable_read_only_returns_zero P.n2_solo_val lin_solo in
-    let part_one : P.n2_part_val ≡ 1 =
-      linearizable_write_then_read_returns_one P.n2_part_val lin_part in
-    absurd (omega (P.partition_indistinguishable, solo_zero, part_one))
+cap_two_history_lemma v solo after_write = absurd (
+    omega (linearizable_read_only_returns_zero v solo,
+      linearizable_write_then_read_returns_one v after_write))

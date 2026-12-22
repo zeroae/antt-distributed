@@ -1,20 +1,23 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Example 2: Fenced, deduplicated, conserved resource accounting.
--- Instantiates `Network.Crash`, `Algebra.Idempotency`, and `Algebra.PCM`, as three separate lemmas
+-- Instantiates `Network.Crash`, `Algebra.Idempotency`, and `Algebra.PCM` in three separate parts
 -- (no single execution joins them).
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Algebra.Idempotency use
-    DedupAct, DedupLTS, DedupState, count_effects, dedup_at_most_once
+    DedupAct, DedupLTS, DedupState, count_effects, dedup_at_most_once, dedup_fresh, dedup_replay
 from distributed.Algebra.PCM use
     Conserved, EscrowState, escrow_local_spend_conserved, escrow_settle_conserved, get_share,
     set_share, sum_list
+from distributed.Network.Channel use here, there
 from distributed.Network.Crash use
-    FencedAct, FencedLTS, FencedState, FencedStep, commit_write, stale_token_excluded
-from distributed.Transition.LTS use Exec
+    FencedAct, FencedLTS, FencedState, FencedStep, commit_write, enqueue_write, f_commit, f_enqueue,
+    f_grant, f_install, fenced_step_token_granted, grant_token, install_fence, stale_token_excluded
+from distributed.Transition.LTS use Exec, nil, step
 from native.Decide use ℕ_discrete
 from std.List use List, [], ◌∷◌
-from std.Path use refl
+from std.Logic use inr
+from std.Path use refl, ◌≡◌
 
 -- 1. At-most-once debit over an adversarial duplicating/reordering network.
 abbrev debit_apply : ℕ → ℕ → ℕ
@@ -26,6 +29,29 @@ pub debit_applied_at_most_once :
     → count_effects req_id (λ x. ℕ_discrete x req_id) ex ≤ 1
 debit_applied_at_most_once req_id ex = dedup_at_most_once req_id (λ x. ℕ_discrete x req_id) ex
 
+-- A concrete run from balance 100: request 7 debits 30, a duplicate of it arrives, then request 8
+-- debits 10. The duplicate changes nothing, so the balance ends at 60, not 30.
+abbrev debit : ℕ → ℕ → DedupAct ℕ ℕ
+debit id cost = record { req_id = id; op = cost }
+
+pub debit_run :
+    Exec
+      (DedupLTS 100 debit_apply)
+      (record { base = 100; seen = [] })
+      [ debit 7 30, debit 7 30, debit 8 10 ]
+      (record { base = 60; seen = [ 8, 7 ] })
+debit_run =
+    step (dedup_fresh λ h. elim h [ ])
+      (step (dedup_replay here) (step (dedup_fresh λ h. elim h [ there h' ↦ elim h' [ ] ]) nil))
+
+-- Computed, not bounded: request 7 took effect once although it arrived twice, and request 9 never.
+-- The counts compute only where `count_effects` unfolds.
+pub debit_run_effects :
+    (count_effects 7 (λ x. ℕ_discrete x 7) debit_run ≡ 1)
+    × (count_effects 9 (λ x. ℕ_discrete x 9) debit_run ≡ 0)
+unfolding count_effects ℕ_discrete debit_run
+debit_run_effects = (refl, refl)
+
 -- 2. Stale owner exclusion after fencing takeover: token 1 cannot commit after fence reaches 2.
 pub old_leader_fenced_out : {s₁ s₂ s₃ : FencedState ℕ} {xs : List (FencedAct ℕ)} {v : ℕ}
     → 2 ≤ s₁.fence
@@ -33,6 +59,31 @@ pub old_leader_fenced_out : {s₁ s₂ s₃ : FencedState ℕ} {xs : List (Fence
     → FencedStep s₂ (commit_write 1 v) s₃
     → ⊥
 old_leader_fenced_out le ex st = stale_token_excluded omega le ex st
+
+-- A concrete run. Nothing can be written before a grant, so it starts with one: token 1 is granted
+-- and its write of 7 commits; then token 2 is granted and its owner takes over by raising the fence.
+abbrev taken_over : FencedState ℕ
+taken_over = record { issued = 2; fence = 2; stored = 7; pool = [ (1, 7) ] }
+
+pub takeover_run :
+    Exec
+      (FencedLTS 0)
+      (record { issued = 0; fence = 0; stored = 0; pool = [] })
+      [ grant_token, enqueue_write 1 7, commit_write 1 7, grant_token, install_fence 2 ]
+      taken_over
+takeover_run = step f_grant (
+    step (f_enqueue (omega, omega)) (
+      step (f_commit here (omega, omega) omega)
+        (step f_grant (step (f_install omega (omega, omega)) nil))))
+
+-- The write of token 1 is still in flight at the end of that run, and no copy of it can commit.
+pub old_write_refused_after_takeover :
+    {s : FencedState ℕ} → FencedStep taken_over (commit_write 1 7) s → ⊥
+old_write_refused_after_takeover st = old_leader_fenced_out omega nil st
+
+-- A write with token 0, which nobody is ever granted, is refused in every state.
+pub token_zero_refused : {s s' : FencedState ℕ} {v : ℕ} → FencedStep s (commit_write 0 v) s' → ⊥
+token_zero_refused st = absurd (omega ((fenced_step_token_granted (inr st)).0))
 
 -- 3. End-to-end escrow workflow: initial budget 100 split `[ 40, 30 ]` + reserve 30.
 -- Node 0 spends 15 locally, then settles actual cost 10 (returning 5 to reserve): total stays 100.

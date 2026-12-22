@@ -30,19 +30,20 @@ use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
 from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
 use distributed.Impossibility.Cap
-from distributed.Impossibility.Cap use
-    AtomicRegSpec, PartitionedAvailableProtocol, partitioned_history, read_only_history
+from distributed.Impossibility.Cap use AtomicRegSpec, read_only_history, write_then_read_history
 use distributed.Network.Channel
 from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
 use distributed.Network.Crash
-from distributed.Network.Crash use FencedAct, FencedLTS, FencedState, FencedStep, commit_write
+from distributed.Network.Crash use
+    FencedAct, FencedLTS, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write
 use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
 from distributed.Time.BoundedClock use
     Calibration, Contains, Interval, StrictlyBefore, ValidSample, display, lower, radius, upper
 use distributed.Time.HappensBefore
-from distributed.Time.HappensBefore use ClockCondition, EventSystem, HappensBefore, LocalClockRules
+from distributed.Time.HappensBefore use
+    ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
 use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
@@ -50,15 +51,15 @@ from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
 use distributed.Transition.IOA
 from distributed.Transition.IOA use AllActive, Compatible, Compose, IOA, restrict_trace, to_lts
 use distributed.Transition.LTS
-from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable, Trace
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
 use distributed.Transition.Simulation
-from distributed.Transition.Simulation use ForwardSim
+from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
     Always, Behavior, LeadsTo, LiftPred, StateWeakFairness, StutterRun
 from std.Bool use Bool, false, true
-from std.List use List, flat_map
-from std.Logic use ◌↔◌
+from std.List use List, []
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -71,13 +72,15 @@ pub invariant_sound {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → P s
 invariant_sound = LTS.invariant_sound
 
--- Forward simulation implies trace inclusion under the simulation's own action map `S.map_act`
--- (after Lynch & Vaandrager 1995). The map is free, so this says nothing about observable traces.
-pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
-    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
-    {xs : List M₁.Action}
-    → Trace M₁ xs
-    → Trace M₂ (flat_map S.map_act xs)
+-- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995): given a simulation of `M₁`
+-- by `M₂` for the observations `obs₁` and `obs₂` of their actions, every observable trace of `M₁` is
+-- an observable trace of `M₂`.
+pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} :
+    {Obs : Type ο} {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} {obs₁ : M₁.Action → Option Obs}
+    {obs₂ : M₂.Action → Option Obs}
+    → ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, ο, μ} M₁ M₂ obs₁ obs₂
+    → {os : List Obs} → ObsTrace M₁ obs₁ os
+    → ObsTrace M₂ obs₂ os
 forward_sim_trace = Simulation.forward_sim_trace
 
 -- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
@@ -121,11 +124,17 @@ wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
 -- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
 
 -- Verdi / Lynch network hierarchy: a forward simulation from FIFO to adversarial async (loss +
--- duplication + reordering). Its action map is the identity but is not visible here, and a
--- `ForwardSim` in the reverse direction exists too (with another map).
+-- duplication + reordering) where both sides observe every action, so every trace of sends,
+-- deliveries and drops of the FIFO channel is one of the async channel.
 pub fifo_refines_async {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M)
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M) some some
 fifo_refines_async = Channel.fifo_refines_async
+
+-- The converse fails: given one message, no forward simulation from async to FIFO exists where both
+-- sides observe every action (one send followed by two deliveries is a trace of async alone).
+pub async_not_refines_fifo {ℓ μ} :
+    (M : Type ℓ) → M → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (AsyncChannel M) (FifoChannel M) some some → ⊥
+async_not_refines_fifo = Channel.async_not_refines_fifo
 
 -- No-forgery invariant of authenticated asynchronous channels.
 pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)
@@ -145,6 +154,27 @@ pub stale_token_excluded {ℓ} :
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
 
+-- Granted writes: after any run from an initial state, each write in flight carries a token from 1 up
+-- to the number issued. Either the run commits nothing and storage holds the initial value, or
+-- storage holds the last write committed, whose token lies in that range too.
+pub fenced_writes_granted {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
+    → (FencedLTS v0).Init s₀
+    → Exec (FencedLTS v0) s₀ xs s
+    → ((tok : ℕ) (v : Val) → InList (tok, v) s.pool → Granted s tok)
+      × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
+fenced_writes_granted = Crash.fenced_writes_granted
+
+-- Nothing before the first grant: a run from an initial state that ends with no token issued leaves
+-- no write in flight, has committed none, and leaves the initial value in storage.
+pub nothing_committed_before_grant {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
+    → (FencedLTS v0).Init s₀
+    → Exec (FencedLTS v0) s₀ xs s
+    → s.issued ≡ 0
+    → (s.pool ≡ []) × NoCommit xs × (s.stored ≡ v0)
+nothing_committed_before_grant = Crash.nothing_committed_before_grant
+
 -- Timeout ambiguity (the lost-reply case of Gray 1978): no client oracle distinguishes committed
 -- from dropped RPCs.
 pub no_client_commit_oracle {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
@@ -163,20 +193,40 @@ pub lamport_clock_theorem {ℓ} :
     {S : EventSystem {ℓ}} {C : S.Event → ℕ} → LocalClockRules S C → ClockCondition S C
 lamport_clock_theorem = HappensBefore.lamport_clock_theorem
 
--- Fidge-Mattern characterization (1988/1989): `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
--- `VectorClockRules`. The rules assume the converse direction (`vc_past_complete`).
-pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+-- Totality of Lamport's tie-broken order (1978): it relates any two distinct events one way or the
+-- other, for a clock that satisfies the local rules, when two distinct events of one process
+-- (`pid a ≡ pid b`) are locally ordered one way or the other.
+pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ} (pid : S.Event → ℕ)
+    → LocalClockRules S C
+    → ((a b : S.Event) → a ≢ b → pid a ≡ pid b → S.local_ord a b ⊎ S.local_ord b a)
+    → (a b : S.Event) → a ≢ b
+    → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
+lamport_total_is_total = HappensBefore.lamport_total_is_total
+
+-- Vector clock soundness (Fidge 1988; Mattern 1989): `a ≺ b` implies `V(a) < V(b)`, for any `V`
+-- that satisfies `VectorClockRules`. The proof uses the local and message rules only.
+pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → HappensBefore S a b
+    → vc_lt (V a) (V b)
+vc_sound = VectorClock.vc_sound
+
+-- The vector clock rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that
+-- satisfies `VectorClockRules`. The converse of soundness rests on the assumed rule
+-- `vc_past_complete`; it is not shown that ticking and joining give clocks that satisfy it.
+pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
     → VectorClockRules S proc V
     → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-fidge_mattern_iff = VectorClock.fidge_mattern_iff
+vc_rules_characterize_hb = VectorClock.vc_rules_characterize_hb
 
 -- TrueTime external consistency ordering (Corbett et al. 2012).
 pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound = BoundedClock.truetime_order_sound
 
--- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂` (an upper bound, not
--- shown tight; the fourth hypothesis is not needed).
+-- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`. The bound is tight:
+-- `BoundedClock.certified_width_bound_attained` meets it with equality. The fourth hypothesis is
+-- not needed.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
@@ -185,13 +235,16 @@ pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs
     → upper cal₂ a₂ - lower cal₁ a₁ ≤ (t_obs - t_sub) + 2 * radius cal₁ a₁ + 2 * radius cal₂ a₂
 certified_width_bound = BoundedClock.certified_width_bound
 
--- Gray-Cheriton Lease Mutual Exclusion Theorem under bounded clock uncertainty (1989).
+-- Lease mutual exclusion under bounded clock uncertainty (after Gray & Cheriton 1989): when the
+-- intervals of two leases do not overlap, their two-sided guards cannot both pass on samples valid
+-- at one physical instant. A `Lease` is non-empty, and a guard that passes means the lease is valid
+-- at that instant (`Lease.lease_guard_sound`).
 pub lease_mutual_exclusion : (l₁ l₂ : Lease) {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
-    → l₁.expiry ≤ l₂.start
+    → (l₁.expiry ≤ l₂.start) ⊎ (l₂.expiry ≤ l₁.start)
     → ValidSample cal₁ a₁ t
     → ValidSample cal₂ a₂ t
     → LeaseGuard l₁ cal₁ a₁
-    → l₂.start ≤ lower cal₂ a₂
+    → LeaseGuard l₂ cal₂ a₂
     → ⊥
 lease_mutual_exclusion = Lease.lease_mutual_exclusion
 
@@ -205,23 +258,28 @@ bounded_idempotency_protected = Lease.bounded_idempotency_protected
 
 -- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
 
--- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both definitions admit
--- an infinite index with no first event, over which they accept histories no register produces.
-pub linearizable_implies_sc {ℓ κ} :
+-- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both number the operations
+-- injectively by natural numbers, so each operation has finitely many before it, and both give every
+-- operation's pre-state: the initial state, or the post-state of its immediate predecessor on the
+-- object. Program order is read off the events (`ProgramBefore`).
+pub linearizable_implies_sc {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
-    → Linearizable {ℓ, κ} H specs
-    → SeqConsistent {ℓ, κ} H specs
+    → Linearizable H specs
+    → SeqConsistent H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Locality (after Herlihy & Wing 1990): per-object witnesses with distinct linearization points
--- (`ObjLinearizable`) compose globally. Some linearizable one-object histories have no such witness.
-pub linearizability_local {ℓ} :
+-- Locality with distinct points (after Herlihy & Wing 1990): per-object witnesses whose linearization
+-- points are distinct for distinct operations (`ObjLinearizable`) compose to a linearization of the
+-- whole history, when the objects are numbered injectively below a bound. Herlihy and Wing's theorem
+-- has neither restriction; some linearizable one-object histories have no such witness.
+pub locality_with_distinct_points {ℓ} :
     {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
-    (oid : Obj → ℕ)
+    (oid : Obj → ℕ) (bound : ℕ)
+    → ((x : Obj) → oid x < bound)
     → ((x y : Obj) → oid x ≡ oid y → x ≡ y)
     → ((x : Obj) → ObjLinearizable H x (specs x))
-    → Linearizable {ℓ, 0} H specs
-linearizability_local = Linearizability.linearizability_local
+    → Linearizable H specs
+locality_with_distinct_points = Linearizability.locality_with_distinct_points
 
 -- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
 -- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
@@ -288,14 +346,15 @@ rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- ---- Layer 6: Classical Impossibilities & Lower Bounds ----
 
--- The two-history core of the CAP argument (after Gilbert & Lynch 2002): a read that returns the
--- same value alone and after a completed `write 1` is not linearizable in both histories. `P` is
--- two numbers and an assumed equality; nodes, messages, partitions and availability are not modelled.
-pub cap_impossibility : (P : PartitionedAvailableProtocol)
-    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+-- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): no value `v` is
+-- the read's result both in a linearizable read-only history and in a linearizable history where a
+-- write of `1` returns before the read is invoked. This is not the CAP theorem: nodes, messages,
+-- partitions and availability are not modelled.
+pub cap_two_history_lemma : (v : ℕ)
+    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
+    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
     → ⊥
-cap_impossibility = Cap.cap_impossibility
+cap_two_history_lemma = Cap.cap_two_history_lemma
 
 -- Absence in a lagging secondary index never certifies absence in primary storage.
 pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)
