@@ -163,7 +163,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 
 - A name such as `Lease.non_empty` is a field of the record before the dot.
 - "Changed" means that the name is the same and something else is not: what it states, what it takes, or whether a module of yours can unfold it.
-- A theorem that only follows a definition in the tables is not listed if you call it as before. If you write its universe levels, check them: `ForwardSim` takes one more, `Linearizable`, `SeqConsistent` and `ObjOrderValid` take one instead of two, and `History` is in `Type ℓ`.
+- A theorem that only follows a definition in the tables is not listed if you call it as before. If you write its universe levels, check them: `ForwardSim` takes one more, before the last; `Linearizable`, `SeqConsistent` and `ObjOrderValid` take one instead of two; and `History`, `Linearizable` and `SeqConsistent` are now in `Type ℓ`.
 
 ### `Transition.LTS`
 
