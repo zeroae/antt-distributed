@@ -83,14 +83,14 @@ forward_sim_trace = Simulation.forward_sim_trace
 
 -- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
 -- action sequence, internal actions included; external traces and `Compatible` play no part.
-pub ioa_trace_pasting {ℓ₁ ℓ₂ κ} :
+pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
     {sA tA : A.State} {sB tB : B.State}
     → AllActive A B tr
     → Exec (to_lts A) sA (restrict_trace A tr) tA
     → Exec (to_lts B) sB (restrict_trace B tr) tB
     → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
-ioa_trace_pasting = IOA.compose_exec_pasting
+ioa_exec_pasting = IOA.compose_exec_pasting
 
 -- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
 pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
