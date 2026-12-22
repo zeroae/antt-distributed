@@ -180,8 +180,8 @@ write_then_read_history v = record {
     }
   ];
   one_at_a_time = elim [
-    | ev_write ↦ elim [ ev_write ↦ λ _. inl refl | ev_read ↦ λ _. inr (inl omega) ]
-    | ev_read ↦ elim [ ev_write ↦ λ _. inr (inr omega) | ev_read ↦ λ _. inl refl ]
+    | ev_write ↦ elim [ ev_write ↦ λ _. inl refl | ev_read ↦ λ same. absurd (omega same) ]
+    | ev_read ↦ elim [ ev_write ↦ λ same. absurd (omega same) | ev_read ↦ λ _. inl refl ]
   ];
 }
 

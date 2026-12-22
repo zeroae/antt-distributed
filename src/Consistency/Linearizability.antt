@@ -5,6 +5,7 @@
 -- Operations are ordered by an injective numbering with natural numbers, so every operation has
 -- finitely many operations before it. Such an order gives a run of each object's sequential
 -- specification up to each of its operations (`obj_order_valid_gives_run`).
+-- The theorems are numbered for this module; the numbers are not those of the papers.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use
     OpEvent, ProgramBefore, RealTimeBefore, SeqExec, SeqSpec, seq_nil, seq_step
@@ -14,10 +15,12 @@ from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use refl, subst, sym, ◌≡◌
 
 -- A concurrent history over event index type `I`, targeting objects in `Obj`. `I` may be infinite.
--- A process has one operation at a time (`one_at_a_time`): Herlihy and Wing (1990, section 2.1)
--- call such a history well-formed. Program order is not a field. It is `ProgramBefore`, read off
--- the events, and in a history it relates any two different operations of one process, one way or
--- the other.
+-- A process has one operation at a time (`one_at_a_time`). This is the condition that Herlihy and
+-- Wing (1990, section 2.1) call well-formed, for operations with times: they order invocations and
+-- responses in one sequence, and here a response and the next invocation of its process need
+-- different times.
+-- Program order is not a field. It is `ProgramBefore`, read off the events, and in a history it
+-- relates any two different operations of one process, one way or the other.
 pub record History {ℓ} (I Obj Op Resp : Type ℓ) : Type ℓ where
   pub ev : I → OpEvent Obj Op Resp
   -- Two operations of one process are the same operation, or one returned strictly before the other
@@ -246,9 +249,9 @@ obj_order_valid_gives_run {I = I} {H = H} {x = x} {spec = spec} {num = num} v in
       | inr (j, before, eq) ↦ next_run i j hi before eq (up_to n j before.0 (omega (before.1, lt)))
     ]
 
--- Sequential Consistency (after Lamport 1979): there is an injective numbering of the operations that
--- respects program order (same process, and returned before the other was invoked) and under which
--- each object's operations are sequentially valid.
+-- Sequential Consistency (after Lamport 1979): there is an injective numbering of the operations
+-- that respects program order (same process, and returned strictly before the other was invoked)
+-- and under which each object's operations are sequentially valid.
 pub record SeqConsistent {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
     (specs : Obj → SeqSpec Op Resp) : Type ℓ where
   pub num : I → ℕ
