@@ -1,0 +1,7 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Worked examples consuming `antt-distributed` as an external mounted library.
+pub mod GCounter
+pub mod FencedDedup
+pub mod TrueTimeCert
+pub mod RegisterCap

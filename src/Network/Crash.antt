@@ -1,0 +1,195 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Process failure models: crash-stop, crash-recovery (durable vs volatile state),
+-- and monotonic fencing tokens / boot incarnations over an adversarial asynchronous network.
+-- Follows Lynch (1996) and Kleppmann (2016) "How to do distributed locking".
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from distributed.Network.Channel use InList, here, there
+from distributed.Transition.LTS use
+    Exec, InductiveInvariant, LTS, Reachable, invariant_sound, nil, step
+from std.List use List, [], ◌∷◌
+from std.Logic use Empty
+from std.Path use subst, ◌≡◌
+
+-- 1. Crash-stop node state.
+pub data CrashState {ℓ} (D : Type ℓ) : Type ℓ where
+  alive : D → CrashState D
+  crashed : CrashState D
+
+-- Crash-stop wrapper: once `crashed`, no further transitions exist.
+pub data CrashStopAct {κ} (Act : Type κ) : Type κ where
+  run : Act → CrashStopAct Act
+  fail : CrashStopAct Act
+
+pub data CrashStopStep {ℓ} (M : LTS {ℓ, ℓ})
+    : CrashState M.State → CrashStopAct M.Action → CrashState M.State → Type ℓ where
+  cs_run :
+      {s t : M.State} {a : M.Action} → M.Step s a t → CrashStopStep M (alive s) (run a) (alive t)
+  cs_fail : {s : M.State} → CrashStopStep M (alive s) fail crashed
+
+abbrev pub CrashStopLTS {ℓ} : LTS {ℓ, ℓ} → LTS {ℓ, ℓ}
+CrashStopLTS M = record {
+  State = CrashState M.State;
+  Action = CrashStopAct M.Action;
+  Init = λ cs. elim cs [ alive s ↦ M.Init s | crashed ↦ Empty {ℓ} ];
+  Step = CrashStopStep M;
+}
+
+-- Absorbing property of crash-stop failure: a crashed node cannot take any step.
+pub crashed_cannot_step {ℓ} : (M : LTS {ℓ, ℓ}) (a : CrashStopAct M.Action) (t : CrashState M.State)
+    → CrashStopStep M crashed a t
+    → ⊥
+crashed_cannot_step M a t h = elim h [ ]
+
+-- 2. Crash-recovery node: durable storage `D` survives crashes; volatile state `V` resets to `v0`.
+pub record RecoveryState {ℓ} (D V : Type ℓ) : Type ℓ where
+  pub durable : D
+  pub volatile : V
+  pub boot : ℕ
+
+pub data RecoveryAct {κ} (Act : Type κ) : Type κ where
+  normal : Act → RecoveryAct Act
+  reboot : RecoveryAct Act
+
+pub data RecoveryStep {ℓ} {D V Act : Type ℓ} (v0 : V) (step_fn : D × V → Act → D × V → Type ℓ)
+    : RecoveryState D V → RecoveryAct Act → RecoveryState D V → Type ℓ where
+  rec_normal : {s : RecoveryState D V} {a : Act} {d' : D} {v' : V}
+      → step_fn (s.durable, s.volatile) a (d', v')
+      → RecoveryStep v0 step_fn s (normal a) (record { durable = d'; volatile = v'; boot = s.boot })
+  rec_reboot : {s : RecoveryState D V}
+      → RecoveryStep v0 step_fn s reboot
+          (record { durable = s.durable; volatile = v0; boot = suc s.boot })
+
+abbrev pub RecoveryLTS {ℓ} :
+    {D V Act : Type ℓ} → (D → Type ℓ) → V → (D × V → Act → D × V → Type ℓ) → LTS {ℓ, ℓ}
+RecoveryLTS {D = D} {V = V} {Act = Act} init_d v0 step_fn = record {
+  State = RecoveryState D V;
+  Action = RecoveryAct Act;
+  Init = λ s. init_d s.durable × (s.volatile ≡ v0) × (s.boot ≡ 0);
+  Step = RecoveryStep v0 step_fn;
+}
+
+-- Boot incarnation monotonicity: the boot counter never decreases across any execution.
+pub boot_monotone {ℓ} :
+    {D V Act : Type ℓ} {init_d : D → Type ℓ} {v0 : V} {step_fn : D × V → Act → D × V → Type ℓ}
+    {s t : RecoveryState D V} {xs : List (RecoveryAct Act)}
+    → Exec (RecoveryLTS init_d v0 step_fn) s xs t
+    → s.boot ≤ t.boot
+boot_monotone nil = omega
+boot_monotone (step (rec_normal _) rest) = boot_monotone rest
+boot_monotone (step rec_reboot rest) = omega (boot_monotone rest)
+
+-- 3. Monotonic Fencing Token Authority + Fenced Storage over an Adversarial Async Network.
+-- Packets `(tok, val)` can be arbitrarily delayed, duplicated, or reordered in `pool`.
+-- Storage tracks the highest accepted or fenced token `fence` and rejects any packet with `tok < fence`.
+pub record FencedState {ℓ} (Val : Type ℓ) : Type ℓ where
+  pub issued : ℕ
+  pub fence : ℕ
+  pub stored : Val
+  pub pool : List (ℕ × Val)
+
+pub data FencedAct {ℓ} (Val : Type ℓ) : Type ℓ where
+  grant_token : FencedAct Val
+  enqueue_write : ℕ → Val → FencedAct Val
+  commit_write : ℕ → Val → FencedAct Val
+  install_fence : ℕ → FencedAct Val
+
+pub data FencedStep {ℓ} {Val : Type ℓ}
+    : FencedState Val → FencedAct Val → FencedState Val → Type ℓ where
+  -- Authority issues a strictly fresher monotonic token.
+  f_grant : {s : FencedState Val} → FencedStep s grant_token (record s { issued = suc s.issued })
+  -- Any process holding a previously issued token (`tok ≤ s.issued`) may submit a write packet.
+  f_enqueue : {s : FencedState Val} {tok : ℕ} {v : Val}
+      → tok ≤ s.issued
+      → FencedStep s (enqueue_write tok v) (record s { pool = (tok, v) ∷ s.pool })
+  -- Storage accepts an in-flight write packet only if `s.fence ≤ tok`, advancing `fence` to `tok`.
+  f_commit : {s : FencedState Val} {tok : ℕ} {v : Val}
+      → InList (tok, v) s.pool
+      → s.fence ≤ tok
+      → FencedStep s (commit_write tok v) (record s { fence = tok; stored = v })
+  -- Takeover / boot registration durably raises storage's fence to an issued token `tok`.
+  f_install : {s : FencedState Val} {tok : ℕ}
+      → s.fence ≤ tok
+      → tok ≤ s.issued
+      → FencedStep s (install_fence tok) (record s { fence = tok })
+
+abbrev pub FencedLTS {ℓ} : {Val : Type ℓ} → Val → LTS {ℓ, ℓ}
+FencedLTS {Val = Val} v0 = record {
+  State = FencedState Val;
+  Action = FencedAct Val;
+  Init = λ s. (s.issued ≡ 0) × (s.fence ≡ 0) × (s.stored ≡ v0) × (s.pool ≡ []);
+  Step = FencedStep;
+}
+
+-- Monotonicity of the storage fence across any finite execution.
+pub fence_monotone {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s t : FencedState Val} {xs : List (FencedAct Val)}
+    → Exec (FencedLTS v0) s xs t
+    → s.fence ≤ t.fence
+fence_monotone nil = omega
+fence_monotone (step f_grant rest) = fence_monotone rest
+fence_monotone (step (f_enqueue _) rest) = fence_monotone rest
+fence_monotone (step (f_commit _ le) rest) = omega (le, fence_monotone rest)
+fence_monotone (step (f_install le _) rest) = omega (le, fence_monotone rest)
+
+-- Safety invariant: storage fence never exceeds the highest issued token, and every in-flight packet
+-- carries a legitimately issued token.
+pub record FencedInv {ℓ} {Val : Type ℓ} (s : FencedState Val) : Type ℓ where
+  pub fence_le_issued : s.fence ≤ s.issued
+  pub pool_bounded : (tok : ℕ) (v : Val) → InList (tok, v) s.pool → tok ≤ s.issued
+
+pub fenced_invariant {ℓ} :
+    {Val : Type ℓ} (v0 : Val) (s : FencedState Val) → Reachable (FencedLTS v0) s → FencedInv s
+fenced_invariant {Val = Val} v0 s r = invariant_sound inv s r
+  where
+    inv : InductiveInvariant (FencedLTS v0) FencedInv
+    inv = record {
+      init_holds = λ st hi. record {
+        fence_le_issued = omega (hi.0, hi.1);
+        pool_bounded = λ tok v hm. elim (subst (InList (tok, v)) hi.3 hm) [ ];
+      };
+      step_preserves = λ st st' a h stp. pres st st' a h stp;
+    }
+      where
+        pres : (st st' : FencedState Val) (a : FencedAct Val)
+            → FencedInv st
+            → FencedStep st a st'
+            → FencedInv st'
+        pres _ _ _ h f_grant = record {
+          fence_le_issued = omega h.fence_le_issued;
+          pool_bounded = λ tok v hm. omega (h.pool_bounded tok v hm);
+        }
+        pres _ _ _ h (f_enqueue {s = st} {tok = k} {v = w} le) = record {
+          fence_le_issued = h.fence_le_issued;
+          pool_bounded = λ tok v hm. cons_bound k w tok v st.pool le h.pool_bounded hm;
+        }
+          where
+            cons_bound : (k : ℕ) (w : Val) (tok : ℕ) (v : Val) (xs : List (ℕ × Val))
+                → k ≤ st.issued
+                → ((t' : ℕ) (v' : Val) → InList (t', v') xs → t' ≤ st.issued)
+                → InList (tok, v) ((k, w) ∷ xs)
+                → tok ≤ st.issued
+            cons_bound k w _ _ xs hk _ here = hk
+            cons_bound k w tok v xs _ f (there hm') = f tok v hm'
+        pres _ _ _ h (f_commit {tok = k} {v = w} mem _) = record {
+          fence_le_issued = h.pool_bounded k w mem;
+          pool_bounded = h.pool_bounded;
+        }
+        pres _ _ _ h (f_install _ le) = record {
+          fence_le_issued = le;
+          pool_bounded = h.pool_bounded;
+        }
+
+-- Monotonic Fencing Exclusion Theorem (Kleppmann 2016):
+-- Once a newer token `t_new` has been fenced (either via `install_fence` or a committed write),
+-- NO delayed or reordered packet with a strictly older token `t_old < t_new` can EVER commit
+-- at any later state in any future execution.
+pub stale_token_excluded {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₁ s₂ s₃ : FencedState Val} {xs : List (FencedAct Val)}
+    {t_old t_new : ℕ} {v : Val}
+    → t_old < t_new
+    → t_new ≤ s₁.fence
+    → Exec (FencedLTS v0) s₁ xs s₂
+    → FencedStep s₂ (commit_write t_old v) s₃
+    → ⊥
+stale_token_excluded lt le ex (f_commit _ f_le) = absurd (omega (lt, le, fence_monotone ex, f_le))

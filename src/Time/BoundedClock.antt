@@ -1,0 +1,128 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Physical time, bounded-uncertainty clocks, TrueTime interval ordering, and commit-window certification.
+-- Follows Marzullo & Owicki (1983), Corbett et al. (Spanner TrueTime, OSDI 2012), and Kaynar et al. (Timed IOA).
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, true
+from std.Path use ◌≡◌
+
+-- A closed non-empty physical time interval `[lo, hi]`.
+pub record Interval : Type 0 where
+  pub lo : ℕ
+  pub hi : ℕ
+  pub ordered : lo ≤ hi
+
+-- Interval containment: physical instant `t` lies inside `[iv.lo, iv.hi]`.
+abbrev pub Contains : Interval → ℕ → Type 0
+Contains iv t = (iv.lo ≤ t) × (t ≤ iv.hi)
+
+-- Strict interval precedence (TrueTime `TT.after` / non-overlapping certainty).
+abbrev pub StrictlyBefore : Interval → Interval → Type 0
+StrictlyBefore a b = a.hi < b.lo
+
+-- TrueTime External Consistency Lemma: if `[a.lo, a.hi]` strictly precedes `[b.lo, b.hi]`,
+-- then any physical instants inside them are strictly ordered (`t₁ < t₂`).
+pub truetime_order_sound :
+    (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
+truetime_order_sound a b c1 c2 sb = omega (c1.1, c2.0, sb)
+
+-- Interval width `hi - lo`.
+abbrev pub width : Interval → ℕ
+width iv = iv.hi - iv.lo
+
+-- A local clock calibration anchor: wall reading, initial error bound, oscillator drift bound (ppm),
+-- maximum valid counter age, and discontinuity-health flag.
+pub record Calibration : Type 0 where
+  pub wall : ℕ
+  pub init_err : ℕ
+  pub drift_ppm : ℕ
+  pub max_age : ℕ
+  pub healthy : Bool
+
+-- Conservative integer ceiling of oscillator drift `ceil(age * drift_ppm / 1_000_000)`.
+abbrev pub drift_bound : Calibration → ℕ → ℕ
+drift_bound cal age = (age * cal.drift_ppm + 999999) / 1000000
+
+-- Total uncertainty radius `r(age) = init_err + ceil(age * drift_ppm / 1_000_000)`.
+abbrev pub radius : Calibration → ℕ → ℕ
+radius cal age = cal.init_err + drift_bound cal age
+
+-- Uncorrected local clock display `wall + age`.
+abbrev pub display : Calibration → ℕ → ℕ
+display cal age = cal.wall + age
+
+-- Certified lower and upper bounds on true physical time from a local reading.
+abbrev pub lower : Calibration → ℕ → ℕ
+lower cal age = display cal age - radius cal age
+
+abbrev pub upper : Calibration → ℕ → ℕ
+upper cal age = display cal age + radius cal age
+
+-- Uncertainty interval returned by a local clock sample.
+pub sample_interval : Calibration → ℕ → Interval
+sample_interval cal age = record { lo = lower cal age; hi = upper cal age; ordered = omega }
+
+-- Hardware calibration assumption: healthy, within max_age, and display lies within `± radius` of true `phys_t`.
+pub record ValidSample (cal : Calibration) (age phys_t : ℕ) : Type 0 where
+  pub is_healthy : cal.healthy ≡ true
+  pub within_age : age ≤ cal.max_age
+  pub err_hi : phys_t ≤ display cal age + radius cal age
+  pub err_lo : display cal age ≤ phys_t + radius cal age
+
+-- Soundness of bounded-clock sampling: every valid sample brackets true physical time `phys_t`.
+pub sample_sound : {cal : Calibration} {age phys_t : ℕ}
+    → ValidSample cal age phys_t
+    → Contains (sample_interval cal age) phys_t
+unfolding sample_interval
+sample_sound vs = (omega vs.err_lo, vs.err_hi)
+
+-- Two-Sample Commit Certification Theorem:
+-- Given a submit-side sample `(cal₁, a₁)` at true time `t_sub` and an observe-side sample `(cal₂, a₂)`
+-- at true time `t_obs` bracketing an unobservable commit instant `t_sub ≤ t_commit ≤ t_obs`
+-- (possibly on different machines whose raw displays need not agree),
+-- `[lower₁, upper₂]` is guaranteed to contain `t_commit`.
+pub certify_commit : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs : ℕ}
+    → ValidSample cal₁ a₁ t_sub
+    → ValidSample cal₂ a₂ t_obs
+    → t_sub ≤ t_commit
+    → t_commit ≤ t_obs
+    → (lower cal₁ a₁ ≤ t_commit) × (t_commit ≤ upper cal₂ a₂)
+certify_commit vs1 vs2 le1 le2 = (omega (vs1.err_lo, le1), omega (vs2.err_hi, le2))
+
+-- Certified commit interval constructed from two valid bracketing samples.
+pub certified_interval : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs : ℕ}
+    → ValidSample cal₁ a₁ t_sub
+    → ValidSample cal₂ a₂ t_obs
+    → t_sub ≤ t_commit
+    → t_commit ≤ t_obs
+    → Interval
+certified_interval {cal₁ = cal₁} {cal₂ = cal₂} {a₁ = a₁} {a₂ = a₂} vs1 vs2 le1 le2 = record {
+  lo = lower cal₁ a₁;
+  hi = upper cal₂ a₂;
+  ordered = omega (vs1.err_lo, vs2.err_hi, le1, le2);
+}
+
+-- Sharp Width Bound Theorem:
+-- When the submit display does not underflow zero (`radius₁ ≤ display₁`), the certified interval width
+-- is bounded by `physical_elapsed + 2 * radius₁ + 2 * radius₂`
+-- (factor of 2 covers both unfavorable hardware offset and the symmetric safety margin).
+pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
+    → ValidSample cal₁ a₁ t_sub
+    → ValidSample cal₂ a₂ t_obs
+    → t_sub ≤ t_obs
+    → radius cal₁ a₁ ≤ display cal₁ a₁
+    → upper cal₂ a₂ - lower cal₁ a₁ ≤ (t_obs - t_sub) + 2 * radius cal₁ a₁ + 2 * radius cal₂ a₂
+certified_width_bound vs1 vs2 ord no_underflow = omega (vs1.err_hi, vs2.err_lo, ord, no_underflow)
+
+-- Half-open window certification: checking `start ≤ lower₁` and `upper₂ < end` on observable clock bounds
+-- certifies that the true unobservable commit instant lies strictly inside `[start, end)`.
+pub certify_window : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs start end : ℕ}
+    → ValidSample cal₁ a₁ t_sub
+    → ValidSample cal₂ a₂ t_obs
+    → t_sub ≤ t_commit
+    → t_commit ≤ t_obs
+    → start ≤ lower cal₁ a₁
+    → upper cal₂ a₂ < end
+    → (start ≤ t_commit) × (t_commit < end)
+certify_window vs1 vs2 le1 le2 hs he =
+    let c = certify_commit vs1 vs2 le1 le2 in (omega (hs, c.0), omega (c.1, he))

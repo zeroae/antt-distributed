@@ -1,0 +1,106 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Discrete deterministic network calculus: arrival curves, service curves, worst-case backlog bounds,
+-- rate-latency token-bucket envelopes, and discrete leaky-bucket capacity invariants.
+-- Follows Le Boudec & Thiran (2001), "Network Calculus: A Theory of Deterministic Queuing Systems".
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ◌≡◌
+
+-- A cumulative flow `F : ℕ → ℕ` is non-decreasing with `F 0 ≡ 0`.
+pub record Flow : Type 0 where
+  pub cum : ℕ → ℕ
+  pub zero_start : cum 0 ≡ 0
+  pub monotone : (s t : ℕ) → s ≤ t → cum s ≤ cum t
+
+-- Causality of a system with input flow `A` and output flow `D`: departures never exceed arrivals.
+abbrev pub CausalSystem : Flow → Flow → Type 0
+CausalSystem A D = (t : ℕ) → D.cum t ≤ A.cum t
+
+-- Arrival curve constraint `α : ℕ → ℕ` (Le Boudec & Thiran Def. 1.2.1):
+-- over every interval `[s, t]`, arrivals are bounded by `α (t - s)`.
+abbrev pub HasArrivalCurve : Flow → (ℕ → ℕ) → Type 0
+HasArrivalCurve A α = (s t : ℕ) → s ≤ t → A.cum t - A.cum s ≤ α (t - s)
+
+-- Discrete min-plus service curve `β : ℕ → ℕ` (Le Boudec & Thiran Def. 1.3.1):
+-- for every `t`, there exists `s ≤ t` such that `A(s) + β(t - s) ≤ D(t)`.
+abbrev pub HasServiceCurve : Flow → Flow → (ℕ → ℕ) → Type 0
+HasServiceCurve A D β = (t : ℕ) → (s : ℕ) × (s ≤ t) × (A.cum s + β (t - s) ≤ D.cum t)
+
+-- Vertical deviation bound between arrival curve `α` and service curve `β`: `∀ d, α d ≤ β d + B`.
+abbrev pub VerticalDeviation : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → Type 0
+VerticalDeviation α β B = (d : ℕ) → α d ≤ β d + B
+
+-- Theorem 1 — Backlog Bound (Le Boudec & Thiran, Theorem 1.4.1):
+-- If input `A` obeys arrival curve `α`, output `D` receives service curve `β`, and
+-- the vertical deviation `α(d) - β(d)` is bounded by `B`, then the backlog `A(t) - D(t)`
+-- never exceeds `B` at ANY time `t`.
+pub backlog_bound : (A D : Flow) (α β : ℕ → ℕ) (B : ℕ)
+    → HasArrivalCurve A α
+    → HasServiceCurve A D β
+    → VerticalDeviation α β B
+    → (t : ℕ) → A.cum t - D.cum t ≤ B
+backlog_bound A D α β B arr srv vdev t =
+    let w = srv t in
+    let h_arr : A.cum t - A.cum w.0 ≤ α (t - w.0) = arr w.0 t w.1 in
+    let h_dev : α (t - w.0) ≤ β (t - w.0) + B = vdev (t - w.0) in
+    let h_mon : A.cum w.0 ≤ A.cum t = A.monotone w.0 t w.1 in omega (h_arr, h_dev, h_mon, w.2)
+
+-- Token-bucket (leaky-bucket) arrival curve `α(dt) = b + r * dt` (burst `b`, rate `r`).
+abbrev pub token_bucket_curve : ℕ → ℕ → ℕ → ℕ
+token_bucket_curve r b dt = b + r * dt
+
+-- Rate-latency service curve `β(dt) = R * (dt - T)` (service rate `R`, max latency/outage `T`).
+abbrev pub rate_latency_curve : ℕ → ℕ → ℕ → ℕ
+rate_latency_curve R T dt = R * (dt - T)
+
+-- Vertical deviation lemma for token-bucket arrival against rate-latency service when `r ≤ R`:
+--   `b + r * d ≤ R * (d - T) + (b + r * T)` for all `d : ℕ`.
+pub token_bucket_rate_latency_deviation : (r b R T : ℕ)
+    → r ≤ R
+    → VerticalDeviation (token_bucket_curve r b) (rate_latency_curve R T) (b + r * T)
+token_bucket_rate_latency_deviation r b R T le d = grind (le, mul_mono (d - T) r R le)
+  where
+    mul_mono : (k x y : ℕ) → x ≤ y → x * k ≤ y * k
+    mul_mono k x y xy = grind xy
+
+-- Theorem 2 — Rate-Latency Backlog Formula (Le Boudec & Thiran, Corollary 1.4.1):
+-- Under token-bucket arrivals `(r, b)` and rate-latency service `(R, T)` with `r ≤ R`,
+-- the worst-case backlog is bounded by `b + r * T` for all time `t`.
+pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
+    → r ≤ R
+    → HasArrivalCurve A (token_bucket_curve r b)
+    → HasServiceCurve A D (rate_latency_curve R T)
+    → (t : ℕ) → A.cum t - D.cum t ≤ b + r * T
+rate_latency_backlog A D r b R T le arr srv =
+    backlog_bound A D (token_bucket_curve r b) (rate_latency_curve R T) (b + r * T) arr srv
+      (token_bucket_rate_latency_deviation r b R T le)
+
+-- ---- Discrete Token-Bucket Limiter State Machine ----
+-- State: current available tokens `avail ≤ cap`, cumulative refill `refilled`, cumulative debits `spent`.
+pub record BucketState : Type 0 where
+  pub cap : ℕ
+  pub avail : ℕ
+  pub refilled : ℕ
+  pub spent : ℕ
+
+-- One refill-and-debit step of a discrete token bucket with clipping at `cap`.
+abbrev pub bucket_step : BucketState → ℕ → ℕ → BucketState
+bucket_step s gain cost = record {
+  cap = s.cap;
+  avail = min s.cap (s.avail + gain) - cost;
+  refilled = s.refilled + gain;
+  spent = s.spent + cost;
+}
+
+-- Bucket safety invariant: available tokens never exceed `cap`, and `avail + spent ≤ cap + refilled`.
+abbrev pub BucketInv : BucketState → Type 0
+BucketInv s = (s.avail ≤ s.cap) × (s.avail + s.spent ≤ s.cap + s.refilled)
+
+-- Theorem 3 — Token Bucket Envelope Soundness:
+-- Every guarded debit (`cost ≤ min cap (avail + gain)`) preserves `avail ≤ cap` and
+-- proves cumulative admissions `spent` are forever bounded by `cap + refilled`.
+pub bucket_step_preserves : (s : BucketState) (gain cost : ℕ)
+    → BucketInv s
+    → cost ≤ min s.cap (s.avail + gain)
+    → BucketInv (bucket_step s gain cost)
+bucket_step_preserves s gain cost inv ok = (grind (inv.0, ok), grind (inv.0, inv.1, ok))

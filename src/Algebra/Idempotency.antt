@@ -1,0 +1,134 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Idempotency and Verdi-style at-most-once deduplication transformer over adversarial networks.
+-- Follows Wilcox et al. (Verdi, PLDI 2015).
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from distributed.Network.Channel use InList, here, there
+from distributed.Transition.LTS use Exec, LTS, nil, step
+from std.List use List, [], ◌∷◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- An operation `f : S → S` is idempotent if applying it twice equals applying it once.
+abbrev pub IsIdempotent {ℓ} : {S : Type ℓ} → (S → S) → Type ℓ
+IsIdempotent {S = S} f = (s : S) → f (f s) ≡ f s
+
+-- Applying an idempotent function `n ≥ 1` times equals applying it once.
+unfoldable pub iterate {ℓ} : {S : Type ℓ} → (S → S) → ℕ → S → S
+iterate f zero s = s
+iterate f (suc n) s = f (iterate f n s)
+
+pub idempotent_iterate {ℓ} :
+    {S : Type ℓ} (f : S → S) → IsIdempotent f → (n : ℕ) (s : S) → iterate f (suc n) s ≡ f s
+unfolding iterate
+idempotent_iterate f idem zero s = refl
+idempotent_iterate f idem (suc n) s =
+    subst (λ x. f x ≡ f s) (sym (idempotent_iterate f idem n s)) (idem s)
+
+-- ---- Verdi-Style At-Most-Once Deduplication Wrapper ----
+-- Turns ANY deterministic transition `apply : S → Op → S` (even non-idempotent ones like debit!)
+-- into an at-most-once protocol over arbitrary duplicating/reordering networks by storing a durable
+-- set `seen` of processed request identifiers.
+pub record DedupState {ℓ} (S Id : Type ℓ) : Type ℓ where
+  pub base : S
+  pub seen : List Id
+
+pub record DedupAct {ℓ} (Id Op : Type ℓ) : Type ℓ where
+  pub req_id : Id
+  pub op : Op
+
+pub data DedupStep {ℓ} {S Id Op : Type ℓ} (apply : S → Op → S)
+    : DedupState S Id → DedupAct Id Op → DedupState S Id → Type ℓ where
+  -- Fresh request: `id` has never been seen; apply `op` once and record `id`.
+  dedup_fresh : {s : DedupState S Id} {id : Id} {op : Op}
+      → ¬ InList id s.seen
+      → DedupStep apply s
+          (record { req_id = id; op = op })
+          (record { base = apply s.base op; seen = id ∷ s.seen })
+  -- Duplicate / replayed request: `id` is already in `seen`; leave `base` and `seen` unchanged.
+  dedup_replay : {s : DedupState S Id} {id : Id} {op : Op}
+      → InList id s.seen
+      → DedupStep apply s (record { req_id = id; op = op }) s
+
+abbrev pub DedupLTS {ℓ} : {S Id Op : Type ℓ} → S → (S → Op → S) → LTS {ℓ, ℓ}
+DedupLTS {S = S} {Id = Id} {Op = Op} s0 apply = record {
+  State = DedupState S Id;
+  Action = DedupAct Id Op;
+  Init = λ s. (s.base ≡ s0) × (s.seen ≡ []);
+  Step = DedupStep apply;
+}
+
+-- Monotonicity of `seen`: once a request ID is recorded, it stays recorded across every execution.
+pub dedup_seen_monotone {ℓ} :
+    {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
+    {xs : List (DedupAct Id Op)} {id : Id}
+    → Exec (DedupLTS s0 apply) s xs t
+    → InList id s.seen
+    → InList id t.seen
+dedup_seen_monotone nil h = h
+dedup_seen_monotone (step (dedup_fresh _) rest) h = dedup_seen_monotone rest (there h)
+dedup_seen_monotone (step (dedup_replay _) rest) h = dedup_seen_monotone rest h
+
+-- Replay No-Op Theorem: any arrival of an already-seen request ID leaves the base state unchanged.
+pub dedup_replay_noop {ℓ} :
+    {S Id Op : Type ℓ} {apply : S → Op → S} {s t : DedupState S Id} {id : Id} {op : Op}
+    → InList id s.seen
+    → DedupStep apply s (record { req_id = id; op = op }) t
+    → t.base ≡ s.base
+dedup_replay_noop seen (dedup_fresh not_seen) = absurd (not_seen seen)
+dedup_replay_noop seen (dedup_replay _) = refl
+
+-- Count how many times request `id` actually mutates the base state (`dedup_fresh`) in an execution.
+pub count_effects {ℓ} :
+    {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
+    {xs : List (DedupAct Id Op)} (id : Id)
+    → ((x : Id) → Dec (x ≡ id))
+    → Exec (DedupLTS s0 apply) s xs t
+    → ℕ
+count_effects id dec nil = 0
+count_effects id dec (step (dedup_fresh {id = k} _) rest) = elim (dec k) [
+  | yes _ ↦ suc (count_effects id dec rest)
+  | no _ ↦ count_effects id dec rest
+]
+count_effects id dec (step (dedup_replay _) rest) = count_effects id dec rest
+
+-- Helper: once `id` is already in `s.seen`, `count_effects id` is strictly 0 across any future execution.
+pub dedup_zero_after_seen {ℓ} :
+    {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
+    {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
+    → InList id s.seen
+    → (ex : Exec (DedupLTS s0 apply) s xs t) → count_effects id dec ex ≡ 0
+unfolding count_effects
+dedup_zero_after_seen id dec seen nil = refl
+dedup_zero_after_seen id dec seen (step (dedup_fresh {id = k} not_seen) rest) =
+    go (dec k) (dedup_zero_after_seen id dec (there seen) rest)
+  where
+    go : (d : Dec (k ≡ id))
+        → count_effects id dec rest ≡ 0
+        → elim d [ yes _ ↦ suc (count_effects id dec rest) | no _ ↦ count_effects id dec rest ] ≡ 0
+    go (yes eq) _ = absurd (not_seen (subst (λ x. InList x _) (sym eq) seen))
+    go (no _) ih = ih
+dedup_zero_after_seen id dec seen (step (dedup_replay _) rest) =
+    dedup_zero_after_seen id dec seen rest
+
+-- At-Most-Once Execution Theorem:
+-- Across ANY finite execution of `DedupLTS` (under arbitrary network duplication and reordering),
+-- every request ID `id` triggers `apply` AT MOST ONCE (`count_effects id ≤ 1`).
+pub dedup_at_most_once {ℓ} :
+    {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
+    {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
+    (ex : Exec (DedupLTS s0 apply) s xs t)
+    → count_effects id dec ex ≤ 1
+unfolding count_effects
+dedup_at_most_once id dec nil = omega
+dedup_at_most_once id dec (step (dedup_fresh {id = k} _) rest) =
+    go (dec k) (dedup_at_most_once id dec rest)
+  where
+    go : (d : Dec (k ≡ id))
+        → count_effects id dec rest ≤ 1
+        → elim d [ yes _ ↦ suc (count_effects id dec rest) | no _ ↦ count_effects id dec rest ] ≤ 1
+    go (yes eq) _ =
+        let z : count_effects id dec rest ≡ 0 =
+          dedup_zero_after_seen id dec (subst (λ x. InList x _) eq here) rest in
+        omega z
+    go (no _) ih = ih
+dedup_at_most_once id dec (step (dedup_replay _) rest) = dedup_at_most_once id dec rest

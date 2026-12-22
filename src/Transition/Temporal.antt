@@ -1,0 +1,174 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Linear-time temporal operators, stuttering runs, constructive fairness, and well-founded liveness.
+-- Follows Lamport (1994), "The Temporal Logic of Actions", and Manna & Pnueli (1995).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Transition.LTS use InductiveInvariant, LTS
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌≡◌
+
+-- An infinite behavior is an infinite sequence of states indexed by natural-number steps.
+abbrev pub Behavior {ℓ} : Type ℓ → Type ℓ
+Behavior S = ℕ → S
+
+-- Suffix of a behavior starting at step `k`.
+abbrev pub suffix {ℓ} : {S : Type ℓ} → ℕ → Behavior S → Behavior S
+suffix k σ n = σ (k + n)
+
+-- Lift a state predicate to a temporal predicate on the head of a behavior.
+abbrev pub LiftPred {ℓ μ} : {S : Type ℓ} → (S → Type μ) → Behavior S → Type μ
+LiftPred P σ = P (σ 0)
+
+-- Box (Always): `P` holds on every suffix of `σ`.
+abbrev pub Always {ℓ μ} : {S : Type ℓ} → (Behavior S → Type μ) → Behavior S → Type μ
+Always P σ = (n : ℕ) → P (suffix n σ)
+
+-- Diamond (Eventually): `P` holds on some suffix of `σ`.
+abbrev pub Eventually {ℓ μ} : {S : Type ℓ} → (Behavior S → Type μ) → Behavior S → Type μ
+Eventually P σ = (n : ℕ) × P (suffix n σ)
+
+-- Leads-to (`P ↝ Q`): whenever `P` holds, `Q` eventually holds thereafter.
+abbrev pub LeadsTo {ℓ μ ν} :
+    {S : Type ℓ} → (Behavior S → Type μ) → (Behavior S → Type ν) → Behavior S → Type (μ ⊔ ν)
+LeadsTo P Q σ = Always (λ τ. P τ → Eventually Q τ) σ
+
+-- Infinitely often (`□◇ P`).
+abbrev pub InfinitelyOften {ℓ μ} : {S : Type ℓ} → (Behavior S → Type μ) → Behavior S → Type μ
+InfinitelyOften P σ = Always (Eventually P) σ
+
+-- Eventually always (`◇□ P`).
+abbrev pub EventuallyAlways {ℓ μ} : {S : Type ℓ} → (Behavior S → Type μ) → Behavior S → Type μ
+EventuallyAlways P σ = Eventually (Always P) σ
+
+-- Suffix shifting identity: `suffix m (suffix k σ) ≡ suffix (k + m) σ`.
+pub suffix_shift {ℓ} :
+    {S : Type ℓ} (k m : ℕ) (σ : Behavior S) (n : ℕ) → suffix m (suffix k σ) n ≡ suffix (k + m) σ n
+suffix_shift k m σ n = ap σ omega
+
+-- Exact suffix equality via function extensionality (pointwise helper).
+pub suffix_zero {ℓ} : {S : Type ℓ} (σ : Behavior S) (n : ℕ) → suffix 0 σ n ≡ σ n
+suffix_zero σ n = ap σ omega
+
+-- Monotonicity of `Always`.
+pub always_imp {ℓ μ ν} : {S : Type ℓ} {P : Behavior S → Type μ} {Q : Behavior S → Type ν}
+    → ((τ : Behavior S) → P τ → Q τ)
+    → {σ : Behavior S} → Always P σ
+    → Always Q σ
+always_imp f {σ = σ} h n = f (suffix n σ) (h n)
+
+-- `Always` for a lifted state predicate is pointwise `∀ n, P (σ n)`.
+pub always_lift_iff {ℓ μ} :
+    {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → Always (LiftPred P) σ → (n : ℕ) → P (σ n)
+always_lift_iff {P = P} {σ = σ} h n = subst P (ap σ omega) (h n)
+
+pub lift_always {ℓ μ} :
+    {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → ((n : ℕ) → P (σ n)) → Always (LiftPred P) σ
+lift_always {P = P} {σ = σ} h n = subst P (ap σ omega) (h n)
+
+-- Temporal induction for lifted state predicates.
+pub always_induction {ℓ μ} : {S : Type ℓ} {P : S → Type μ} {σ : Behavior S}
+    → P (σ 0)
+    → ((n : ℕ) → P (σ n) → P (σ (suc n)))
+    → Always (LiftPred P) σ
+always_induction {S = S} {P = P} {σ = σ} h0 hstep = lift_always {S = S} {P = P} {σ = σ} go
+  where
+    go : (n : ℕ) → P (σ n)
+    go zero = h0
+    go (suc n) = hstep n (go n)
+
+-- Stuttering-invariant infinite execution of an LTS (Lamport TLA `[Next]_v`).
+pub record StutterRun {ℓ κ} (M : LTS {ℓ, κ}) (σ : Behavior M.State) : Type (ℓ ⊔ κ) where
+  pub init : M.Init (σ 0)
+  pub step : (n : ℕ) → (σ (suc n) ≡ σ n) ⊎ ((a : M.Action) × M.Step (σ n) a (σ (suc n)))
+
+-- Stuttering invariance of safety: every inductive invariant holds at every point of every stuttering run.
+pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
+    → InductiveInvariant M P
+    → {σ : Behavior M.State} → StutterRun M σ
+    → Always (LiftPred P) σ
+stutter_run_invariant {M = M} {P = P} inv {σ = σ} run =
+    always_induction {S = M.State} {P = P} {σ = σ} (inv.init_holds _ run.init) step_case
+  where
+    step_case : (n : ℕ) → P (σ n) → P (σ (suc n))
+    step_case n pn = elim (run.step n) [
+      | inl eq ↦ subst P (sym eq) pn
+      | inr st ↦ inv.step_preserves _ _ st.0 pn st.1
+    ]
+
+-- Reflexivity of `LeadsTo` for lifted state predicates.
+pub leads_to_refl {ℓ μ} :
+    {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → LeadsTo (LiftPred P) (LiftPred P) σ
+leads_to_refl {P = P} {σ = σ} n p = (0, subst P (ap σ omega) p)
+
+-- Transitivity of `LeadsTo` for lifted state predicates (`P ↝ Q` and `Q ↝ R` implies `P ↝ R`).
+pub leads_to_trans {ℓ μ ν ξ} :
+    {S : Type ℓ} {P : S → Type μ} {Q : S → Type ν} {R : S → Type ξ} {σ : Behavior S}
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+    → LeadsTo (LiftPred Q) (LiftPred R) σ
+    → LeadsTo (LiftPred P) (LiftPred R) σ
+leads_to_trans {P = P} {Q = Q} {R = R} {σ = σ} pq qr n pn =
+    let eq = pq n pn in
+    let q_at : LiftPred Q (suffix (n + eq.0) σ) = subst Q (ap σ omega) eq.1 in
+    let er = qr (n + eq.0) q_at in (eq.0 + er.0, subst R (ap σ omega) er.1)
+
+-- Weak fairness (Lamport TLA): if `En` holds eventually always, `Taken` occurs infinitely often.
+abbrev pub WeakFairness {ℓ μ ν} :
+    {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
+WeakFairness En Taken σ = EventuallyAlways (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
+
+-- Strong fairness (Lamport TLA): if `En` holds infinitely often, `Taken` occurs infinitely often.
+abbrev pub StrongFairness {ℓ μ ν} :
+    {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
+StrongFairness En Taken σ = InfinitelyOften (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
+
+-- Strong fairness implies weak fairness.
+pub sf_implies_wf {ℓ μ ν} : {S : Type ℓ} {En : S → Type μ} {Taken : S → Type ν} {σ : Behavior S}
+    → StrongFairness En Taken σ
+    → WeakFairness En Taken σ
+sf_implies_wf {En = En} {σ = σ} sf ea = sf io
+  where
+    io : InfinitelyOften (LiftPred En) σ
+    io n = (ea.0, subst En (ap σ omega) (ea.1 n))
+
+-- Constructive WF1 (contrapositive form, zero axioms): under weak fairness, a behavior cannot
+-- remain forever in `P ∧ ¬ Q` when `P ∧ ¬ Q` enables a `Taken` transition that leaves `P ∧ ¬ Q`.
+pub wf_refutes_forever {ℓ μ ν ξ} :
+    {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
+    → WeakFairness En Taken σ
+    → ((s : S) → P s → En s)
+    → ((s : S) → P s → Taken s → ⊥)
+    → Always (LiftPred P) σ
+    → ⊥
+wf_refutes_forever {P = P} {En = En} {Taken = Taken} {σ = σ} wf p_en taken_absurd alwaysP =
+    let ea : EventuallyAlways (LiftPred En) σ =
+      (0, λ m. p_en _ (subst P (ap σ omega) (alwaysP m))) in
+    let hit = wf ea 0 in
+    let p_hit : P (σ hit.0) = subst P (ap σ omega) (alwaysP hit.0) in
+    let t_hit : Taken (σ hit.0) = subst Taken (ap σ omega) hit.1 in
+    taken_absurd (σ hit.0) p_hit t_hit
+
+-- Constructive Floyd / Manna-Pnueli well-founded progress theorem:
+-- If every state in `P` either already satisfies `Q` or steps to a state in `P ⊎ Q` with strictly smaller `ℕ` rank,
+-- then `P ↝ Q` holds constructively with an explicit step bound `≤ rank (σ n)`.
+pub leads_to_variant {ℓ μ ν} :
+    {S : Type ℓ} {P : S → Type μ} {Q : S → Type ν} (rank : S → ℕ) {σ : Behavior S}
+    → ((n : ℕ)
+        → P (σ n)
+        → Q (σ n) ⊎ (Q (σ (suc n)) ⊎ (P (σ (suc n)) × (rank (σ (suc n)) < rank (σ n)))))
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+leads_to_variant {P = P} {Q = Q} rank {σ = σ} progress n pn =
+    let p0 : P (σ n) = subst P (ap σ omega) pn in
+    let res = go (rank (σ n)) n p0 omega in (res.0, subst Q (ap σ omega) res.1)
+  where
+    go : (k m : ℕ) → P (σ m) → rank (σ m) ≤ k → (d : ℕ) × Q (σ (m + d))
+    go zero m pm rk = elim (progress m pm) [
+      | inl qm ↦ (0, subst Q (ap σ omega) qm)
+      | inr c ↦ elim c [ inl q1 ↦ (1, subst Q (ap σ omega) q1) | inr pd ↦ absurd omega ]
+    ]
+    go (suc k) m pm rk = elim (progress m pm) [
+      | inl qm ↦ (0, subst Q (ap σ omega) qm)
+      | inr c ↦ elim c [
+        | inl q1 ↦ (1, subst Q (ap σ omega) q1)
+        | inr pd ↦ let rec = go k (suc m) pd.0 omega in (suc rec.0, subst Q (ap σ omega) rec.1)
+      ]
+    ]

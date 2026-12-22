@@ -1,0 +1,314 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Master theorem catalogue for `antt-distributed`, with zero axioms.
+-- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
+-- every headline theorem across all six layers, with its exact statement and proof name.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use distributed.Algebra.Idempotency
+from distributed.Algebra.Idempotency use DedupAct, DedupLTS, DedupState, count_effects
+use distributed.Algebra.NetworkCalculus
+from distributed.Algebra.NetworkCalculus use
+    Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
+    token_bucket_curve
+use distributed.Algebra.PCM
+from distributed.Algebra.PCM use
+    Compat, Conserved, EscrowState, ExclPCM, get_share, owned, set_share
+use distributed.Algebra.Semilattice
+from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
+use distributed.Consistency.Axiomatic
+from distributed.Consistency.Axiomatic use
+    AbstractExec, Causal, Eventual, MonotonicReads, ReadYourWrites, Serializable, SnapshotIsolation,
+    StrictSerializable
+from distributed.Consistency.History use SeqSpec
+use distributed.Consistency.Linearizability
+from distributed.Consistency.Linearizability use
+    History, Linearizable, ObjLinearizable, SeqConsistent
+from distributed.Consistency.Store use LaggingRead, StoreHistory
+use distributed.Impossibility.Ambiguity
+use distributed.Impossibility.Calm
+from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
+use distributed.Impossibility.Cap
+from distributed.Impossibility.Cap use
+    AtomicRegSpec, PartitionedAvailableProtocol, partitioned_history, read_only_history
+use distributed.Network.Channel
+from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
+use distributed.Network.Crash
+from distributed.Network.Crash use FencedAct, FencedLTS, FencedState, FencedStep, commit_write
+use distributed.Network.Rpc
+from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
+use distributed.Time.BoundedClock
+from distributed.Time.BoundedClock use
+    Calibration, Contains, Interval, StrictlyBefore, ValidSample, display, lower, radius, upper
+use distributed.Time.HappensBefore
+from distributed.Time.HappensBefore use ClockCondition, EventSystem, HappensBefore, LocalClockRules
+use distributed.Time.Lease
+from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
+use distributed.Time.VectorClock
+from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
+use distributed.Transition.IOA
+from distributed.Transition.IOA use AllActive, Compatible, Compose, IOA, restrict_trace, to_lts
+use distributed.Transition.LTS
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable, Trace
+use distributed.Transition.Simulation
+from distributed.Transition.Simulation use ForwardSim
+use distributed.Transition.Temporal
+from distributed.Transition.Temporal use
+    Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
+from std.Bool use Bool, false, true
+from std.List use List, flat_map
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Layer 1: Operational Semantics, Refinement, I/O Automata, Temporal Logic ----
+
+-- Inductive invariant soundness (Keller 1976; Lynch 1996).
+pub invariant_sound {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
+    → InductiveInvariant M P
+    → (s : M.State) → Reachable M s
+    → P s
+invariant_sound = LTS.invariant_sound
+
+-- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995).
+pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
+    {xs : List M₁.Action}
+    → Trace M₁ xs
+    → Trace M₂ (flat_map S.map_act xs)
+forward_sim_trace = Simulation.forward_sim_trace
+
+-- Lynch-Tuttle Trace Pasting Theorem for parallel composition of compatible I/O automata (1987).
+pub ioa_trace_pasting {ℓ₁ ℓ₂ κ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
+    {sA tA : A.State} {sB tB : B.State}
+    → AllActive A B tr
+    → Exec (to_lts A) sA (restrict_trace A tr) tA
+    → Exec (to_lts B) sB (restrict_trace B tr) tB
+    → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
+ioa_trace_pasting = IOA.compose_exec_pasting
+
+-- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
+pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
+    → InductiveInvariant M P
+    → {σ : Behavior M.State} → StutterRun M σ
+    → Always (LiftPred P) σ
+stutter_run_invariant = Temporal.stutter_run_invariant
+
+-- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
+pub leads_to_trans {ℓ μ ν ξ} :
+    {S : Type ℓ} {P : S → Type μ} {Q : S → Type ν} {R : S → Type ξ} {σ : Behavior S}
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+    → LeadsTo (LiftPred Q) (LiftPred R) σ
+    → LeadsTo (LiftPred P) (LiftPred R) σ
+leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ} =
+    Temporal.leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ}
+
+-- Constructive WF1 (contrapositive weak-fairness refutation, zero axioms).
+pub wf_refutes_forever {ℓ μ ν ξ} :
+    {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
+    → WeakFairness En Taken σ
+    → ((s : S) → P s → En s)
+    → ((s : S) → P s → Taken s → ⊥)
+    → Always (LiftPred P) σ
+    → ⊥
+wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
+
+-- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
+
+-- Verdi / Lynch network hierarchy: FIFO refines adversarial async (loss + duplication + reordering).
+pub fifo_refines_async {ℓ} :
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M)
+fifo_refines_async = Channel.fifo_refines_async
+
+-- No-forgery invariant of authenticated asynchronous channels.
+pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)
+    → Reachable (ValidAsyncChannel P) q
+    → (m : M) → InList m q
+    → P m
+async_no_forgery = Channel.async_no_forgery
+
+-- Monotonic fencing exclusion (Kleppmann 2016): stale tokens can never commit after takeover.
+pub stale_token_excluded {ℓ} :
+    {Val : Type ℓ} {v0 : Val} {s₁ s₂ s₃ : FencedState Val} {xs : List (FencedAct Val)}
+    {t_old t_new : ℕ} {v : Val}
+    → t_old < t_new
+    → t_new ≤ s₁.fence
+    → Exec (FencedLTS v0) s₁ xs s₂
+    → FencedStep s₂ (commit_write t_old v) s₃
+    → ⊥
+stale_token_excluded = Crash.stale_token_excluded
+
+-- Timeout ambiguity (Halpern & Moses 1990): no client oracle distinguishes committed vs dropped RPCs.
+pub no_client_commit_oracle {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
+    → spec.guard s op
+    → (classify : ClientObs Resp → Bool)
+    → ((eff : ServerEffect S Resp) (obs : ClientObs Resp)
+        → RpcOutcome spec s op eff obs
+        → (DidCommit eff → classify obs ≡ true) × (¬ DidCommit eff → classify obs ≡ false))
+    → ⊥
+no_client_commit_oracle = Rpc.no_client_commit_oracle
+
+-- ---- Layer 3: Logical Clocks, Vector Clocks, Bounded Physical Clocks, Leases ----
+
+-- Lamport Clock Theorem (1978): local rules C1 & C2 imply the global Clock Condition.
+pub lamport_clock_theorem {ℓ} :
+    {S : EventSystem {ℓ}} {C : S.Event → ℕ} → LocalClockRules S C → ClockCondition S C
+lamport_clock_theorem = HappensBefore.lamport_clock_theorem
+
+-- Fidge-Mattern Isomorphism Theorem (1988/1989): `a ≺ b ↔ V(a) < V(b)`.
+pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
+fidge_mattern_iff = VectorClock.fidge_mattern_iff
+
+-- TrueTime external consistency ordering (Corbett et al. 2012).
+pub truetime_order_sound :
+    (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
+truetime_order_sound = BoundedClock.truetime_order_sound
+
+-- Sharp two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`.
+pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
+    → ValidSample cal₁ a₁ t_sub
+    → ValidSample cal₂ a₂ t_obs
+    → t_sub ≤ t_obs
+    → radius cal₁ a₁ ≤ display cal₁ a₁
+    → upper cal₂ a₂ - lower cal₁ a₁ ≤ (t_obs - t_sub) + 2 * radius cal₁ a₁ + 2 * radius cal₂ a₂
+certified_width_bound = BoundedClock.certified_width_bound
+
+-- Gray-Cheriton Lease Mutual Exclusion Theorem under bounded clock uncertainty (1989).
+pub lease_mutual_exclusion : (l₁ l₂ : Lease) {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
+    → l₁.expiry ≤ l₂.start
+    → ValidSample cal₁ a₁ t
+    → ValidSample cal₂ a₂ t
+    → LeaseGuard l₁ cal₁ a₁
+    → l₂.start ≤ lower cal₂ a₂
+    → ⊥
+lease_mutual_exclusion = Lease.lease_mutual_exclusion
+
+-- Bounded-window TTL protection before expiry.
+pub bounded_idempotency_protected {ℓ} :
+    {V : Type ℓ} {e : TtlEntry V} {t : ℕ} {o : Option (TtlEntry V)}
+    → t < e.expiry
+    → TtlStep t (some e) o
+    → o ≡ some e
+bounded_idempotency_protected = Lease.bounded_idempotency_protected
+
+-- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
+
+-- Linearizability implies Sequential Consistency (Herlihy & Wing 1990).
+pub linearizable_implies_sc {ℓ κ} :
+    {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
+    → Linearizable {ℓ, κ} H specs
+    → SeqConsistent {ℓ, κ} H specs
+linearizable_implies_sc = Linearizability.linearizable_implies_sc
+
+-- Herlihy-Wing Locality / Composability Theorem (1990): per-object linearizability composes globally.
+pub linearizability_local {ℓ} :
+    {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
+    (oid : Obj → ℕ)
+    → ((x y : Obj) → oid x ≡ oid y → x ≡ y)
+    → ((x : Obj) → ObjLinearizable H x (specs x))
+    → Linearizable {ℓ, 0} H specs
+linearizability_local = Linearizability.linearizability_local
+
+-- Axiomatic Isolation Hierarchy (Burckhardt 2014; Cerone-Bernardi-Gotsman 2015).
+pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
+strict_ser_implies_ser = Axiomatic.strict_ser_implies_ser
+
+pub ser_implies_si {ℓ} : {E : AbstractExec {ℓ}} → Serializable E → SnapshotIsolation E
+ser_implies_si = Axiomatic.ser_implies_si
+
+pub si_implies_causal {ℓ} : {E : AbstractExec {ℓ}} → SnapshotIsolation E → Causal E
+si_implies_causal = Axiomatic.si_implies_causal
+
+pub causal_implies_mr {ℓ} : {E : AbstractExec {ℓ}} → Causal E → MonotonicReads E
+causal_implies_mr = Axiomatic.causal_implies_mr
+
+pub causal_implies_ryw {ℓ} : {E : AbstractExec {ℓ}} → Causal E → ReadYourWrites E
+causal_implies_ryw = Axiomatic.causal_implies_ryw
+
+pub causal_implies_eventual {ℓ} : {E : AbstractExec {ℓ}} → Causal E → Eventual E
+causal_implies_eventual = Axiomatic.causal_implies_eventual
+
+-- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
+
+-- Strong Eventual Consistency (SEC) Convergence Theorem for CvRDTs (Shapiro et al. 2011).
+pub sec_convergence {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
+    → SubBag xs ys
+    → SubBag ys xs
+    → fold_join {L = L} xs ≡ fold_join {L = L} ys
+sec_convergence = Semilattice.sec_convergence
+
+-- Mutual exclusion of exclusive ownership in `ExclPCM` (Calcagno-O'Hearn-Yang 2007).
+pub excl_no_double_ownership {ℓ} :
+    {V : Type ℓ} (u v : V) → Compat (ExclPCM V) (owned u) (owned v) → ⊥
+excl_no_double_ownership = PCM.excl_no_double_ownership
+
+-- Escrow / bounded-counter local spend conservation (O'Neil 1986; Balegas et al. 2015).
+pub escrow_local_spend_conserved : (e : EscrowState) (i q : ℕ)
+    → Conserved e
+    → q ≤ get_share i e.shares
+    → Conserved
+        (record e { shares = set_share i (get_share i e.shares - q) e.shares; held = e.held + q })
+escrow_local_spend_conserved = PCM.escrow_local_spend_conserved
+
+-- Verdi-style at-most-once deduplication theorem over duplicating/reordering networks.
+pub dedup_at_most_once {ℓ} :
+    {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
+    {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
+    (ex : Exec (DedupLTS s0 apply) s xs t)
+    → count_effects id dec ex ≤ 1
+dedup_at_most_once = Idempotency.dedup_at_most_once
+
+-- Deterministic Network Calculus Backlog Bound (Le Boudec & Thiran 2001, Theorem 1.4.1).
+pub backlog_bound : (A D : Flow) (α β : ℕ → ℕ) (B : ℕ)
+    → HasArrivalCurve A α
+    → HasServiceCurve A D β
+    → VerticalDeviation α β B
+    → (t : ℕ) → A.cum t - D.cum t ≤ B
+backlog_bound = NetworkCalculus.backlog_bound
+
+-- Rate-latency token-bucket backlog formula: `A(t) - D(t) ≤ b + r * T` (Corollary 1.4.1).
+pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
+    → r ≤ R
+    → HasArrivalCurve A (token_bucket_curve r b)
+    → HasServiceCurve A D (rate_latency_curve R T)
+    → (t : ℕ) → A.cum t - D.cum t ≤ b + r * T
+rate_latency_backlog = NetworkCalculus.rate_latency_backlog
+
+-- ---- Layer 6: Classical Impossibilities & Lower Bounds ----
+
+-- CAP Theorem (Gilbert & Lynch 2002): Availability + Partition tolerance refutes Linearizability.
+pub cap_impossibility : (P : PartitionedAvailableProtocol)
+    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
+    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+    → ⊥
+cap_impossibility = Cap.cap_impossibility
+
+-- No exact commit-time expiry check without an observable commit clock.
+pub no_exact_expiry_without_clock {ℓ} :
+    {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
+    → t₁ < expiry
+    → expiry ≤ t₂
+    → ((t : ℕ) → (t < expiry → guard s cmd ≡ true) × (expiry ≤ t → guard s cmd ≡ false))
+    → ⊥
+no_exact_expiry_without_clock = Ambiguity.no_exact_expiry_without_clock
+
+-- Absence in a lagging secondary index never certifies absence in primary storage.
+pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)
+    → ((H : StoreHistory K V) → LaggingRead H ret_v k none → H ret_v k ≡ none)
+    → ⊥
+lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
+
+-- CALM Principle (Hellerstein / Ameloot et al. 2013): monotone predicates are coordination-free.
+pub calm_monotone_coordination_free {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+    → MonotonePred L P
+    → (xs global : List L.A) → SubBag xs global
+    → P (fold_join {L = L} xs)
+    → P (fold_join {L = L} global)
+calm_monotone_coordination_free = Calm.calm_monotone_coordination_free
+
+-- Non-monotone conflict refutes monotonicity.
+pub conflict_refutes_monotonicity {ℓ μ} :
+    {L : JoinSemilattice {ℓ}} {P : L.A → Type μ} → NonMonotoneConflict L P → ¬ MonotonePred L P
+conflict_refutes_monotonicity = Calm.conflict_refutes_monotonicity

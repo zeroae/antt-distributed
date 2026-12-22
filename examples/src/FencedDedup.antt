@@ -1,0 +1,56 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 2: Fenced, deduplicated, conserved resource accounting.
+-- Demonstrates composing `Network.Crash`, `Algebra.Idempotency`, and `Algebra.PCM`.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Algebra.Idempotency use
+    DedupAct, DedupLTS, DedupState, count_effects, dedup_at_most_once
+from distributed.Algebra.PCM use
+    Conserved, EscrowState, escrow_local_spend_conserved, escrow_settle_conserved, get_share,
+    set_share, sum_list
+from distributed.Network.Crash use
+    FencedAct, FencedLTS, FencedState, FencedStep, commit_write, stale_token_excluded
+from distributed.Transition.LTS use Exec
+from native.Decide use ℕ_discrete
+from std.List use List, [], ◌∷◌
+from std.Path use refl
+
+-- 1. At-most-once debit over an adversarial duplicating/reordering network.
+abbrev debit_apply : ℕ → ℕ → ℕ
+debit_apply bal cost = bal - cost
+
+pub debit_applied_at_most_once :
+    {s t : DedupState ℕ ℕ} {xs : List (DedupAct ℕ ℕ)} (req_id : ℕ)
+    (ex : Exec (DedupLTS 100 debit_apply) s xs t)
+    → count_effects req_id (λ x. ℕ_discrete x req_id) ex ≤ 1
+debit_applied_at_most_once req_id ex = dedup_at_most_once req_id (λ x. ℕ_discrete x req_id) ex
+
+-- 2. Stale owner exclusion after fencing takeover: token 1 cannot commit after fence reaches 2.
+pub old_leader_fenced_out : {s₁ s₂ s₃ : FencedState ℕ} {xs : List (FencedAct ℕ)} {v : ℕ}
+    → 2 ≤ s₁.fence
+    → Exec (FencedLTS 0) s₁ xs s₂
+    → FencedStep s₂ (commit_write 1 v) s₃
+    → ⊥
+old_leader_fenced_out le ex st = stale_token_excluded omega le ex st
+
+-- 3. End-to-end escrow workflow: initial budget 100 split `[ 40, 30 ]` + reserve 30.
+-- Node 0 spends 15 locally, then settles actual cost 10 (returning 5 to reserve): total stays 100.
+abbrev init_escrow : EscrowState
+init_escrow = record { limit = 100; reserve = 30; shares = [ 40, 30 ]; held = 0; spent = 0 }
+
+pub escrow_workflow_conserved :
+    let after_spend : EscrowState = record init_escrow {
+      shares = set_share 0 (get_share 0 init_escrow.shares - 15) init_escrow.shares;
+      held = init_escrow.held + 15;
+    } in
+    let after_settle : EscrowState = record after_spend {
+      reserve = after_spend.reserve + (15 - 10);
+      held = after_spend.held - 15;
+      spent = after_spend.spent + 10;
+    } in
+    Conserved after_settle
+unfolding sum_list get_share
+escrow_workflow_conserved =
+    let c0 : Conserved init_escrow = refl in
+    let c1 = escrow_local_spend_conserved init_escrow 0 15 c0 omega in
+    escrow_settle_conserved _ 15 10 c1 omega omega

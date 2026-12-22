@@ -1,0 +1,86 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Happens-before causality, Lamport scalar clocks, and consistent total-order extensions.
+-- Follows Lamport (1978), "Time, Clocks, and the Ordering of Events in a Distributed System".
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- An abstract distributed event structure with intra-process order and message send-receive causality.
+pub record EventSystem {ℓ} : Type (ℓ + 1) where
+  pub Event : Type ℓ
+  pub local_ord : Event → Event → Type ℓ
+  pub msg_ord : Event → Event → Type ℓ
+
+-- Lamport's happens-before relation (`e₁ ≺ e₂`): smallest transitive relation containing
+-- intra-process order and message causality.
+pub data HappensBefore {ℓ} (S : EventSystem {ℓ}) : S.Event → S.Event → Type ℓ where
+  hb_local : {a b : S.Event} → S.local_ord a b → HappensBefore S a b
+  hb_msg : {a b : S.Event} → S.msg_ord a b → HappensBefore S a b
+  hb_trans : {a b c : S.Event} → HappensBefore S a b → HappensBefore S b c → HappensBefore S a c
+
+-- Two events are concurrent (`a ∥ b`) when neither happens before the other.
+abbrev pub Concurrent {ℓ} : (S : EventSystem {ℓ}) → S.Event → S.Event → Type ℓ
+Concurrent S a b = ¬ HappensBefore S a b × ¬ HappensBefore S b a
+
+-- Concurrency is symmetric.
+pub concurrent_sym {ℓ} : {S : EventSystem {ℓ}} {a b : S.Event} → Concurrent S a b → Concurrent S b a
+concurrent_sym c = (c.1, c.0)
+
+-- Lamport's Clock Condition: `a ≺ b` implies `C(a) < C(b)`.
+abbrev pub ClockCondition {ℓ} : (S : EventSystem {ℓ}) → (S.Event → ℕ) → Type ℓ
+ClockCondition S C = (a b : S.Event) → HappensBefore S a b → C a < C b
+
+-- Local implementation conditions C1 (process order) and C2 (message send/receive).
+pub record LocalClockRules {ℓ} (S : EventSystem {ℓ}) (C : S.Event → ℕ) : Type ℓ where
+  pub c1_local : (a b : S.Event) → S.local_ord a b → C a < C b
+  pub c2_msg : (a b : S.Event) → S.msg_ord a b → C a < C b
+
+-- Lamport's Clock Theorem (1978): conditions C1 and C2 imply the global Clock Condition.
+pub lamport_clock_theorem {ℓ} :
+    {S : EventSystem {ℓ}} {C : S.Event → ℕ} → LocalClockRules S C → ClockCondition S C
+lamport_clock_theorem rules a b (hb_local h) = rules.c1_local a b h
+lamport_clock_theorem rules a b (hb_msg h) = rules.c2_msg a b h
+lamport_clock_theorem rules a b (hb_trans h1 h2) =
+    omega (lamport_clock_theorem rules _ _ h1, lamport_clock_theorem rules _ _ h2)
+
+-- Acyclicity / irreflexivity: any event system admitting a Lamport clock has an irreflexive `≺`.
+pub hb_irreflexive {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
+    → ClockCondition S C
+    → (a : S.Event) → ¬ HappensBefore S a a
+hb_irreflexive cc a h = absurd (omega (cc a a h))
+
+-- Asymmetry of happens-before in any clocked event system.
+pub hb_asymmetric {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
+    → ClockCondition S C
+    → {a b : S.Event} → HappensBefore S a b
+    → ¬ HappensBefore S b a
+hb_asymmetric cc h1 h2 = absurd (omega (cc _ _ h1, cc _ _ h2))
+
+-- Lamport's total order (`⇒`): break clock ties using a process identifier `pid : Event → ℕ`.
+abbrev pub LamportTotal {ℓ} :
+    {S : EventSystem {ℓ}} → (S.Event → ℕ) → (S.Event → ℕ) → S.Event → S.Event → Type 0
+LamportTotal C pid a b = (C a < C b) ⊎ ((C a ≡ C b) × (pid a < pid b))
+
+-- Lamport's total order is irreflexive.
+pub lamport_total_irrefl {ℓ} :
+    {S : EventSystem {ℓ}} (C pid : S.Event → ℕ) (a : S.Event) → ¬ LamportTotal {S = S} C pid a a
+lamport_total_irrefl C pid a (inl lt) = absurd (omega lt)
+lamport_total_irrefl C pid a (inr eq_lt) = absurd (omega eq_lt.1)
+
+-- Lamport's total order is transitive.
+pub lamport_total_trans {ℓ} : {S : EventSystem {ℓ}} (C pid : S.Event → ℕ) {a b c : S.Event}
+    → LamportTotal {S = S} C pid a b
+    → LamportTotal {S = S} C pid b c
+    → LamportTotal {S = S} C pid a c
+lamport_total_trans C pid (inl lt1) (inl lt2) = inl (omega (lt1, lt2))
+lamport_total_trans C pid (inl lt1) (inr e2) = inl (omega (lt1, e2.0))
+lamport_total_trans C pid (inr e1) (inl lt2) = inl (omega (e1.0, lt2))
+lamport_total_trans C pid (inr e1) (inr e2) = inr (omega (e1.0, e2.0), omega (e1.1, e2.1))
+
+-- Lamport's Total Order Extension Theorem: `LamportTotal C pid` strictly extends `HappensBefore`.
+pub lamport_total_extends_hb {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ} (pid : S.Event → ℕ)
+    → ClockCondition S C
+    → {a b : S.Event} → HappensBefore S a b
+    → LamportTotal {S = S} C pid a b
+lamport_total_extends_hb pid cc h = inl (cc _ _ h)

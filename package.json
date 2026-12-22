@@ -1,0 +1,38 @@
+{
+  "name": "@zeroae/antt-distributed",
+  "version": "0.1.0",
+  "description": "Foundational mathematics of distributed systems in AnTT (zero axioms): transition systems, I/O automata, channels, clocks, linearizability, axiomatic consistency, CRDTs, PCMs, network calculus, and CAP/CALM impossibilities.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zeroae/antt-distributed.git"
+  },
+  "homepage": "https://github.com/zeroae/antt-distributed#readme",
+  "keywords": [
+    "antt",
+    "antt-library",
+    "distributed-systems",
+    "formal-verification",
+    "proof-assistant"
+  ],
+  "files": [
+    "antt-project.json",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@zeroae/antt": ">=0.0.261222"
+  },
+  "scripts": {
+    "check": "./check.sh",
+    "build:npm": "node scripts/build-npm.mjs",
+    "test:npm": "node scripts/test-npm-install.mjs"
+  },
+  "antt": {
+    "format": 1,
+    "libraries": {
+      "distributed": "."
+    }
+  }
+}

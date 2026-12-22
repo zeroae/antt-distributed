@@ -1,0 +1,10 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- MUST BE REFUSED: claims observing `none` in a lagging projection implies primary absence.
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.Store use LaggingRead, StoreHistory
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+pub bad_lagging_absence {ℓ} : {K V : Type ℓ} (H : StoreHistory K V) (ret_v : ℕ) (k : K)
+    → LaggingRead H ret_v k none → H ret_v k ≡ none
+bad_lagging_absence H ret_v k _ = refl

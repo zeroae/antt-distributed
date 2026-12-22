@@ -1,0 +1,129 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Bounded join-semilattices, state-based CRDTs (CvRDTs), and Strong Eventual Consistency (SEC).
+-- Follows Shapiro, Preguiça, Baquero & Zawirski (SSS 2011), "Conflict-Free Replicated Data Types".
+from distributed.Network.Channel use InList, SubBag, here, there
+from distributed.Transition.LTS use Exec, LTS, nil, step
+from std.List use List, [], ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- A bounded join-semilattice `(A, ⊥, ⊔)`: associative, commutative, idempotent merge with bottom.
+pub record JoinSemilattice {ℓ} : Type (ℓ + 1) where
+  pub A : Type ℓ
+  pub bot : A
+  pub join : A → A → A
+  pub join_assoc : (x y z : A) → join (join x y) z ≡ join x (join y z)
+  pub join_comm : (x y : A) → join x y ≡ join y x
+  pub join_idem : (x : A) → join x x ≡ x
+  pub join_bot_left : (x : A) → join bot x ≡ x
+
+mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
+  -- Right identity of `bot`.
+  pub join_bot_right : (x : L.A) → L.join x L.bot ≡ x
+  join_bot_right x = L.join_comm x L.bot ∙ L.join_bot_left x
+
+  -- Induced partial order: `x ≤ y` iff `x ⊔ y ≡ y`.
+  abbrev pub le : L.A → L.A → Type ℓ
+  le x y = L.join x y ≡ y
+
+  -- Reflexivity of `le`.
+  pub le_refl : (x : L.A) → le x x
+  le_refl x = L.join_idem x
+
+  -- Transitivity of `le`.
+  pub le_trans : {x y z : L.A} → le x y → le y z → le x z
+  le_trans {x = x} {y = y} {z = z} xy yz =
+      ap (λ u. L.join x u) (sym yz) ∙ sym (L.join_assoc x y z) ∙ ap (λ u. L.join u z) xy ∙ yz
+
+  -- Antisymmetry of `le`.
+  pub le_antisymm : {x y : L.A} → le x y → le y x → x ≡ y
+  le_antisymm {x = x} {y = y} xy yx = sym yx ∙ L.join_comm y x ∙ xy
+
+  -- Bottom is the least element.
+  pub bot_le : (x : L.A) → le L.bot x
+  bot_le x = L.join_bot_left x
+
+  -- Upper-bound laws of `join`.
+  pub le_join_left : (x y : L.A) → le x (L.join x y)
+  le_join_left x y = sym (L.join_assoc x x y) ∙ ap (λ u. L.join u y) (L.join_idem x)
+
+  pub le_join_right : (x y : L.A) → le y (L.join x y)
+  le_join_right x y = ap (λ u. L.join y u) (L.join_comm x y) ∙ le_join_left y x ∙ L.join_comm y x
+
+  -- Least upper bound property: `x ≤ z` and `y ≤ z` implies `x ⊔ y ≤ z`.
+  pub join_lub : {x y z : L.A} → le x z → le y z → le (L.join x y) z
+  join_lub {x = x} {y = y} {z = z} xz yz = L.join_assoc x y z ∙ ap (λ u. L.join x u) yz ∙ xz
+
+  -- Monotonicity of `join` in both arguments.
+  pub join_mono : {x₁ x₂ y₁ y₂ : L.A} → le x₁ x₂ → le y₁ y₂ → le (L.join x₁ y₁) (L.join x₂ y₂)
+  join_mono {x₂ = x₂} {y₂ = y₂} hx hy =
+      join_lub (le_trans hx (le_join_left x₂ y₂)) (le_trans hy (le_join_right x₂ y₂))
+
+  -- Merge a finite list of replica states / updates starting from `bot`.
+  unfoldable pub fold_join : List L.A → L.A
+  fold_join [] = L.bot
+  fold_join (x ∷ xs) = L.join x (fold_join xs)
+
+  -- Every delivered update is dominated by the folded join.
+  pub fold_join_mem : {x : L.A} (xs : List L.A) → InList x xs → le x (fold_join xs)
+  unfolding fold_join
+  fold_join_mem [] h = elim h [ ]
+  fold_join_mem (y ∷ xs) here = le_join_left y (fold_join xs)
+  fold_join_mem (y ∷ xs) (there h) = le_trans (fold_join_mem xs h) (le_join_right y (fold_join xs))
+
+  -- The folded join is the least upper bound of all updates in the list.
+  pub fold_join_lub :
+      (xs : List L.A) {z : L.A} → ((x : L.A) → InList x xs → le x z) → le (fold_join xs) z
+  unfolding fold_join
+  fold_join_lub [] _ = bot_le _
+  fold_join_lub (y ∷ xs) bound =
+      join_lub (bound y here) (fold_join_lub xs λ x hx. bound x (there hx))
+
+  -- Growing the set of delivered updates moves monotonically up the semilattice.
+  pub fold_join_subbag : (xs ys : List L.A) → SubBag xs ys → le (fold_join xs) (fold_join ys)
+  fold_join_subbag xs ys sub = fold_join_lub xs λ x hx. fold_join_mem ys (sub x hx)
+
+  -- Strong Eventual Consistency (SEC) Convergence Theorem (Shapiro et al. 2011):
+  -- Any two replicas that have received the same set of updates — in ANY order and with ANY
+  -- amount of message duplication — converge to the exact same state without coordination.
+  pub sec_convergence :
+      (xs ys : List L.A) → SubBag xs ys → SubBag ys xs → fold_join xs ≡ fold_join ys
+  sec_convergence xs ys sub1 sub2 =
+      le_antisymm (fold_join_subbag xs ys sub1) (fold_join_subbag ys xs sub2)
+
+-- State-based CRDT (CvRDT) replica LTS: local updates are inflationary (`s ≤ s'`) and remote
+-- merges take the join `s ⊔ remote`.
+pub data CvRdtAct {ℓ} (A Op : Type ℓ) : Type ℓ where
+  local_op : Op → CvRdtAct A Op
+  merge_remote : A → CvRdtAct A Op
+
+pub record CvRdtSpec {ℓ} (L : JoinSemilattice {ℓ}) (Op : Type ℓ) : Type ℓ where
+  pub apply : L.A → Op → L.A
+  pub inflationary : (s : L.A) (op : Op) → le {L = L} s (apply s op)
+
+pub data CvRdtStep {ℓ} {L : JoinSemilattice {ℓ}} {Op : Type ℓ} (spec : CvRdtSpec L Op)
+    : L.A → CvRdtAct L.A Op → L.A → Type ℓ where
+  cv_local : {s : L.A} {op : Op} → CvRdtStep spec s (local_op op) (spec.apply s op)
+  cv_merge : {s r : L.A} → CvRdtStep spec s (merge_remote r) (L.join s r)
+
+abbrev pub CvRdtLTS {ℓ} : {L : JoinSemilattice {ℓ}} {Op : Type ℓ} → CvRdtSpec L Op → LTS {ℓ, ℓ}
+CvRdtLTS {L = L} {Op = Op} spec = record {
+  State = L.A;
+  Action = CvRdtAct L.A Op;
+  Init = λ s. s ≡ L.bot;
+  Step = CvRdtStep spec;
+}
+
+-- Inflationary execution monotonicity: every CvRDT replica moves monotonically up the semilattice.
+pub cvrdt_monotone {ℓ} :
+    {L : JoinSemilattice {ℓ}} {Op : Type ℓ} (spec : CvRdtSpec L Op) {s t : L.A}
+    {xs : List (CvRdtAct L.A Op)}
+    → Exec (CvRdtLTS spec) s xs t
+    → le {L = L} s t
+cvrdt_monotone {L = L} spec nil = le_refl {L = L} _
+cvrdt_monotone {L = L} spec {t = t} (step (cv_local {s = s} {op = op}) rest) =
+    le_trans {L = L} {x = s} {y = spec.apply s op} {z = t} (spec.inflationary s op)
+      (cvrdt_monotone spec rest)
+cvrdt_monotone {L = L} spec {t = t} (step (cv_merge {s = s} {r = r}) rest) =
+    le_trans {L = L} {x = s} {y = L.join s r} {z = t} (le_join_left {L = L} s r)
+      (cvrdt_monotone spec rest)

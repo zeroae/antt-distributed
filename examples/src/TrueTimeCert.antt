@@ -1,0 +1,58 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 3: Bounded-uncertainty clock certification, Gray-Cheriton leases, and rate-latency backlog.
+-- Demonstrates `Time.BoundedClock`, `Time.Lease`, and `Algebra.NetworkCalculus`.
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from distributed.Algebra.NetworkCalculus use
+    Flow, HasArrivalCurve, HasServiceCurve, rate_latency_backlog, rate_latency_curve,
+    token_bucket_curve
+from distributed.Time.BoundedClock use Calibration, ValidSample, certified_width_bound, lower, upper
+from distributed.Time.Lease use Lease, LeaseGuard, lease_mutual_exclusion
+from std.Bool use true
+
+-- Two gateways with 2 ms initial error and 200 ppm drift over a 5000 ms calibration age
+-- (`ceil(5000 * 200 / 1_000_000) = 1 ms`, so total radius = 3 ms each).
+abbrev gw_cal : ℕ → Calibration
+gw_cal wall_t = record {
+  wall = wall_t;
+  init_err = 2;
+  drift_ppm = 200;
+  max_age = 10000;
+  healthy = true;
+}
+
+-- Sharp commit-window width bound: with 12 ms physical round-trip and 3 ms radius at each side,
+-- the certified interval width is at most `12 + 2*3 + 2*3 = 24 ms`.
+pub concrete_window_width : {w₁ w₂ t_sub t_obs : ℕ}
+    → ValidSample (gw_cal w₁) 5000 t_sub
+    → ValidSample (gw_cal w₂) 5000 t_obs
+    → t_sub ≤ t_obs
+    → t_obs - t_sub ≤ 12
+    → upper (gw_cal w₂) 5000 - lower (gw_cal w₁) 5000 ≤ 24
+concrete_window_width vs1 vs2 ord elapsed =
+    let b = certified_width_bound vs1 vs2 ord omega in omega (b, elapsed)
+
+-- Concrete lease handover safety: Lease 1 expires at 1000, Lease 2 starts at 1000.
+-- No physical instant `t` allows both owners to hold valid bounded-clock guards simultaneously.
+abbrev lease1 : Lease
+lease1 = record { owner = 1; start = 0; expiry = 1000; non_empty = omega }
+
+abbrev lease2 : Lease
+lease2 = record { owner = 2; start = 1000; expiry = 2000; non_empty = omega }
+
+pub concrete_lease_exclusive : {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
+    → ValidSample cal₁ a₁ t
+    → ValidSample cal₂ a₂ t
+    → LeaseGuard lease1 cal₁ a₁
+    → lease2.start ≤ lower cal₂ a₂
+    → ⊥
+concrete_lease_exclusive vs1 vs2 g1 s2 = lease_mutual_exclusion lease1 lease2 omega vs1 vs2 g1 s2
+
+-- Concrete Network Calculus backlog bound:
+-- Arrival curve `b = 20` burst + `r = 10` req/s; service curve `R = 12` req/s after `T = 2` s failover.
+-- Guaranteed worst-case backlog is `≤ 20 + 10 * 2 = 40` requests at all times `t`.
+pub concrete_backlog_40 : (A D : Flow)
+    → HasArrivalCurve A (token_bucket_curve 10 20)
+    → HasServiceCurve A D (rate_latency_curve 12 2)
+    → (t : ℕ) → A.cum t - D.cum t ≤ 40
+concrete_backlog_40 A D arr srv t = rate_latency_backlog A D 10 20 12 2 omega arr srv t

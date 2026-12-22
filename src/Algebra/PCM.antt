@@ -1,0 +1,175 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Partial Commutative Monoids (separation algebras), exclusive ownership, frame-preserving updates,
+-- and escrow / bounded-counter conservation laws.
+-- Follows Calcagno, O'Hearn & Yang (LICS 2007), O'Neil (1986), and Balegas et al. (EuroSys 2015).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌∙◌, ◌≡◌
+
+-- Kleisli composition of a binary partial operation on `Option`.
+abbrev pub opt_bind {ℓ} : {A B : Type ℓ} → Option A → (A → Option B) → Option B
+opt_bind none _ = none
+opt_bind (some a) f = f a
+
+-- A Partial Commutative Monoid (PCM / separation algebra).
+pub record PCM {ℓ} : Type (ℓ + 1) where
+  pub A : Type ℓ
+  pub unit : A
+  pub op : A → A → Option A
+  pub op_comm : (a b : A) → op a b ≡ op b a
+  pub op_unit_left : (a : A) → op unit a ≡ some a
+  pub op_assoc : (a b c : A) → opt_bind (op a b) (λ ab. op ab c) ≡ opt_bind (op b c) λ bc. op a bc
+
+-- Right unit law derived from commutativity and left unit.
+pub op_unit_right {ℓ} : (M : PCM {ℓ}) (a : M.A) → M.op a M.unit ≡ some a
+op_unit_right M a = M.op_comm a M.unit ∙ M.op_unit_left a
+
+-- Compatibility (disjoint composition exists): `a # b` iff `a • b = some c`.
+abbrev pub Compat {ℓ} : (M : PCM {ℓ}) → M.A → M.A → Type ℓ
+Compat M a b = (c : M.A) × (M.op a b ≡ some c)
+
+-- Frame-preserving update (Calcagno-O'Hearn-Yang 2007 / Iris):
+-- Replacing local resource `a` by `a'` preserves validity with every possible concurrent frame `f`.
+abbrev pub FramePreserving {ℓ} : (M : PCM {ℓ}) → M.A → M.A → Type ℓ
+FramePreserving M a a' = (f : M.A) → Compat M a f → Compat M a' f
+
+-- Reflexivity and transitivity of frame-preserving updates.
+pub fpu_refl {ℓ} : (M : PCM {ℓ}) (a : M.A) → FramePreserving M a a
+fpu_refl M a f h = h
+
+pub fpu_trans {ℓ} : (M : PCM {ℓ}) {a b c : M.A}
+    → FramePreserving M a b
+    → FramePreserving M b c
+    → FramePreserving M a c
+fpu_trans M ab bc f h = bc f (ab f h)
+
+-- ---- Exclusive Ownership PCM ----
+-- Models exclusive rights (locks, unique reservations, single-owner tokens).
+pub data Excl {ℓ} (V : Type ℓ) : Type ℓ where
+  unowned : Excl V
+  owned : V → Excl V
+
+abbrev pub excl_op {ℓ} : {V : Type ℓ} → Excl V → Excl V → Option (Excl V)
+excl_op unowned y = some y
+excl_op (owned v) unowned = some (owned v)
+excl_op (owned _) (owned _) = none
+
+abbrev pub ExclPCM {ℓ} : Type ℓ → PCM {ℓ}
+ExclPCM V = record {
+  A = Excl V;
+  unit = unowned;
+  op = excl_op;
+  op_comm = comm;
+  op_unit_left = λ _. refl;
+  op_assoc = assoc;
+}
+  where
+    comm : (a b : Excl V) → excl_op a b ≡ excl_op b a
+    comm unowned unowned = refl
+    comm unowned (owned v) = refl
+    comm (owned v) unowned = refl
+    comm (owned u) (owned v) = refl
+
+    assoc : (a b c : Excl V)
+        → opt_bind (excl_op a b) (λ ab. excl_op ab c) ≡ opt_bind (excl_op b c) λ bc. excl_op a bc
+    assoc unowned unowned c = refl
+    assoc unowned (owned v) unowned = refl
+    assoc unowned (owned v) (owned w) = refl
+    assoc (owned u) unowned c = refl
+    assoc (owned u) (owned v) unowned = refl
+    assoc (owned u) (owned v) (owned w) = refl
+
+-- Mutual Exclusion Theorem for `ExclPCM`: two `owned` tokens can NEVER coexist in a valid composition.
+pub excl_no_double_ownership {ℓ} :
+    {V : Type ℓ} (u v : V) → Compat (ExclPCM V) (owned u) (owned v) → ⊥
+excl_no_double_ownership u v h = subst (λ o. elim o [ none ↦ Unit | some _ ↦ ⊥ ]) h.1 tt
+
+-- Frame-preserving update of an exclusive token: the sole owner can freely change its value
+-- without invalidating any concurrent frame (since any compatible frame must be `unowned`).
+pub excl_update_fpu {ℓ} : {V : Type ℓ} (u v : V) → FramePreserving (ExclPCM V) (owned u) (owned v)
+excl_update_fpu u v unowned _ = (owned v, refl)
+excl_update_fpu u v (owned w) h = absurd (subst (λ o. elim o [ none ↦ Unit | some _ ↦ ⊥ ]) h.1 tt)
+
+-- ---- Escrow / Bounded-Counter Conservation Algebra (O'Neil 1986; Balegas et al. 2015) ----
+-- A resource capped at `limit` partitioned across:
+--   `reserve` (unallocated global pool),
+--   `shares`  (exclusively allocated per-node local budgets),
+--   `held`    (in-flight reservations),
+--   `spent`   (settled/booked usage).
+pub record EscrowState : Type 0 where
+  pub limit : ℕ
+  pub reserve : ℕ
+  pub shares : List ℕ
+  pub held : ℕ
+  pub spent : ℕ
+
+unfoldable pub sum_list : List ℕ → ℕ
+sum_list [] = 0
+sum_list (x ∷ xs) = x + sum_list xs
+
+-- Conservation law: `reserve + sum(shares) + held + spent ≡ limit`.
+abbrev pub Conserved : EscrowState → Type 0
+Conserved e = e.reserve + sum_list e.shares + e.held + e.spent ≡ e.limit
+
+-- Conservation implies total committed + in-flight load never exceeds `limit`.
+pub conserved_within_limit : (e : EscrowState) → Conserved e → e.held + e.spent ≤ e.limit
+conserved_within_limit e c = omega c
+
+-- Replace share at index `i` in `shares` with a new value `v` (returning old value alongside).
+unfoldable pub set_share : ℕ → ℕ → List ℕ → List ℕ
+set_share _ _ [] = []
+set_share zero v (_ ∷ xs) = v ∷ xs
+set_share (suc i) v (x ∷ xs) = x ∷ set_share i v xs
+
+unfoldable pub get_share : ℕ → List ℕ → ℕ
+get_share _ [] = 0
+get_share zero (x ∷ _) = x
+get_share (suc i) (_ ∷ xs) = get_share i xs
+
+unfoldable pub list_len : List ℕ → ℕ
+list_len [] = 0
+list_len (_ ∷ ys) = suc (list_len ys)
+
+-- Exact sum change when increasing share `i` by `d` (for an in-bounds index).
+pub sum_increase_share : (i : ℕ) (xs : List ℕ) (d : ℕ)
+    → (i < list_len xs)
+    → sum_list (set_share i (get_share i xs + d) xs) ≡ sum_list xs + d
+unfolding sum_list set_share get_share list_len
+sum_increase_share _ [] _ lt = absurd omega
+sum_increase_share zero (x ∷ xs) d _ = omega
+sum_increase_share (suc i) (x ∷ xs) d lt = omega (sum_increase_share i xs d omega)
+
+-- Exact sum change when decreasing share `i` by `q ≤ get_share i xs`.
+pub sum_decrease_share : (i : ℕ) (xs : List ℕ) (q : ℕ)
+    → q ≤ get_share i xs
+    → sum_list (set_share i (get_share i xs - q) xs) + q ≡ sum_list xs
+unfolding sum_list set_share get_share
+sum_decrease_share _ [] q le = omega le
+sum_decrease_share zero (x ∷ xs) q le = omega le
+sum_decrease_share (suc i) (x ∷ xs) q le = omega (sum_decrease_share i xs q le)
+
+-- Escrow Local Spend Theorem (Balegas et al. 2015):
+-- A node `i` spending `q` from its OWN exclusive share (`q ≤ get_share i e.shares`)
+-- moves `q` into `held` without consulting any other node and preserves exact global conservation!
+pub escrow_local_spend_conserved : (e : EscrowState) (i q : ℕ)
+    → Conserved e
+    → q ≤ get_share i e.shares
+    → Conserved
+        (record e { shares = set_share i (get_share i e.shares - q) e.shares; held = e.held + q })
+escrow_local_spend_conserved e i q c le = omega (c, sum_decrease_share i e.shares q le)
+
+-- Escrow Settlement Theorem:
+-- Settling an in-flight hold `q ≤ e.held` for an actual cost `actual ≤ q` books `actual` into `spent`
+-- and returns the unused remainder `q - actual` to `reserve`, preserving exact conservation.
+pub escrow_settle_conserved : (e : EscrowState) (q actual : ℕ)
+    → Conserved e
+    → q ≤ e.held
+    → actual ≤ q
+    → Conserved (record e {
+      reserve = e.reserve + (q - actual);
+      held = e.held - q;
+      spent = e.spent + actual;
+    })
+escrow_settle_conserved e q actual c hq ha = omega (c, hq, ha)

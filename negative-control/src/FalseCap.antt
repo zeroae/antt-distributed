@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- MUST BE REFUSED: claims an available partitioned register can linearize both solo and partitioned runs.
+from distributed.Consistency.Linearizability use Linearizable
+from distributed.Impossibility.Cap use AtomicRegSpec, PartitionedAvailableProtocol, partitioned_history, read_only_history
+
+pub bad_cap : (P : PartitionedAvailableProtocol)
+    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
+    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+bad_cap P h = h

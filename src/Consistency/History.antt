@@ -1,0 +1,60 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Concurrent operation histories, real-time precedence, and sequential object specifications.
+-- Follows Herlihy & Wing (1990), "Linearizability: A Correctness Condition for Concurrent Objects".
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A completed operation event with process identifier, target object, operation, response,
+-- and physical invocation/response interval `[inv_t, ret_t]`.
+pub record OpEvent {ℓ} (Obj Op Resp : Type ℓ) : Type ℓ where
+  pub proc : ℕ
+  pub obj : Obj
+  pub op : Op
+  pub resp : Resp
+  pub inv_t : ℕ
+  pub ret_t : ℕ
+  pub well_formed : inv_t ≤ ret_t
+
+-- Real-time precedence (`e₁ <_H e₂`): `e₁` returned strictly before `e₂` was invoked.
+abbrev pub RealTimeBefore {ℓ} :
+    {Obj Op Resp : Type ℓ} → OpEvent Obj Op Resp → OpEvent Obj Op Resp → Type 0
+RealTimeBefore e₁ e₂ = e₁.ret_t < e₂.inv_t
+
+-- Real-time precedence is irreflexive, asymmetric, and transitive (a strict partial order).
+pub rt_irrefl {ℓ} : {Obj Op Resp : Type ℓ} (e : OpEvent Obj Op Resp) → ¬ RealTimeBefore e e
+rt_irrefl e h = absurd (omega (e.well_formed, h))
+
+pub rt_trans {ℓ} : {Obj Op Resp : Type ℓ} {a b c : OpEvent Obj Op Resp}
+    → RealTimeBefore a b
+    → RealTimeBefore b c
+    → RealTimeBefore a c
+rt_trans {b = b} h1 h2 = omega (h1, b.well_formed, h2)
+
+pub rt_asym {ℓ} :
+    {Obj Op Resp : Type ℓ} {a b : OpEvent Obj Op Resp} → RealTimeBefore a b → ¬ RealTimeBefore b a
+rt_asym {a = a} {b = b} h1 h2 = absurd (omega (a.well_formed, b.well_formed, h1, h2))
+
+-- Sequential specification of a single concurrent object.
+pub record SeqSpec {ℓ} (Op Resp : Type ℓ) : Type (ℓ + 1) where
+  pub State : Type ℓ
+  pub init : State
+  pub step : State → Op → Resp → State → Type ℓ
+
+-- Sequential legality of a list of `(op, resp)` pairs from state `s₀` ending at `s₁`.
+pub data SeqExec {ℓ} {Op Resp : Type ℓ} (spec : SeqSpec Op Resp)
+    : spec.State → List (Op × Resp) → spec.State → Type ℓ where
+  seq_nil : {s : spec.State} → SeqExec spec s [] s
+  seq_step : {s t u : spec.State} {op : Op} {r : Resp} {xs : List (Op × Resp)}
+      → spec.step s op r t
+      → SeqExec spec t xs u
+      → SeqExec spec s ((op, r) ∷ xs) u
+
+-- Prefix closure of sequential executions.
+pub seq_exec_prefix {ℓ} :
+    {Op Resp : Type ℓ} {spec : SeqSpec Op Resp} (xs ys : List (Op × Resp)) {s u : spec.State}
+    → SeqExec spec s (xs ++ ys) u
+    → (t : spec.State) × SeqExec spec s xs t
+seq_exec_prefix [] ys ex = (_, seq_nil)
+seq_exec_prefix (x ∷ xs) ys (seq_step h rest) =
+    let mid = seq_exec_prefix xs ys rest in (mid.0, seq_step h mid.1)

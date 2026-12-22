@@ -1,0 +1,146 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Labeled transition systems, finite executions, inductive invariants, and history augmentation.
+-- Follows Keller (1976), Lynch (1996), and Abadi & Lamport (1991).
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A labeled transition system over state type `State` and action labels `Action`.
+pub record LTS {ℓ κ} : Type ((ℓ ⊔ κ) + 1) where
+  pub State : Type ℓ
+  pub Action : Type κ
+  pub Init : State → Type ℓ
+  pub Step : State → Action → State → Type ℓ
+
+-- A finite execution `Exec M s xs t` witnesses a sequence of steps from `s` to `t` with trace `xs`.
+pub data Exec {ℓ κ} (M : LTS {ℓ, κ}) : M.State → List M.Action → M.State → Type (ℓ ⊔ κ) where
+  nil : {s : M.State} → Exec M s [] s
+  step : {s t u : M.State} {a : M.Action} {xs : List M.Action}
+      → M.Step s a t
+      → Exec M t xs u
+      → Exec M s (a ∷ xs) u
+
+-- Reachability from some initial state.
+abbrev pub Reachable {ℓ κ} : (M : LTS {ℓ, κ}) → M.State → Type (ℓ ⊔ κ)
+Reachable M s = (s₀ : M.State) × (xs : List M.Action) × M.Init s₀ × Exec M s₀ xs s
+
+-- A finite trace is the action sequence of an execution starting at an initial state.
+abbrev pub Trace {ℓ κ} : (M : LTS {ℓ, κ}) → List M.Action → Type (ℓ ⊔ κ)
+Trace M xs = (s₀ : M.State) × (s₁ : M.State) × M.Init s₀ × Exec M s₀ xs s₁
+
+-- An inductive invariant over `M`.
+pub record InductiveInvariant {ℓ κ μ} (M : LTS {ℓ, κ}) (P : M.State → Type μ)
+    : Type (ℓ ⊔ κ ⊔ μ) where
+  pub init_holds : (s : M.State) → M.Init s → P s
+  pub step_preserves : (s t : M.State) (a : M.Action) → P s → M.Step s a t → P t
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- A single step is a length-one execution.
+  pub exec_single : {s t : M.State} {a : M.Action} → M.Step s a t → Exec M s [ a ] t
+  exec_single h = step h nil
+
+  -- Concatenation of composable finite executions.
+  pub exec_append : {s t u : M.State} {xs ys : List M.Action}
+      → Exec M s xs t
+      → Exec M t ys u
+      → Exec M s (xs ++ ys) u
+  exec_append nil ex₂ = ex₂
+  exec_append (step h rest) ex₂ = step h (exec_append rest ex₂)
+
+  -- Appending a single step to the end of an execution.
+  pub exec_snoc : {s t u : M.State} {xs : List M.Action} {a : M.Action}
+      → Exec M s xs t
+      → M.Step t a u
+      → Exec M s (xs ++ [ a ]) u
+  exec_snoc ex h = exec_append ex (exec_single h)
+
+  -- Every initial state is reachable.
+  pub reachable_init : {s : M.State} → M.Init s → Reachable M s
+  reachable_init {s = s} hi = (s, [], hi, nil)
+
+  -- Reachability is closed under single steps.
+  pub reachable_step : {s t : M.State} {a : M.Action} → Reachable M s → M.Step s a t → Reachable M t
+  reachable_step {a = a} r h = (r.0, r.1 ++ [ a ], r.2, exec_snoc r.3 h)
+
+  -- Reachability is closed under arbitrary finite executions.
+  pub reachable_exec :
+      {s t : M.State} {xs : List M.Action} → Reachable M s → Exec M s xs t → Reachable M t
+  reachable_exec {xs = xs} r ex = (r.0, r.1 ++ xs, r.2, exec_append r.3 ex)
+
+  -- The empty trace exists whenever the system has an initial state.
+  pub trace_nil : {s₀ : M.State} → M.Init s₀ → Trace M []
+  trace_nil {s₀ = s₀} hi = (s₀, s₀, hi, nil)
+
+  -- Execution preservation for any step-preserved predicate.
+  pub exec_preserves {μ} : (P : M.State → Type μ)
+      → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → P t)
+      → {s t : M.State} {xs : List M.Action} → P s
+      → Exec M s xs t
+      → P t
+  exec_preserves P pres ps nil = ps
+  exec_preserves P pres ps (step h rest) = exec_preserves P pres (pres _ _ _ ps h) rest
+
+  -- Fundamental soundness of inductive invariants: every reachable state satisfies `P`.
+  pub invariant_sound {μ} :
+      {P : M.State → Type μ} → InductiveInvariant M P → (s : M.State) → Reachable M s → P s
+  invariant_sound inv s r = exec_preserves _ inv.step_preserves (inv.init_holds r.0 r.2) r.3
+
+  -- Relative induction (strengthening): prove `P` assuming a previously established invariant `I`.
+  pub invariant_strengthen {μ ν} : {I : M.State → Type μ} {P : M.State → Type ν}
+      → ((s : M.State) → Reachable M s → I s)
+      → ((s : M.State) → M.Init s → P s)
+      → ((s t : M.State) (a : M.Action) → I s → P s → M.Step s a t → P t)
+      → (s : M.State) → Reachable M s
+      → P s
+  invariant_strengthen {I = I} {P = P} hI hInit hStep s r =
+      go r.1 r.0 s (reachable_init r.2) (hInit r.0 r.2) r.3
+    where
+      go : (xs : List M.Action) (u v : M.State) → Reachable M u → P u → Exec M u xs v → P v
+      go [] u v ru pu nil = pu
+      go (a ∷ xs) u v ru pu (step {t = w} h rest) =
+          go xs w v (reachable_step ru h) (hStep u w a (hI u ru) pu h) rest
+
+  -- Empty execution implies start and end states are equal.
+  pub exec_nil_eq : {s t : M.State} → Exec M s [] t → s ≡ t
+  exec_nil_eq nil = refl
+
+  -- Non-empty execution decomposes into a first step and a remaining execution.
+  pub exec_cons_inv : {s u : M.State} {a : M.Action} {xs : List M.Action}
+      → Exec M s (a ∷ xs) u
+      → (t : M.State) × M.Step s a t × Exec M t xs u
+  exec_cons_inv (step h rest) = (_, h, rest)
+
+  -- Every execution splits at any prefix trace.
+  pub exec_split : (xs ys : List M.Action) {s u : M.State}
+      → Exec M s (xs ++ ys) u
+      → (t : M.State) × Exec M s xs t × Exec M t ys u
+  exec_split [] ys ex = (_, nil, ex)
+  exec_split (a ∷ xs) ys (step h rest) =
+      let mid = exec_split xs ys rest in (mid.0, step h mid.1, mid.2)
+
+  -- Prefix closure of finite traces.
+  pub trace_prefix_closed : {xs ys : List M.Action} → Trace M (xs ++ ys) → Trace M xs
+  trace_prefix_closed {xs = xs} {ys = ys} t =
+      let mid = exec_split xs ys t.3 in (t.0, mid.0, t.2, mid.1)
+
+-- Auxiliary history-variable augmentation (Abadi & Lamport 1991): records the executed trace in state.
+abbrev pub HistoryLTS {ℓ κ} : LTS {ℓ, κ} → LTS {ℓ ⊔ κ, κ}
+HistoryLTS M = record {
+  State = M.State × List M.Action;
+  Action = M.Action;
+  Init = λ p. M.Init p.0 × (p.1 ≡ []);
+  Step = λ p a q. M.Step p.0 a q.0 × (q.1 ≡ p.1 ++ [ a ]);
+}
+
+-- The recorded history in `HistoryLTS M` always equals the initial prefix appended with the trace executed.
+pub history_invariant {ℓ κ} : (M : LTS {ℓ, κ}) (p q : M.State × List M.Action) (xs : List M.Action)
+    → Exec (HistoryLTS M) p xs q
+    → q.1 ≡ p.1 ++ xs
+history_invariant M p q [] nil = sym (append-nil p.1)
+history_invariant M p q (a ∷ xs) (step h rest) =
+    let ih = history_invariant M _ q xs rest in ih ∙ ap (λ l. l ++ xs) h.1 ∙ assoc p.1 a xs
+  where
+    assoc : (us : List M.Action) (x : M.Action) (vs : List M.Action)
+        → (us ++ [ x ]) ++ vs ≡ us ++ (x ∷ vs)
+    assoc [] x vs = refl
+    assoc (z ∷ us) x vs = ap (λ l. z ∷ l) (assoc us x vs)

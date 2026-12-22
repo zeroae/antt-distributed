@@ -1,0 +1,6 @@
+.antt/
+examples/.antt/
+negative-control/.antt/
+dist/
+node_modules/
+*.tgz

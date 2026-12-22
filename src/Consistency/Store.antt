@@ -1,0 +1,96 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Versioned key-value histories and read-consistency models:
+-- strong reads, eventual reads, atomic snapshot reads, non-atomic batch reads, and lagging projections.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+-- A committed version history maps logical version `t : ℕ` and key `k : K` to an optional value.
+abbrev pub StoreHistory {ℓ} : Type ℓ → Type ℓ → Type ℓ
+StoreHistory K V = ℕ → K → Option V
+
+-- Strong (linearizable) point read during `[inv_v, ret_v]`: observes some version `t ∈ [inv_v, ret_v]`.
+abbrev pub StrongRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → ℕ → K → Option V → Type ℓ
+StrongRead H inv_v ret_v k out = (t : ℕ) × (inv_v ≤ t) × (t ≤ ret_v) × (out ≡ H t k)
+
+-- Eventual point read completing at `ret_v`: may observe any version `t ≤ ret_v` (possibly stale).
+abbrev pub EventualRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
+EventualRead H ret_v k out = (t : ℕ) × (t ≤ ret_v) × (out ≡ H t k)
+
+-- Atomic two-key snapshot read during `[inv_v, ret_v]`: both keys come from ONE common version `t`.
+abbrev pub SnapshotPairRead {ℓ} :
+    {K V : Type ℓ} → StoreHistory K V → ℕ → ℕ → K → K → Option V × Option V → Type ℓ
+SnapshotPairRead H inv_v ret_v k₁ k₂ out =
+    (t : ℕ) × (inv_v ≤ t) × (t ≤ ret_v) × (out.0 ≡ H t k₁) × (out.1 ≡ H t k₂)
+
+-- Non-atomic batch read of two keys during `[inv_v, ret_v]`: each key picks its own strong version.
+abbrev pub BatchPairRead {ℓ} :
+    {K V : Type ℓ} → StoreHistory K V → ℕ → ℕ → K → K → Option V × Option V → Type ℓ
+BatchPairRead H inv_v ret_v k₁ k₂ out =
+    StrongRead H inv_v ret_v k₁ out.0 × StrongRead H inv_v ret_v k₂ out.1
+
+-- Lagging secondary index / partial projection read: may return `none` (omitted/lagging) or an eventual value.
+abbrev pub LaggingRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
+LaggingRead H ret_v k out = (out ≡ none) ⊎ EventualRead H ret_v k out
+
+-- Inclusion 1: Every strong read is a valid eventual read.
+pub strong_implies_eventual {ℓ} :
+    {K V : Type ℓ} {H : StoreHistory K V} {inv_v ret_v : ℕ} {k : K} {out : Option V}
+    → StrongRead H inv_v ret_v k out
+    → EventualRead H ret_v k out
+strong_implies_eventual r = (r.0, r.2, r.3)
+
+-- Inclusion 2: Every atomic snapshot read is a valid non-atomic batch read.
+pub snapshot_implies_batch {ℓ} :
+    {K V : Type ℓ} {H : StoreHistory K V} {inv_v ret_v : ℕ} {k₁ k₂ : K} {out : Option V × Option V}
+    → SnapshotPairRead H inv_v ret_v k₁ k₂ out
+    → BatchPairRead H inv_v ret_v k₁ k₂ out
+snapshot_implies_batch r = ((r.0, r.1, r.2, r.3), (r.0, r.1, r.2, r.4))
+
+-- Inclusion 3: Every eventual read is permitted by a lagging projection.
+pub eventual_implies_lagging {ℓ} :
+    {K V : Type ℓ} {H : StoreHistory K V} {ret_v : ℕ} {k : K} {out : Option V}
+    → EventualRead H ret_v k out
+    → LaggingRead H ret_v k out
+eventual_implies_lagging r = inr r
+
+-- Freshness guarantee of strong reads: if key `k` holds `v` across all versions `t ≥ inv_v` up to `ret_v`,
+-- every strong read in `[inv_v, ret_v]` must return `v`.
+pub strong_read_observes_committed {ℓ} :
+    {K V : Type ℓ} {H : StoreHistory K V} {inv_v ret_v : ℕ} {k : K} {v out : Option V}
+    → ((t : ℕ) → inv_v ≤ t → t ≤ ret_v → H t k ≡ v)
+    → StrongRead H inv_v ret_v k out
+    → out ≡ v
+strong_read_observes_committed {v = v} {out = out} stable r =
+    subst (λ x. out ≡ x) (stable r.0 r.1 r.2) r.3
+
+-- ---- Separation / Counterexample Theorems ----
+
+-- Concrete atomic-transfer history: at version 0, key 0 has 10 and key 1 has 0;
+-- at every version `t ≥ 1`, an atomic swap moved 10 to key 1 (key 0 has 0, key 1 has 10).
+abbrev swap_history : StoreHistory ℕ ℕ
+swap_history t k =
+    cond (eqb t 0) (cond (eqb k 0) (some 10) (some 0)) (cond (eqb k 0) (some 0) (some 10))
+
+-- Separation Theorem 1 (Fractured Batch Read):
+-- Even when EVERY individual key read is strongly consistent during `[0, 1]`,
+-- `BatchPairRead` permits observing `(some 10, some 10)` — a state that exists in NO snapshot `swap_history t`!
+pub batch_read_fractured_witness :
+    BatchPairRead swap_history 0 1 0 1 (some 10, some 10)
+    × ((t : ℕ) → ¬ ((some 10 ≡ swap_history t 0) × (some 10 ≡ swap_history t 1)))
+batch_read_fractured_witness = (((0, omega, omega, refl), (1, omega, omega, refl)), no_snap)
+  where
+    no_snap : (t : ℕ) → ¬ ((some 10 ≡ swap_history t 0) × (some 10 ≡ swap_history t 1))
+    no_snap t p = grind (p.0, p.1)
+
+-- Separation Theorem 2 (Lagging Projection Non-Exclusion):
+-- Even when key 0 is durably present (`some 10`) in every snapshot `t`,
+-- a lagging projection / secondary index still legally observes `none`.
+pub lagging_absence_does_not_exclude :
+    let H : StoreHistory ℕ ℕ = λ _ _. some 10 in
+    ((t : ℕ) → H t 0 ≡ some 10) × LaggingRead H 5 0 none
+lagging_absence_does_not_exclude = (λ _. refl, inl refl)

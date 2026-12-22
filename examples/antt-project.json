@@ -1,0 +1,9 @@
+{
+  "name": "distributed_examples",
+  "mounts": {
+    "std": ".antt/lib",
+    "native": ".antt/lib/native",
+    "distributed": ".."
+  },
+  "native-extensions": ["nat"]
+}

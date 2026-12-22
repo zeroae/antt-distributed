@@ -1,0 +1,264 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Input/Output Automata (IOA) and parallel composition with trace projection and pasting.
+-- Follows Lynch & Tuttle (1987, 1989), "An Introduction to Input/Output Automata".
+from distributed.Transition.LTS use Exec, LTS, Reachable, exec_cons_inv, exec_nil_eq, nil, step
+from distributed.Transition.Simulation use StutterRefinement, stutter_invariant_transfer
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- Action signature role of an automaton over a shared action universe.
+pub data ActRole : Type 0 where
+  absent : ActRole
+  input : ActRole
+  output : ActRole
+  internal : ActRole
+
+-- Predicate classifying whether an automaton participates in an action.
+abbrev pub participates : ActRole → Bool
+participates absent = false
+participates input = true
+participates output = true
+participates internal = true
+
+-- Predicate classifying whether an action is external (input or output).
+abbrev pub is_external : ActRole → Bool
+is_external absent = false
+is_external input = true
+is_external output = true
+is_external internal = false
+
+-- An Input/Output Automaton over a shared action universe `Act`.
+pub record IOA {ℓ κ} (Act : Type κ) : Type ((ℓ ⊔ κ) + 1) where
+  pub State : Type ℓ
+  pub Init : State → Type ℓ
+  pub Step : State → Act → State → Type ℓ
+  pub role : Act → ActRole
+  -- Input-enabledness: every state can accept every input action.
+  pub input_enabled : (s : State) (a : Act) → role a ≡ input → (t : State) × Step s a t
+  -- Absent actions cannot step.
+  pub absent_blocked : (s t : State) (a : Act) → role a ≡ absent → Step s a t → ⊥
+
+-- Underlying LTS of an IOA.
+abbrev pub to_lts {ℓ κ} : {Act : Type κ} → IOA {ℓ, κ} Act → LTS {ℓ, κ}
+to_lts {Act = Act} A = record { State = A.State; Action = Act; Init = A.Init; Step = A.Step }
+
+-- Signature compatibility (Lynch & Tuttle 1989): no shared outputs, and internal actions are private.
+pub record Compatible {ℓ₁ ℓ₂ κ} {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act)
+    : Type κ where
+  pub no_shared_output : (a : Act) → A.role a ≡ output → B.role a ≢ output
+  pub internal_left_private : (a : Act) → A.role a ≡ internal → B.role a ≡ absent
+  pub internal_right_private : (a : Act) → B.role a ≡ internal → A.role a ≡ absent
+
+-- Composed action signature: outputs hide synchronized inputs; internals stay private.
+abbrev pub compose_role : ActRole → ActRole → ActRole
+compose_role absent r = r
+compose_role r absent = r
+compose_role input input = input
+compose_role input output = output
+compose_role output input = output
+compose_role output output = output
+compose_role internal _ = internal
+compose_role _ internal = internal
+
+-- Step relation for a component that either steps (if participating) or stutters (if absent).
+abbrev pub CompStep {ℓ κ} : {Act : Type κ} (A : IOA {ℓ, κ} Act) → A.State → Act → A.State → Type ℓ
+CompStep A s a t = cond (participates (A.role a)) (A.Step s a t) (s ≡ t)
+
+-- Parallel composition `Compose A B` of two compatible I/O automata (Lynch & Tuttle 1989).
+abbrev pub Compose {ℓ₁ ℓ₂ κ} : {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act)
+    → Compatible A B
+    → IOA {ℓ₁ ⊔ ℓ₂, κ} Act
+Compose {Act = Act} A B C = record {
+  State = A.State × B.State;
+  Init = λ p. A.Init p.0 × B.Init p.1;
+  Step = λ p a q.
+      (participates (compose_role (A.role a) (B.role a)) ≡ true)
+      × CompStep A p.0 a q.0
+      × CompStep B p.1 a q.1;
+  role = λ a. compose_role (A.role a) (B.role a);
+  input_enabled = λ p a eq. ie p a (A.role a) (B.role a) refl refl eq;
+  absent_blocked = λ p q a eq h. absurd (go_absent (compose_role (A.role a) (B.role a)) eq h.0);
+}
+  where
+    go_absent : (r : ActRole) → r ≡ absent → participates r ≡ true → ⊥
+    go_absent r eq pt =
+        let e : false ≡ true = subst (λ x. participates x ≡ true) eq pt in
+        subst (λ b. cond b Unit ⊥) (sym e) tt
+
+    ie : (p : A.State × B.State) (a : Act) (ra rb : ActRole)
+        → A.role a ≡ ra
+        → B.role a ≡ rb
+        → compose_role ra rb ≡ input
+        → (q : A.State × B.State) × ((participates (compose_role (A.role a) (B.role a)) ≡ true)
+            × CompStep A p.0 a q.0
+            × CompStep B p.1 a q.1)
+    ie p a absent absent _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a absent input ha hb eq =
+        let sb = B.input_enabled p.1 a hb in
+        ((p.0, sb.0),
+          (subst (λ r. participates (compose_role r (B.role a)) ≡ true) (sym ha)
+            (subst (λ r. participates (compose_role absent r) ≡ true) (sym hb) refl),
+          subst (λ r. cond (participates r) (A.Step p.0 a p.0) (p.0 ≡ p.0)) (sym ha) refl,
+          subst (λ r. cond (participates r) (B.Step p.1 a sb.0) (p.1 ≡ sb.0)) (sym hb) sb.1))
+    ie p a absent output _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a absent internal _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a input absent ha hb eq =
+        let sa = A.input_enabled p.0 a ha in
+        ((sa.0, p.1),
+          (subst (λ r. participates (compose_role r (B.role a)) ≡ true) (sym ha)
+            (subst (λ r. participates (compose_role input r) ≡ true) (sym hb) refl),
+          subst (λ r. cond (participates r) (A.Step p.0 a sa.0) (p.0 ≡ sa.0)) (sym ha) sa.1,
+          subst (λ r. cond (participates r) (B.Step p.1 a p.1) (p.1 ≡ p.1)) (sym hb) refl))
+    ie p a input input ha hb eq =
+        let sa = A.input_enabled p.0 a ha in
+        let sb = B.input_enabled p.1 a hb in
+        ((sa.0, sb.0),
+          (subst (λ r. participates (compose_role r (B.role a)) ≡ true) (sym ha)
+            (subst (λ r. participates (compose_role input r) ≡ true) (sym hb) refl),
+          subst (λ r. cond (participates r) (A.Step p.0 a sa.0) (p.0 ≡ sa.0)) (sym ha) sa.1,
+          subst (λ r. cond (participates r) (B.Step p.1 a sb.0) (p.1 ≡ sb.0)) (sym hb) sb.1))
+    ie p a input output _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a input internal _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a output absent _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a output input _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a output output _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a output internal _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a internal absent _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a internal input _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a internal output _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+    ie p a internal internal _ _ eq =
+        absurd (
+          subst (λ r. elim r [ input ↦ Unit | absent ↦ ⊥ | output ↦ ⊥ | internal ↦ ⊥ ]) (sym eq) tt)
+
+-- Action projection onto a component automaton: keeps participating actions, erases absent ones.
+abbrev pub restrict_act {ℓ κ} : {Act : Type κ} → IOA {ℓ, κ} Act → Act → Option Act
+restrict_act A a = cond (participates (A.role a)) (some a) none
+
+-- Filter a trace to actions of `A`.
+unfoldable pub restrict_trace {ℓ κ} : {Act : Type κ} → IOA {ℓ, κ} Act → List Act → List Act
+restrict_trace A [] = []
+restrict_trace A (a ∷ tr) =
+    cond (participates (A.role a)) (a ∷ restrict_trace A tr) (restrict_trace A tr)
+
+-- Left projection: `Compose A B` refines `A` under stuttering erasure of B-only actions.
+pub project_left_refinement {ℓ₁ ℓ₂ κ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
+    → StutterRefinement (to_lts (Compose A B C)) (to_lts A)
+project_left_refinement {Act = Act} A B C = record {
+  ref = λ p. p.0;
+  project = restrict_act A;
+  ref_init = λ p hi. hi.0;
+  ref_step = λ p q a h. go (participates (A.role a)) h.1;
+}
+  where
+    go :
+        {s t : A.State} {a : Act} (b : Bool)
+        → cond b (A.Step s a t) (s ≡ t)
+        → elim (cond b (some a) none) [ none ↦ s ≡ t | some x ↦ A.Step s x t ]
+    go true st = st
+    go false eq = eq
+
+-- Right projection: `Compose A B` refines `B` under stuttering erasure of A-only actions.
+pub project_right_refinement {ℓ₁ ℓ₂ κ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
+    → StutterRefinement (to_lts (Compose A B C)) (to_lts B)
+project_right_refinement {Act = Act} A B C = record {
+  ref = λ p. p.1;
+  project = restrict_act B;
+  ref_init = λ p hi. hi.1;
+  ref_step = λ p q a h. go (participates (B.role a)) h.2;
+}
+  where
+    go :
+        {s t : B.State} {a : Act} (b : Bool)
+        → cond b (B.Step s a t) (s ≡ t)
+        → elim (cond b (some a) none) [ none ↦ s ≡ t | some x ↦ B.Step s x t ]
+    go true st = st
+    go false eq = eq
+
+-- Compositional invariant lifting: any invariant of `A` holds on all reachable states of `Compose A B`.
+pub compose_invariant_left {ℓ₁ ℓ₂ κ μ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
+    {P : A.State → Type μ}
+    → ((s : A.State) → Reachable (to_lts A) s → P s)
+    → (p : (Compose A B C).State) → Reachable (to_lts (Compose A B C)) p
+    → P p.0
+unfolding project_left_refinement
+compose_invariant_left A B C invA = stutter_invariant_transfer (project_left_refinement A B C) invA
+
+-- Compositional invariant lifting for the right component `B`.
+pub compose_invariant_right {ℓ₁ ℓ₂ κ μ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B)
+    {P : B.State → Type μ}
+    → ((s : B.State) → Reachable (to_lts B) s → P s)
+    → (p : (Compose A B C).State) → Reachable (to_lts (Compose A B C)) p
+    → P p.1
+unfolding project_right_refinement
+compose_invariant_right A B C invB =
+    stutter_invariant_transfer (project_right_refinement A B C) invB
+
+-- Predicate that every action in a trace belongs to at least one component of `Compose A B`.
+abbrev pub AllActive {ℓ₁ ℓ₂ κ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) → List Act → Type 0
+AllActive A B [] = Unit
+AllActive A B (a ∷ tr) =
+    (participates (compose_role (A.role a) (B.role a)) ≡ true) × AllActive A B tr
+
+-- Helper for pasting: peel one action off a restricted component execution.
+peel_component {ℓ κ} :
+    {Act : Type κ} (X : IOA {ℓ, κ} Act) (s t : X.State) (a : Act) (rest : List Act) (b : Bool)
+    → participates (X.role a) ≡ b
+    → Exec (to_lts X) s (cond b (a ∷ restrict_trace X rest) (restrict_trace X rest)) t
+    → (m : X.State) × CompStep X s a m × Exec (to_lts X) m (restrict_trace X rest) t
+peel_component X s t a rest true eb ex =
+    let c = exec_cons_inv ex in
+    (c.0, subst (λ x. cond x (X.Step s a c.0) (s ≡ c.0)) (sym eb) c.1, c.2)
+peel_component X s t a rest false eb ex =
+    (s, subst (λ x. cond x (X.Step s a s) (s ≡ s)) (sym eb) refl, ex)
+
+-- Lynch-Tuttle Trace Pasting Theorem: synchronized component executions paste into an execution of `Compose A B`.
+pub compose_exec_pasting {ℓ₁ ℓ₂ κ} :
+    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
+    {sA tA : A.State} {sB tB : B.State}
+    → AllActive A B tr
+    → Exec (to_lts A) sA (restrict_trace A tr) tA
+    → Exec (to_lts B) sB (restrict_trace B tr) tB
+    → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
+unfolding restrict_trace
+compose_exec_pasting A B C [] {sA} {tA} {sB} {tB} _ exA exB =
+    let eqA : sA ≡ tA = exec_nil_eq exA in
+    let eqB : sB ≡ tB = exec_nil_eq exB in
+    subst (λ x. Exec (to_lts (Compose A B C)) (sA, sB) [] (x, tB)) eqA
+      (subst (λ y. Exec (to_lts (Compose A B C)) (sA, sB) [] (sA, y)) eqB nil)
+compose_exec_pasting A B C (a ∷ rest) {sA} {tA} {sB} {tB} act exA exB =
+    let pA = peel_component A sA tA a rest (participates (A.role a)) refl exA in
+    let pB = peel_component B sB tB a rest (participates (B.role a)) refl exB in
+    step (act.0, pA.1, pB.1) (compose_exec_pasting A B C rest act.1 pA.2 pB.2)

@@ -1,0 +1,10 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- MUST BE REFUSED: claims non-atomic BatchPairRead implies atomic SnapshotPairRead.
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.Store use BatchPairRead, SnapshotPairRead, StoreHistory
+from std.Option use Option
+
+pub bad_batch_is_snapshot {ℓ} : {K V : Type ℓ} {H : StoreHistory K V}
+    {inv_v ret_v : ℕ} {k₁ k₂ : K} {out : Option V × Option V}
+    → BatchPairRead H inv_v ret_v k₁ k₂ out → SnapshotPairRead H inv_v ret_v k₁ k₂ out
+bad_batch_is_snapshot b = ((b.0).0, (b.0).1, (b.0).2, (b.0).3, (b.1).3)

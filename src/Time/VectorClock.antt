@@ -1,0 +1,142 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Vector clocks, pointwise join-semilattice order, and the Fidge-Mattern causality isomorphism.
+-- Follows Fidge (1988) and Mattern (1989), "Virtual Time and Global States of Distributed Systems".
+from Prim.Native.Nat use max, suc, ℕ, ◌<◌, ◌≤◌
+from distributed.Time.HappensBefore use
+    Concurrent, EventSystem, HappensBefore, hb_local, hb_msg, hb_trans
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use cond
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Path use fun_ext, subst, ◌≡◌
+
+-- A vector clock assigns a natural-number logical counter to each process identifier `ℕ`.
+abbrev pub VC : Type 0
+VC = ℕ → ℕ
+
+-- Initial all-zero vector clock.
+abbrev pub vc_zero : VC
+vc_zero _ = 0
+
+-- Increment process `p`'s entry by one.
+abbrev pub vc_tick : ℕ → VC → VC
+vc_tick p v i = cond (eqb i p) (suc (v i)) (v i)
+
+-- Pointwise maximum (join) of two vector clocks.
+abbrev pub vc_join : VC → VC → VC
+vc_join u v i = max (u i) (v i)
+
+-- Pointwise order `u ≤ v`.
+abbrev pub vc_le : VC → VC → Type 0
+vc_le u v = (i : ℕ) → u i ≤ v i
+
+-- Strict vector clock order `u < v`: `u ≤ v` and strictly smaller at some coordinate.
+abbrev pub vc_lt : VC → VC → Type 0
+vc_lt u v = vc_le u v × ((i : ℕ) × (u i < v i))
+
+-- Reflexivity, transitivity, and antisymmetry of `vc_le`.
+pub vc_le_refl : (u : VC) → vc_le u u
+vc_le_refl u i = omega
+
+pub vc_le_trans : {u v w : VC} → vc_le u v → vc_le v w → vc_le u w
+vc_le_trans h1 h2 i = omega (h1 i, h2 i)
+
+pub vc_le_antisymm : {u v : VC} → vc_le u v → vc_le v u → u ≡ v
+vc_le_antisymm h1 h2 = fun_ext λ i. omega (h1 i, h2 i)
+
+-- Strict order properties.
+pub vc_lt_irrefl : (u : VC) → ¬ vc_lt u u
+vc_lt_irrefl u h = absurd (omega (h.1).1)
+
+pub vc_lt_trans : {u v w : VC} → vc_lt u v → vc_lt v w → vc_lt u w
+vc_lt_trans h1 h2 = (vc_le_trans h1.0 h2.0, ((h1.1).0, omega ((h1.1).1, h2.0 (h1.1).0)))
+
+-- Join-semilattice universal property of `vc_join` (Mattern 1989).
+pub vc_join_left : (u v : VC) → vc_le u (vc_join u v)
+vc_join_left u v i = grind
+
+pub vc_join_right : (u v : VC) → vc_le v (vc_join u v)
+vc_join_right u v i = grind
+
+pub vc_join_lub : (u v w : VC) → vc_le (vc_join u v) w ↔ (vc_le u w × vc_le v w)
+vc_join_lub u v w = (λ h. (λ i. grind (h i), λ i. grind (h i)), λ p i. grind (p.0 i, p.1 i))
+
+pub vc_join_comm : (u v : VC) → vc_join u v ≡ vc_join v u
+vc_join_comm u v =
+    vc_le_antisymm ((vc_join_lub u v (vc_join v u)).1 (vc_join_right v u, vc_join_left v u))
+      ((vc_join_lub v u (vc_join u v)).1 (vc_join_right u v, vc_join_left u v))
+
+pub vc_join_assoc : (u v w : VC) → vc_join (vc_join u v) w ≡ vc_join u (vc_join v w)
+vc_join_assoc u v w = fun_ext λ i. grind
+
+pub vc_join_idem : (u : VC) → vc_join u u ≡ u
+vc_join_idem u = fun_ext λ i. grind
+
+pub vc_join_zero_left : (u : VC) → vc_join vc_zero u ≡ u
+vc_join_zero_left u = fun_ext λ i. grind
+
+-- Ticking a process strictly advances the vector clock (`v < vc_tick p v`).
+pub vc_tick_at : (p : ℕ) (v : VC) → vc_tick p v p ≡ suc (v p)
+vc_tick_at p v = grind
+
+pub vc_tick_other : (p i : ℕ) (v : VC) → i ≢ p → vc_tick p v i ≡ v i
+vc_tick_other p i v neq = grind ((eqb-eq-false_iff i p).1 neq)
+
+pub vc_tick_le : (p : ℕ) (v : VC) → vc_le v (vc_tick p v)
+vc_tick_le p v i = grind
+
+pub vc_tick_lt : (p : ℕ) (v : VC) → vc_lt v (vc_tick p v)
+vc_tick_lt p v = (vc_tick_le p v, (p, omega (vc_tick_at p v)))
+
+-- Receiving a message with sender timestamp `m` at local clock `loc` produces `vc_tick p (vc_join loc m)`,
+-- which strictly dominates both `loc` and `m`.
+pub vc_receive_dom_local : (p : ℕ) (loc m : VC) → vc_lt loc (vc_tick p (vc_join loc m))
+vc_receive_dom_local p loc m = (vc_le_trans (vc_join_left loc m) (vc_tick_le p (vc_join loc m)), (p,
+    omega (vc_join_left loc m p, vc_tick_at p (vc_join loc m))))
+
+pub vc_receive_dom_msg : (p : ℕ) (loc m : VC) → vc_lt m (vc_tick p (vc_join loc m))
+vc_receive_dom_msg p loc m = (vc_le_trans (vc_join_right loc m) (vc_tick_le p (vc_join loc m)), (p,
+    omega (vc_join_right loc m p, vc_tick_at p (vc_join loc m))))
+
+-- Vector clock assignment axioms over an `EventSystem` (Fidge 1988; Mattern 1989).
+pub record VectorClockRules {ℓ} (S : EventSystem {ℓ}) (proc : S.Event → ℕ) (V : S.Event → VC)
+    : Type ℓ where
+  pub vc_local : (a b : S.Event) → S.local_ord a b → vc_lt (V a) (V b)
+  pub vc_msg : (a b : S.Event) → S.msg_ord a b → vc_lt (V a) (V b)
+  -- Causal-past completeness: `V b (proc a)` reaches `V a (proc a)` only if `a ≡ b` or `a ≺ b`.
+  pub vc_past_complete :
+      (a b : S.Event) → V a (proc a) ≤ V b (proc a) → (a ≡ b) ⊎ HappensBefore S a b
+
+-- Soundness (forward direction): `a ≺ b` implies `V(a) < V(b)`.
+pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → HappensBefore S a b
+    → vc_lt (V a) (V b)
+vc_sound rules a b (hb_local h) = rules.vc_local a b h
+vc_sound rules a b (hb_msg h) = rules.vc_msg a b h
+vc_sound rules a b (hb_trans h1 h2) = vc_lt_trans (vc_sound rules _ _ h1) (vc_sound rules _ _ h2)
+
+-- Completeness (reverse direction): `V(a) < V(b)` implies `a ≺ b`.
+pub vc_complete {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → vc_lt (V a) (V b)
+    → HappensBefore S a b
+vc_complete {V = V} rules a b lt = elim (rules.vc_past_complete a b (lt.0 _)) [
+  | inl eq ↦ absurd (vc_lt_irrefl (V b) (subst (λ x. vc_lt (V x) (V b)) eq lt))
+  | inr hb ↦ hb
+]
+
+-- Fidge-Mattern Isomorphism Theorem (1988/1989): `a ≺ b ↔ V(a) < V(b)`.
+pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
+fidge_mattern_iff rules a b = (vc_sound rules a b, vc_complete rules a b)
+
+-- Concurrency characterization: incomparable vector clocks certify concurrent events.
+pub vc_incomparable_concurrent {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
+    → VectorClockRules S proc V
+    → (a b : S.Event) → ¬ vc_lt (V a) (V b)
+    → ¬ vc_lt (V b) (V a)
+    → Concurrent S a b
+vc_incomparable_concurrent rules a b n1 n2 =
+    (λ h. n1 (vc_sound rules a b h), λ h. n2 (vc_sound rules b a h))

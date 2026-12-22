@@ -1,0 +1,150 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Forward simulations, Abadi-Lamport refinement mappings, trace inclusion, and stuttering projection.
+-- Follows Lynch & Vaandrager (1995) and Abadi & Lamport (1991).
+from distributed.Transition.LTS use Exec, LTS, Reachable, Trace, exec_append, exec_single, nil, step
+from std.List use List, [], flat_map, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- Action-homomorphic forward simulation (covers renaming, stuttering/erasure, and multi-step refinement).
+pub record ForwardSim {ℓ₁ κ₁ ℓ₂ κ₂ μ} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
+    : Type ((ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂ ⊔ μ) + 1) where
+  pub rel : M₁.State → M₂.State → Type μ
+  pub map_act : M₁.Action → List M₂.Action
+  pub sim_init : (s₁ : M₁.State) → M₁.Init s₁ → (s₂ : M₂.State) × M₂.Init s₂ × rel s₁ s₂
+  pub sim_step : (s₁ t₁ : M₁.State) (a : M₁.Action) (s₂ : M₂.State)
+      → rel s₁ s₂
+      → M₁.Step s₁ a t₁
+      → (t₂ : M₂.State) × Exec M₂ s₂ (map_act a) t₂ × rel t₁ t₂
+
+-- Lift a forward simulation from single steps to arbitrary finite executions.
+pub forward_sim_exec {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
+    {s₁ t₁ : M₁.State} {xs : List M₁.Action} {s₂ : M₂.State}
+    → S.rel s₁ s₂
+    → Exec M₁ s₁ xs t₁
+    → (t₂ : M₂.State) × Exec M₂ s₂ (flat_map S.map_act xs) t₂ × S.rel t₁ t₂
+unfolding flat_map
+forward_sim_exec S r nil = (_, nil, r)
+forward_sim_exec S r (step h rest) =
+    let s1 = S.sim_step _ _ _ _ r h in
+    let s2 = forward_sim_exec S s1.2 rest in (s2.0, exec_append s1.1 s2.1, s2.2)
+
+-- Trace inclusion theorem (Lynch & Vaandrager 1995): every trace of `M₁` maps to a trace of `M₂`.
+pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
+    {xs : List M₁.Action}
+    → Trace M₁ xs
+    → Trace M₂ (flat_map S.map_act xs)
+forward_sim_trace S t =
+    let i2 = S.sim_init t.0 t.2 in let e2 = forward_sim_exec S i2.2 t.3 in (i2.0, e2.0, i2.1, e2.1)
+
+-- Every reachable state of `M₁` is related to some reachable state of `M₂`.
+pub forward_sim_reachable {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
+    {s₁ : M₁.State}
+    → Reachable M₁ s₁
+    → (s₂ : M₂.State) × Reachable M₂ s₂ × S.rel s₁ s₂
+forward_sim_reachable S r =
+    let i2 = S.sim_init r.0 r.2 in
+    let e2 = forward_sim_exec S i2.2 r.3 in (e2.0, (i2.0, flat_map S.map_act r.1, i2.1, e2.1), e2.2)
+
+-- Invariant transfer along a forward simulation.
+pub forward_sim_invariant {ℓ₁ κ₁ ℓ₂ κ₂ μ ν₁ ν₂} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
+    {P₁ : M₁.State → Type ν₁} {P₂ : M₂.State → Type ν₂}
+    → ((s₂ : M₂.State) → Reachable M₂ s₂ → P₂ s₂)
+    → ((s₁ : M₁.State) (s₂ : M₂.State) → S.rel s₁ s₂ → P₂ s₂ → P₁ s₁)
+    → (s₁ : M₁.State) → Reachable M₁ s₁
+    → P₁ s₁
+forward_sim_invariant S inv₂ transfer s₁ r₁ =
+    let r2 = forward_sim_reachable S r₁ in transfer s₁ r2.0 r2.2 (inv₂ r2.0 r2.1)
+
+-- Abadi-Lamport refinement mapping: functional special case of forward simulation.
+pub record RefinementMap {ℓ₁ κ₁ ℓ₂ κ₂} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
+    : Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂) where
+  pub ref : M₁.State → M₂.State
+  pub map_act : M₁.Action → List M₂.Action
+  pub ref_init : (s₁ : M₁.State) → M₁.Init s₁ → M₂.Init (ref s₁)
+  pub ref_step :
+      (s₁ t₁ : M₁.State) (a : M₁.Action) → M₁.Step s₁ a t₁ → Exec M₂ (ref s₁) (map_act a) (ref t₁)
+
+-- Every refinement mapping induces a forward simulation.
+unfoldable pub refinement_to_sim {ℓ₁ κ₁ ℓ₂ κ₂} : {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}}
+    → RefinementMap M₁ M₂
+    → ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, ℓ₂} M₁ M₂
+refinement_to_sim R = record {
+  rel = λ s₁ s₂. R.ref s₁ ≡ s₂;
+  map_act = R.map_act;
+  sim_init = λ s₁ hi. (R.ref s₁, R.ref_init s₁ hi, refl);
+  sim_step = λ s₁ t₁ a s₂ eq h.
+      (R.ref t₁, subst (λ x. Exec _ x (R.map_act a) (R.ref t₁)) eq (R.ref_step s₁ t₁ a h), refl);
+}
+
+-- Identity forward simulation (reflexivity).
+pub sim_id {ℓ κ} : (M : LTS {ℓ, κ}) → ForwardSim {ℓ, κ, ℓ, κ, ℓ} M M
+sim_id M = record {
+  rel = λ s₁ s₂. s₁ ≡ s₂;
+  map_act = λ a. [ a ];
+  sim_init = λ s hi. (s, hi, refl);
+  sim_step = λ s₁ t₁ a s₂ eq h. (t₁, subst (λ x. Exec M x [ a ] t₁) eq (exec_single h), refl);
+}
+
+-- Composition of forward simulations (transitivity).
+pub sim_comp {ℓ₁ κ₁ ℓ₂ κ₂ ℓ₃ κ₃ μ₁ μ₂} : {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} {M₃ : LTS {ℓ₃, κ₃}}
+    → ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ₁} M₁ M₂
+    → ForwardSim {ℓ₂, κ₂, ℓ₃, κ₃, μ₂} M₂ M₃
+    → ForwardSim {ℓ₁, κ₁, ℓ₃, κ₃, ℓ₂ ⊔ μ₁ ⊔ μ₂} M₁ M₃
+sim_comp S₁ S₂ = record {
+  rel = λ s₁ s₃. (s₂ : _) × S₁.rel s₁ s₂ × S₂.rel s₂ s₃;
+  map_act = λ a. flat_map S₂.map_act (S₁.map_act a);
+  sim_init = λ s₁ hi.
+      let i2 = S₁.sim_init s₁ hi in
+      let i3 = S₂.sim_init i2.0 i2.1 in (i3.0, i3.1, (i2.0, i2.2, i3.2));
+  sim_step = λ s₁ t₁ a s₃ r h.
+      let st2 = S₁.sim_step s₁ t₁ a r.0 r.1 h in
+      let st3 = forward_sim_exec S₂ r.2 st2.1 in (st3.0, st3.1, (st2.0, st2.2, st3.2));
+}
+
+-- Option-valued stuttering/erasure map: `some b` emits `[ b ]`, `none` stutters (`[]`).
+abbrev pub stutter_act {κ₁ κ₂} : {A : Type κ₁} {B : Type κ₂} → (A → Option B) → A → List B
+stutter_act f a = elim (f a) [ none ↦ [] | some b ↦ [ b ] ]
+
+-- Stuttering refinement: internal steps preserve the abstract state, visible steps match one abstract step.
+pub record StutterRefinement {ℓ₁ κ₁ ℓ₂ κ₂} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
+    : Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂) where
+  pub ref : M₁.State → M₂.State
+  pub project : M₁.Action → Option M₂.Action
+  pub ref_init : (s₁ : M₁.State) → M₁.Init s₁ → M₂.Init (ref s₁)
+  pub ref_step :
+      (s₁ t₁ : M₁.State) (a : M₁.Action)
+      → M₁.Step s₁ a t₁
+      → elim (project a) [ none ↦ ref s₁ ≡ ref t₁ | some b ↦ M₂.Step (ref s₁) b (ref t₁) ]
+
+-- Every stuttering refinement is a refinement mapping (hence preserves all projected traces and invariants).
+unfoldable pub stutter_to_refinement {ℓ₁ κ₁ ℓ₂ κ₂} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} → StutterRefinement M₁ M₂ → RefinementMap M₁ M₂
+stutter_to_refinement {M₁ = M₁} {M₂ = M₂} R = record {
+  ref = R.ref;
+  map_act = stutter_act R.project;
+  ref_init = R.ref_init;
+  ref_step = λ s₁ t₁ a h. go (R.project a) (R.ref_step s₁ t₁ a h);
+}
+  where
+    go : {s₁ t₁ : M₁.State} (o : Option M₂.Action)
+        → elim o [ none ↦ R.ref s₁ ≡ R.ref t₁ | some b ↦ M₂.Step (R.ref s₁) b (R.ref t₁) ]
+        → Exec M₂ (R.ref s₁) (elim o [ none ↦ [] | some b ↦ [ b ] ]) (R.ref t₁)
+    go {s₁ = s₁} none eq = subst (λ x. Exec M₂ (R.ref s₁) [] x) eq nil
+    go (some b) st = exec_single st
+
+-- Direct invariant transfer along a stuttering refinement (clients need not unfold `refinement_to_sim`).
+pub stutter_invariant_transfer {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
+    {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (R : StutterRefinement M₁ M₂) {P : M₂.State → Type μ}
+    → ((s₂ : M₂.State) → Reachable M₂ s₂ → P s₂)
+    → (s₁ : M₁.State) → Reachable M₁ s₁
+    → P (R.ref s₁)
+unfolding refinement_to_sim stutter_to_refinement
+stutter_invariant_transfer R {P = P} inv₂ s₁ r₁ =
+    forward_sim_invariant (refinement_to_sim (stutter_to_refinement R)) inv₂
+      (λ x y eq py. subst P (sym eq) py) s₁ r₁

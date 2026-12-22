@@ -1,0 +1,96 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Remote procedure call semantics separating invocation, server effect, and client observation.
+-- Formalizes ambiguous commit outcomes under message loss (Gray 1978; Halpern & Moses 1990).
+from std.Bool use Bool, false, false≢true, true
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- Deterministic or guarded service transition specification for an RPC operation.
+pub record RpcSpec {ℓ} (S Op Resp : Type ℓ) : Type (ℓ + 1) where
+  pub guard : S → Op → Type ℓ
+  pub apply : S → Op → S × Resp
+  pub reject_resp : S → Op → Resp
+
+-- Actual server-side effect of an RPC attempt.
+pub data ServerEffect {ℓ} (S Resp : Type ℓ) : Type ℓ where
+  committed : S → Resp → ServerEffect S Resp
+  rejected : Resp → ServerEffect S Resp
+  not_executed : ServerEffect S Resp
+
+-- What the client locally observes over an unreliable network.
+pub data ClientObs {ℓ} (Resp : Type ℓ) : Type ℓ where
+  ack : Resp → ClientObs Resp
+  nack : Resp → ClientObs Resp
+  timeout : ClientObs Resp
+
+-- Resulting server state after a server effect starting from `s`.
+abbrev pub post_state {ℓ} : {S Resp : Type ℓ} → S → ServerEffect S Resp → S
+post_state s (committed s' _) = s'
+post_state s (rejected _) = s
+post_state s not_executed = s
+
+-- All five permitted RPC outcomes linking `(op, pre-state)` to `(ServerEffect, ClientObs)`.
+pub data RpcOutcome {ℓ} {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
+    : ServerEffect S Resp → ClientObs Resp → Type ℓ where
+  -- 1. Guard holds, server commits, reply arrives.
+  commit_ack :
+      spec.guard s op
+      → RpcOutcome spec s op
+          (committed (spec.apply s op).0 (spec.apply s op).1)
+          (ack (spec.apply s op).1)
+  -- 2. Guard holds, server commits, reply is lost (timeout).
+  commit_lost :
+      spec.guard s op
+      → RpcOutcome spec s op (committed (spec.apply s op).0 (spec.apply s op).1) timeout
+  -- 3. Guard fails, server leaves state unchanged, rejection reply arrives.
+  reject_nack :
+      ¬ spec.guard s op
+      → RpcOutcome spec s op (rejected (spec.reject_resp s op)) (nack (spec.reject_resp s op))
+  -- 4. Guard fails, server leaves state unchanged, rejection reply is lost (timeout).
+  reject_lost : ¬ spec.guard s op → RpcOutcome spec s op (rejected (spec.reject_resp s op)) timeout
+  -- 5. Request is dropped before reaching server; state unchanged, client sees timeout.
+  request_lost : RpcOutcome spec s op not_executed timeout
+
+-- Predicate identifying whether an effect mutated the server via a commit.
+abbrev pub DidCommit {ℓ} : {S Resp : Type ℓ} → ServerEffect S Resp → Type 0
+DidCommit (committed _ _) = Unit
+DidCommit (rejected _) = ⊥
+DidCommit not_executed = ⊥
+
+-- Theorem 1: Observing `ack` proves the server committed with the applied post-state.
+pub ack_certifies_commit {ℓ} :
+    {S Op Resp : Type ℓ} {spec : RpcSpec S Op Resp} {s : S} {op : Op} {eff : ServerEffect S Resp}
+    {r : Resp}
+    → RpcOutcome spec s op eff (ack r)
+    → DidCommit eff × (post_state s eff ≡ (spec.apply s op).0)
+ack_certifies_commit (commit_ack _) = (tt, refl)
+
+-- Theorem 2: Observing `nack` proves the server did not commit and left the state unchanged.
+pub nack_certifies_unchanged {ℓ} :
+    {S Op Resp : Type ℓ} {spec : RpcSpec S Op Resp} {s : S} {op : Op} {eff : ServerEffect S Resp}
+    {r : Resp}
+    → RpcOutcome spec s op eff (nack r)
+    → ¬ DidCommit eff × (post_state s eff ≡ s)
+nack_certifies_unchanged (reject_nack _) = (λ h. h, refl)
+
+-- Theorem 3: Ambiguity of timeout — whenever `op` is guardedly enabled, `timeout` is witnessed
+-- both by a committed transition and by a non-executed (unchanged) outcome.
+pub timeout_is_ambiguous {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
+    → spec.guard s op
+    → RpcOutcome spec s op (committed (spec.apply s op).0 (spec.apply s op).1) timeout
+      × RpcOutcome spec s op not_executed timeout
+timeout_is_ambiguous spec s op g = (commit_lost g, request_lost)
+
+-- Theorem 4: No client-local decision function `classify : ClientObs Resp → Bool` can accurately
+-- report whether an enabled RPC committed across all permitted outcomes.
+pub no_client_commit_oracle {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
+    → spec.guard s op
+    → (classify : ClientObs Resp → Bool)
+    → ((eff : ServerEffect S Resp) (obs : ClientObs Resp)
+        → RpcOutcome spec s op eff obs
+        → (DidCommit eff → classify obs ≡ true) × (¬ DidCommit eff → classify obs ≡ false))
+    → ⊥
+no_client_commit_oracle spec s op g classify sound =
+    let t_true : classify timeout ≡ true = (sound _ timeout (commit_lost g)).0 tt in
+    let t_false : classify timeout ≡ false = (sound _ timeout request_lost).1 λ h. h in
+    false≢true (sym t_false ∙ t_true)

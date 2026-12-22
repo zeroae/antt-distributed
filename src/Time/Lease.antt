@@ -1,0 +1,82 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Time-based leases under clock uncertainty and nondeterministic delayed TTL / bounded retention.
+-- Follows Gray & Cheriton (1989), "Leases: An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency".
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from distributed.Time.BoundedClock use Calibration, ValidSample, lower, upper
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- A granted lease specifies an owner ID, physical start time, and physical expiry deadline `[start, expiry)`.
+pub record Lease : Type 0 where
+  pub owner : ℕ
+  pub start : ℕ
+  pub expiry : ℕ
+  pub non_empty : start ≤ expiry
+
+-- Guard condition for an owner to act locally under its lease: its conservative upper clock bound
+-- must still be strictly below the lease expiry.
+abbrev pub LeaseGuard : Lease → Calibration → ℕ → Type 0
+LeaseGuard l cal age = upper cal age < l.expiry
+
+-- True physical validity of a lease at instant `t`: `l.start ≤ t < l.expiry`.
+abbrev pub LeaseValidAt : Lease → ℕ → Type 0
+LeaseValidAt l t = (l.start ≤ t) × (t < l.expiry)
+
+-- Soundness of local lease checking: if an owner holds a valid clock sample and passes `LeaseGuard`,
+-- then true physical time is strictly before the lease expiry (`t < l.expiry`).
+pub lease_guard_sound : {l : Lease} {cal : Calibration} {age t : ℕ}
+    → ValidSample cal age t
+    → LeaseGuard l cal age
+    → t < l.expiry
+lease_guard_sound vs g = omega (vs.err_hi, g)
+
+-- Gray-Cheriton Lease Mutual Exclusion Theorem (1989):
+-- If lease `l₂` is only granted after `l₁.expiry` (`l₁.expiry ≤ l₂.start`), and owner 1 only acts
+-- while its bounded-clock upper bound is `< l₁.expiry`, while owner 2 only acts at physical times
+-- `≥ l₂.start` (e.g., certified by `l₂.start ≤ lower cal₂ age₂`), then at no physical instant `t`
+-- can both owners simultaneously act under valid leases.
+pub lease_mutual_exclusion : (l₁ l₂ : Lease) {cal₁ cal₂ : Calibration} {a₁ a₂ t : ℕ}
+    → l₁.expiry ≤ l₂.start
+    → ValidSample cal₁ a₁ t
+    → ValidSample cal₂ a₂ t
+    → LeaseGuard l₁ cal₁ a₁
+    → l₂.start ≤ lower cal₂ a₂
+    → ⊥
+lease_mutual_exclusion l₁ l₂ sep vs1 vs2 g1 s2 =
+    absurd (omega (sep, vs1.err_hi, vs2.err_lo, g1, s2))
+
+-- Nondeterministic delayed-deletion TTL model (models DynamoDB TTL, lazy cache eviction, idempotency windows).
+-- An item with payload `v` and expiry timestamp `exp` may NOT be evicted before `exp`,
+-- and MAY be either retained or evicted at any time `t ≥ exp`.
+pub record TtlEntry {ℓ} (V : Type ℓ) : Type ℓ where
+  pub payload : V
+  pub expiry : ℕ
+
+pub data TtlStep {ℓ} {V : Type ℓ} (t : ℕ) : Option (TtlEntry V) → Option (TtlEntry V) → Type ℓ where
+  -- Before or after expiry, an entry may remain present (arbitrary eviction lag).
+  ttl_retain : {o : Option (TtlEntry V)} → TtlStep t o o
+  -- Only at or after expiry (`e.expiry ≤ t`) may the service asynchronously delete the entry.
+  ttl_evict : {e : TtlEntry V} → e.expiry ≤ t → TtlStep t (some e) none
+
+-- Theorem 1 (Pre-expiry protection): Strictly before `e.expiry`, no TTL step can evict the entry.
+pub ttl_safe_before_expiry {ℓ} :
+    {V : Type ℓ} {e : TtlEntry V} {t : ℕ} → t < e.expiry → TtlStep t (some e) none → ⊥
+ttl_safe_before_expiry lt (ttl_evict ge) = absurd (omega (lt, ge))
+
+-- Theorem 2 (Post-expiry ambiguity): At or after `e.expiry`, BOTH retention AND eviction are permitted
+-- transitions — so clients can neither assume a marker is gone nor assume it still protects against replay.
+pub ttl_ambiguous_after_expiry {ℓ} : {V : Type ℓ} (e : TtlEntry V) (t : ℕ)
+    → e.expiry ≤ t
+    → TtlStep t (some e) (some e) × TtlStep t (some e) none
+ttl_ambiguous_after_expiry e t ge = (ttl_retain, ttl_evict ge)
+
+-- Bounded-window idempotency safety: if a deduplication marker is written with retention `expiry`,
+-- any retry arriving at physical time `t < expiry` is guaranteed to find the marker intact.
+pub bounded_idempotency_protected {ℓ} :
+    {V : Type ℓ} {e : TtlEntry V} {t : ℕ} {o : Option (TtlEntry V)}
+    → t < e.expiry
+    → TtlStep t (some e) o
+    → o ≡ some e
+bounded_idempotency_protected lt ttl_retain = refl
+bounded_idempotency_protected lt (ttl_evict ge) = absurd (omega (lt, ge))

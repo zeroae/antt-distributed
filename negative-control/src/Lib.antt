@@ -1,0 +1,8 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Negative controls: each file in `cases/` asserts a false distributed-systems claim
+-- that AnTT must refuse.
+pub mod FalseCap
+pub mod FalseEventualSer
+pub mod FalseBatchSnapshot
+pub mod FalseLaggingAbsence
+pub mod FalseTimeoutOracle
