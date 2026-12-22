@@ -4,7 +4,6 @@
 --   Strict Serializability ⇒ Serializability ⇒ Snapshot Isolation ⇒ Causal Consistency,
 --   and from Causal Consistency each of Read-Your-Writes, Monotonic Reads and visibility within
 --   arbitration (`VisWithinAr`).
---   (Read-Your-Writes ∧ Monotonic Reads does not imply `VisWithinAr`.)
 -- Follows Burckhardt (2014) "Principles of Eventual Consistency" and
 -- Cerone, Bernardi & Gotsman (CONCUR 2015) "A Framework for Transactional Consistency Models with Atomic Visibility".
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌

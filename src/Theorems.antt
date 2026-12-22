@@ -142,7 +142,8 @@ pub async_not_refines_fifo {ℓ μ} : (M : Type ℓ)
     → ⊥
 async_not_refines_fifo = Channel.async_not_refines_fifo
 
--- No-forgery invariant of authenticated asynchronous channels.
+-- No forgery: in the asynchronous channel where only messages that satisfy `P` may be sent
+-- (`valid_async_channel P`), every message in a reachable state satisfies `P`.
 pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)
     → Reachable (valid_async_channel P) q
     → (m : M) → InList m q
