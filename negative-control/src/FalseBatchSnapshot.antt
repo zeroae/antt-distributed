@@ -1,6 +1,8 @@
 -- expect: reject [TypeMismatch] bad_batch_is_snapshot
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims non-atomic BatchPairRead implies atomic SnapshotPairRead.
+-- The claim is refuted by `Consistency.Store.batch_read_fractured_witness`: a batch read whose
+-- result no snapshot gives.
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.Store use BatchPairRead, SnapshotPairRead, StoreHistory
 from std.Option use Option

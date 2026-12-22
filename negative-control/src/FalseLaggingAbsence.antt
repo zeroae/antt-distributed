@@ -1,6 +1,7 @@
 -- expect: reject [TypeMismatch] bad_lagging_absence
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims observing `none` in a lagging projection implies primary absence.
+-- The claim is refuted by `Impossibility.Ambiguity.lagging_read_cannot_certify_absence`.
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 from std.Option use none
