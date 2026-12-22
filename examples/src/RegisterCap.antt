@@ -9,7 +9,7 @@ from distributed.Consistency.Linearizability use
     FirstOn, History, ImmediatelyBeforeOn, Linearizable, ObjOrderValid, SeqConsistent,
     linearizable_implies_sc
 from distributed.Impossibility.Cap use
-    AtomicRegSpec, RegOp, RegResp, RegStep, SingleObj, SoloIdx, TwoIdx, cap_two_history_lemma,
+    RegOp, RegResp, RegStep, SingleObj, SoloIdx, TwoIdx, atomic_reg_spec, cap_two_history_lemma,
     ev_read, ev_solo_read, ev_write, read_only_history, read_result, read_val, reg0, reg_read,
     reg_write, step_read, step_write, write_ok, write_result, write_then_read_history
 from std.Logic use inl, inr, ◌⊎◌
@@ -19,7 +19,7 @@ from std.Path use refl, sym, ◌∙◌, ◌≡◌
 -- The write is numbered 0 and the read 1; the write starts from the initial state, and the read from
 -- the write's post-state.
 pub write_then_read_one_is_linearizable :
-    Linearizable (write_then_read_history 1) λ _. AtomicRegSpec
+    Linearizable (write_then_read_history 1) λ _. atomic_reg_spec
 unfolding write_then_read_history
 write_then_read_one_is_linearizable = record {
   pt = pt_fn;
@@ -83,7 +83,7 @@ write_then_read_one_is_linearizable = record {
     source ev_write = inl (λ k _ lt. absurd (omega lt), refl)
     source ev_read = inr (ev_write, (refl, omega, λ k _. nothing_between k), refl)
 
-    vo : (x : SingleObj) → ObjOrderValid (write_then_read_history 1) x AtomicRegSpec num_fn
+    vo : (x : SingleObj) → ObjOrderValid (write_then_read_history 1) x atomic_reg_spec num_fn
     vo reg0 = record {
       pre = pre_fn;
       post = post_fn;
@@ -92,11 +92,11 @@ write_then_read_one_is_linearizable = record {
     }
 
 -- Corollary: the same history is sequentially consistent by `linearizable_implies_sc`.
-pub write_then_read_one_is_sc : SeqConsistent (write_then_read_history 1) λ _. AtomicRegSpec
+pub write_then_read_one_is_sc : SeqConsistent (write_then_read_history 1) λ _. atomic_reg_spec
 write_then_read_one_is_sc = linearizable_implies_sc write_then_read_one_is_linearizable
 
 -- Positive check: a lone read of the initial value `0` is linearizable.
-pub read_only_zero_is_linearizable : Linearizable (read_only_history 0) λ _. AtomicRegSpec
+pub read_only_zero_is_linearizable : Linearizable (read_only_history 0) λ _. atomic_reg_spec
 unfolding read_only_history
 read_only_zero_is_linearizable = record {
   pt = λ _. 2;
@@ -110,7 +110,7 @@ read_only_zero_is_linearizable = record {
     one_op : (i j : SoloIdx) → ◌≡◌ {A = ℕ} 0 0 → i ≡ j
     one_op ev_solo_read ev_solo_read _ = refl
 
-    vo : (x : SingleObj) → ObjOrderValid (read_only_history 0) x AtomicRegSpec λ _. 0
+    vo : (x : SingleObj) → ObjOrderValid (read_only_history 0) x atomic_reg_spec λ _. 0
     vo reg0 = record {
       pre = λ _. 0;
       post = λ _. 0;
@@ -121,7 +121,7 @@ read_only_zero_is_linearizable = record {
 -- Negative check, by the two-history lemma: the read may return `0` when nothing was written, so it
 -- may not return `0` after a write of `1` has returned.
 pub stale_read_after_write_is_not_linearizable :
-    ¬ Linearizable (write_then_read_history 0) λ _. AtomicRegSpec
+    ¬ Linearizable (write_then_read_history 0) λ _. atomic_reg_spec
 stale_read_after_write_is_not_linearizable = cap_two_history_lemma 0 read_only_zero_is_linearizable
 
 -- One process writes `1` at `[0, 1]` and then reads at `[2, 3]` and gets `v`.
@@ -152,10 +152,10 @@ own_write_then_read_history v = record {
 -- Negative check for sequential consistency: program order comes from the events, so a process that
 -- wrote `1` and then reads the register, which nobody else writes, gets `1`.
 pub own_write_then_read_returns_one :
-    (v : ℕ) → SeqConsistent (own_write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 1
+    (v : ℕ) → SeqConsistent (own_write_then_read_history v) (λ _. atomic_reg_spec) → v ≡ 1
 unfolding own_write_then_read_history
 own_write_then_read_returns_one v S =
-    let vo : ObjOrderValid (own_write_then_read_history v) reg0 AtomicRegSpec S.num =
+    let vo : ObjOrderValid (own_write_then_read_history v) reg0 atomic_reg_spec S.num =
       S.valid_obj reg0 in
     let write_first : S.num ev_write < S.num ev_read =
       S.respects_prog ev_write ev_read (refl, omega) in

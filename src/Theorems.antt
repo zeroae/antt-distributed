@@ -8,14 +8,14 @@
 -- the detail.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use distributed.Algebra.Idempotency
-from distributed.Algebra.Idempotency use DedupAct, DedupLTS, DedupState, count_effects
+from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
     Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
     token_bucket_curve
 use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
-    Compat, Conserved, EscrowState, ExclPCM, get_share, owned, set_share
+    Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
 use distributed.Algebra.Semilattice
 from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
 use distributed.Consistency.Axiomatic
@@ -31,13 +31,14 @@ use distributed.Impossibility.Calm
 from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
 use distributed.Impossibility.Cap
 from distributed.Impossibility.Cap use
-    AtomicRegSpec, RegOp, RegResp, read_only_history, read_val, reg_read, reg_write,
+    RegOp, RegResp, atomic_reg_spec, read_only_history, read_val, reg_read, reg_write,
     write_then_read_history
 use distributed.Network.Channel
-from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
+from distributed.Network.Channel use
+    InList, ListSubset, async_channel, fifo_channel, valid_async_channel
 use distributed.Network.Crash
 from distributed.Network.Crash use
-    FencedAct, FencedLTS, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write
+    FencedAct, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write, fenced_lts
 use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
@@ -51,7 +52,7 @@ from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
 from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
 use distributed.Transition.IOA
-from distributed.Transition.IOA use AllActive, Compatible, Compose, IOA, restrict_trace, to_lts
+from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restrict_trace, to_lts
 use distributed.Transition.LTS
 from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
 use distributed.Transition.Simulation
@@ -94,7 +95,7 @@ pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     → AllActive A B tr
     → Exec (to_lts A) sA (restrict_trace A tr) tA
     → Exec (to_lts B) sB (restrict_trace B tr) tB
-    → Exec (to_lts (Compose A B C)) (sA, sB) tr (tA, tB)
+    → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
 ioa_exec_pasting = IOA.compose_exec_pasting
 
 -- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
@@ -130,18 +131,20 @@ wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
 -- duplication + reordering) where both sides observe every action, so every trace of sends,
 -- deliveries and drops of the FIFO channel is one of the async channel.
 pub fifo_refines_async {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M) some some
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (fifo_channel M) (async_channel M) some some
 fifo_refines_async = Channel.fifo_refines_async
 
 -- The converse fails: given one message, no forward simulation from async to FIFO exists where both
 -- sides observe every action (one send followed by two deliveries is a trace of async alone).
-pub async_not_refines_fifo {ℓ μ} :
-    (M : Type ℓ) → M → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (AsyncChannel M) (FifoChannel M) some some → ⊥
+pub async_not_refines_fifo {ℓ μ} : (M : Type ℓ)
+    → M
+    → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (async_channel M) (fifo_channel M) some some
+    → ⊥
 async_not_refines_fifo = Channel.async_not_refines_fifo
 
 -- No-forgery invariant of authenticated asynchronous channels.
 pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)
-    → Reachable (ValidAsyncChannel P) q
+    → Reachable (valid_async_channel P) q
     → (m : M) → InList m q
     → P m
 async_no_forgery = Channel.async_no_forgery
@@ -152,7 +155,7 @@ pub stale_token_excluded {ℓ} :
     {t_old t_new : ℕ} {v : Val}
     → t_old < t_new
     → t_new ≤ s₁.fence
-    → Exec (FencedLTS v0) s₁ xs s₂
+    → Exec (fenced_lts v0) s₁ xs s₂
     → FencedStep s₂ (commit_write t_old v) s₃
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
@@ -162,8 +165,8 @@ stale_token_excluded = Crash.stale_token_excluded
 -- storage holds the last write committed, whose token lies in that range too.
 pub fenced_writes_granted {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
-    → (FencedLTS v0).Init s₀
-    → Exec (FencedLTS v0) s₀ xs s
+    → (fenced_lts v0).Init s₀
+    → Exec (fenced_lts v0) s₀ xs s
     → ((tok : ℕ) (v : Val) → InList (tok, v) s.pool → Granted s tok)
       × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
 fenced_writes_granted = Crash.fenced_writes_granted
@@ -172,8 +175,8 @@ fenced_writes_granted = Crash.fenced_writes_granted
 -- no write in flight, has committed none, and leaves the initial value in storage.
 pub nothing_committed_before_grant {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
-    → (FencedLTS v0).Init s₀
-    → Exec (FencedLTS v0) s₀ xs s
+    → (fenced_lts v0).Init s₀
+    → Exec (fenced_lts v0) s₀ xs s
     → s.issued ≡ 0
     → (s.pool ≡ []) × NoCommit xs × (s.stored ≡ v0)
 nothing_committed_before_grant = Crash.nothing_committed_before_grant
@@ -291,7 +294,7 @@ obj_order_valid_gives_run = Linearizability.obj_order_valid_gives_run
 -- initial value `0`, each read returns `0` or the value of a write on the same register that the
 -- linearization numbers before the read. It does not say that this write is the last one before it.
 pub linearizable_read_returns_initial_or_written :
-    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. AtomicRegSpec)
+    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. atomic_reg_spec)
     (i : I)
     → (H.ev i).op ≡ reg_read
     → (v : ℕ) × ((H.ev i).resp ≡ read_val v)
@@ -333,16 +336,16 @@ causal_implies_mr = Axiomatic.causal_implies_mr
 
 -- Two lists with the same elements, in any order and with any duplication, have the same join: a
 -- fact about folds, used in the convergence argument of Shapiro et al. (2011). Not stated about
--- replicas or executions of `CvRdtLTS`.
+-- replicas or executions of `cvrdt_lts`.
 pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
-    → SubBag xs ys
-    → SubBag ys xs
+    → ListSubset xs ys
+    → ListSubset ys xs
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
 fold_join_same_elements = Semilattice.fold_join_same_elements
 
--- Mutual exclusion of exclusive ownership in `ExclPCM` (Calcagno-O'Hearn-Yang 2007).
+-- Mutual exclusion of exclusive ownership in `excl_pcm` (Calcagno-O'Hearn-Yang 2007).
 pub excl_no_double_ownership {ℓ} :
-    {V : Type ℓ} (u v : V) → Compat (ExclPCM V) (owned u) (owned v) → ⊥
+    {V : Type ℓ} (u v : V) → Compat (excl_pcm V) (owned u) (owned v) → ⊥
 excl_no_double_ownership = PCM.excl_no_double_ownership
 
 -- Escrow / bounded-counter local spend conservation (O'Neil 1986; Balegas et al. 2015).
@@ -357,7 +360,7 @@ escrow_local_spend_conserved = PCM.escrow_local_spend_conserved
 pub dedup_at_most_once {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} (id : Id) (dec : (x : Id) → Dec (x ≡ id))
-    (ex : Exec (DedupLTS s0 apply) s xs t)
+    (ex : Exec (dedup_lts s0 apply) s xs t)
     → count_effects id dec ex ≤ 1
 dedup_at_most_once = Idempotency.dedup_at_most_once
 
@@ -384,8 +387,8 @@ rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 -- returns `v`, and one where a write of `1`, the only write, returns before a read that returns
 -- `v`. This is not the CAP theorem: nodes, messages, partitions and availability are not modeled.
 pub cap_two_history_lemma : (v : ℕ)
-    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
-    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
+    → Linearizable (read_only_history v) (λ _. atomic_reg_spec)
+    → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec)
     → ⊥
 cap_two_history_lemma = Cap.cap_two_history_lemma
 
@@ -400,7 +403,7 @@ lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_abse
 -- coordination are not modeled.
 pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
-    → (xs global : List L.A) → SubBag xs global
+    → (xs global : List L.A) → ListSubset xs global
     → P (fold_join {L = L} xs)
     → P (fold_join {L = L} global)
 monotone_pred_holds_of_larger_fold = Calm.monotone_pred_holds_of_larger_fold

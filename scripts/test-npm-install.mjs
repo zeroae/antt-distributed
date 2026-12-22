@@ -84,12 +84,12 @@ try {
   chmodRecursive(pkgDir, 0o555);
 
   const consumerSrc = `from distributed.Consistency.Linearizability use Linearizable
-from distributed.Impossibility.Cap use AtomicRegSpec, cap_two_history_lemma, read_only_history, write_then_read_history
+from distributed.Impossibility.Cap use atomic_reg_spec, cap_two_history_lemma, read_only_history, write_then_read_history
 from Prim.Native.Nat use ℕ
 
 pub cap_check : (v : ℕ)
-    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
-    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
+    → Linearizable (read_only_history v) (λ _. atomic_reg_spec)
+    → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec)
     → ⊥
 cap_check = cap_two_history_lemma
 `;

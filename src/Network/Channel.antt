@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Asynchronous network channel models and a chain of forward simulations between them:
---   FifoChannel → ReorderChannel → LossyChannel → AsyncChannel (loss + duplication + reordering, no forgery).
+--   `fifo_channel` → `reorder_channel` → `lossy_channel` → `async_channel`.
+-- The last one may lose, duplicate and reorder messages, and forges none.
 -- The channels share one action type, and both sides of each simulation observe every action
 -- (`some`), so each step says that every trace of sends, deliveries and drops of one channel is one
 -- of the next. The converse of the whole chain fails: under the same observation, and given one
@@ -31,10 +32,10 @@ pub remove_in {ℓ} : {A : Type ℓ} {x : A} {xs ys : List A} → Remove x xs ys
 remove_in rm_here = here
 remove_in (rm_there r) = there (remove_in r)
 
--- Element inclusion between lists (every element of `xs` appears in `ys`). Despite the name it
--- ignores multiplicity: `SubBag [ x, x ] [ x ]` holds.
-abbrev pub SubBag {ℓ} : {A : Type ℓ} → List A → List A → Type ℓ
-SubBag {A = A} xs ys = (m : A) → InList m xs → InList m ys
+-- Element inclusion between lists: every element of `xs` appears in `ys`. It does not count how
+-- often: `ListSubset [ x, x ] [ x ]` holds.
+abbrev pub ListSubset {ℓ} : {A : Type ℓ} → List A → List A → Type ℓ
+ListSubset {A = A} xs ys = (m : A) → InList m xs → InList m ys
 
 -- Appending an element to the end of a list preserves membership of existing elements.
 pub in_append_left {ℓ} : {A : Type ℓ} {x : A} (xs ys : List A) → InList x xs → InList x (xs ++ ys)
@@ -47,11 +48,12 @@ pub in_snoc_last {ℓ} : {A : Type ℓ} (xs : List A) (m : A) → InList m (xs +
 in_snoc_last [] m = here
 in_snoc_last (x ∷ xs) m = there (in_snoc_last xs m)
 
--- Removing an element yields a subbag of the original list.
-pub remove_subbag {ℓ} : {A : Type ℓ} {x : A} {xs ys : List A} → Remove x xs ys → SubBag ys xs
-remove_subbag rm_here m h = there h
-remove_subbag (rm_there r) m here = here
-remove_subbag (rm_there r) m (there h) = there (remove_subbag r m h)
+-- Every element that is left after a removal is an element of the original list.
+pub remove_list_subset {ℓ} :
+    {A : Type ℓ} {x : A} {xs ys : List A} → Remove x xs ys → ListSubset ys xs
+remove_list_subset rm_here m h = there h
+remove_list_subset (rm_there r) m here = here
+remove_list_subset (rm_there r) m (there h) = there (remove_list_subset r m h)
 
 -- Channel actions over message type `M`.
 pub data ChannelAct {ℓ} (M : Type ℓ) : Type ℓ where
@@ -64,8 +66,8 @@ pub data FifoStep {ℓ} {M : Type ℓ} : List M → ChannelAct M → List M → 
   fifo_send : {q : List M} {m : M} → FifoStep q (send m) (q ++ [ m ])
   fifo_deliver : {q : List M} {m : M} → FifoStep (m ∷ q) (deliver m) q
 
-abbrev pub FifoChannel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
-FifoChannel M = record {
+abbrev pub fifo_channel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
+fifo_channel M = record {
   State = List M;
   Action = ChannelAct M;
   Init = λ q. q ≡ [];
@@ -77,8 +79,8 @@ pub data ReorderStep {ℓ} {M : Type ℓ} : List M → ChannelAct M → List M �
   re_send : {q : List M} {m : M} → ReorderStep q (send m) (q ++ [ m ])
   re_deliver : {q q' : List M} {m : M} → Remove m q q' → ReorderStep q (deliver m) q'
 
-abbrev pub ReorderChannel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
-ReorderChannel M = record {
+abbrev pub reorder_channel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
+reorder_channel M = record {
   State = List M;
   Action = ChannelAct M;
   Init = λ q. q ≡ [];
@@ -91,8 +93,8 @@ pub data LossyStep {ℓ} {M : Type ℓ} : List M → ChannelAct M → List M →
   lo_deliver : {q q' : List M} {m : M} → Remove m q q' → LossyStep q (deliver m) q'
   lo_drop : {q q' : List M} {m : M} → Remove m q q' → LossyStep q (drop m) q'
 
-abbrev pub LossyChannel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
-LossyChannel M = record {
+abbrev pub lossy_channel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
+lossy_channel M = record {
   State = List M;
   Action = ChannelAct M;
   Init = λ q. q ≡ [];
@@ -106,17 +108,18 @@ pub data AsyncStep {ℓ} {M : Type ℓ} : List M → ChannelAct M → List M →
   as_deliver : {q : List M} {m : M} → InList m q → AsyncStep q (deliver m) q
   as_drop : {q : List M} {m : M} → InList m q → AsyncStep q (drop m) q
 
-abbrev pub AsyncChannel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
-AsyncChannel M = record {
+abbrev pub async_channel {ℓ} : Type ℓ → LTS {ℓ, ℓ}
+async_channel M = record {
   State = List M;
   Action = ChannelAct M;
   Init = λ q. q ≡ [];
   Step = AsyncStep;
 }
 
--- Refinement 1: FifoChannel ⊑ ReorderChannel (a refinement map, the identity on states and actions).
+-- Refinement 1: `fifo_channel` ⊑ `reorder_channel` (a refinement map, the identity on states and
+-- actions).
 pub fifo_refines_reorder {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (ReorderChannel M) some some
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (fifo_channel M) (reorder_channel M) some some
 fifo_refines_reorder M = refinement_to_sim (record {
   act_inj = λ a b e. e;
   ref = λ q. q;
@@ -128,9 +131,10 @@ fifo_refines_reorder M = refinement_to_sim (record {
     step_map fifo_send = re_send
     step_map fifo_deliver = re_deliver rm_here
 
--- Refinement 2: ReorderChannel ⊑ LossyChannel (a refinement map, the identity on states and actions).
+-- Refinement 2: `reorder_channel` ⊑ `lossy_channel` (a refinement map, the identity on states and
+-- actions).
 pub reorder_refines_lossy {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (ReorderChannel M) (LossyChannel M) some some
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (reorder_channel M) (lossy_channel M) some some
 reorder_refines_lossy M = refinement_to_sim (record {
   act_inj = λ a b e. e;
   ref = λ q. q;
@@ -142,37 +146,38 @@ reorder_refines_lossy M = refinement_to_sim (record {
     step_map re_send = lo_send
     step_map (re_deliver r) = lo_deliver r
 
--- Refinement 3: LossyChannel ⊑ AsyncChannel (state relation: every message still in the lossy bag is
--- in the pool of ever-sent messages).
+-- Refinement 3: `lossy_channel` ⊑ `async_channel` (state relation: every message still in the lossy
+-- channel is in the pool of ever-sent messages).
 pub lossy_refines_async {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (LossyChannel M) (AsyncChannel M) some some
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (lossy_channel M) (async_channel M) some some
 lossy_refines_async M = record {
-  rel = SubBag;
+  rel = ListSubset;
   sim_init = λ q hi. (q, hi, λ m hm. hm);
   sim_step = λ q₁ t₁ a q₂ sub h.
       let st = step_sim q₁ a t₁ q₂ sub h in ([ a ], st.0, exec_single st.1, refl, st.2);
 }
   where
     step_sim : (q₁ : List M) (a : ChannelAct M) (t₁ q₂ : List M)
-        → SubBag q₁ q₂
+        → ListSubset q₁ q₂
         → LossyStep q₁ a t₁
-        → (t₂ : List M) × AsyncStep q₂ a t₂ × SubBag t₁ t₂
+        → (t₂ : List M) × AsyncStep q₂ a t₂ × ListSubset t₁ t₂
     step_sim q₁ (send m) _ q₂ sub lo_send = (q₂ ++ [ m ], as_send, add_sub q₁ q₂ m sub)
       where
-        add_sub : (xs ys : List M) (x : M) → SubBag xs ys → SubBag (xs ++ [ x ]) (ys ++ [ x ])
+        add_sub :
+            (xs ys : List M) (x : M) → ListSubset xs ys → ListSubset (xs ++ [ x ]) (ys ++ [ x ])
         add_sub [] ys x s z here = in_snoc_last ys x
         add_sub [] ys x s z (there h) = elim h [ ]
         add_sub (w ∷ xs) ys x s z here = in_append_left ys [ x ] (s w here)
         add_sub (w ∷ xs) ys x s z (there h) = add_sub xs ys x (λ u hu. s u (there hu)) z h
     step_sim q₁ (deliver m) t₁ q₂ sub (lo_deliver r) =
-        (q₂, as_deliver (sub m (remove_in r)), λ z hz. sub z (remove_subbag r z hz))
+        (q₂, as_deliver (sub m (remove_in r)), λ z hz. sub z (remove_list_subset r z hz))
     step_sim q₁ (drop m) t₁ q₂ sub (lo_drop r) =
-        (q₂, as_drop (sub m (remove_in r)), λ z hz. sub z (remove_subbag r z hz))
+        (q₂, as_drop (sub m (remove_in r)), λ z hz. sub z (remove_list_subset r z hz))
 
 -- The composite: every trace of sends, deliveries and drops of the FIFO channel is one of the
 -- async channel.
 pub fifo_refines_async {ℓ} :
-    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M) some some
+    (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (fifo_channel M) (async_channel M) some some
 fifo_refines_async M =
     sim_comp (fifo_refines_reorder M) (sim_comp (reorder_refines_lossy M) (lossy_refines_async M))
 
@@ -185,7 +190,7 @@ fifo_deliver_inv fifo_deliver = refl
 
 -- One send followed by two deliveries of the message is no trace of the FIFO channel.
 fifo_no_redelivery {ℓ} :
-    {M : Type ℓ} (m : M) → Trace (FifoChannel M) [ send m, deliver m, deliver m ] → ⊥
+    {M : Type ℓ} (m : M) → Trace (fifo_channel M) [ send m, deliver m, deliver m ] → ⊥
 fifo_no_redelivery m t =
     let sent = exec_cons_inv t.3 in
     let once = exec_cons_inv sent.2 in
@@ -200,29 +205,31 @@ fifo_no_redelivery m t =
 -- The async channel does not refine the FIFO channel: given one message, no forward simulation
 -- exists when both sides observe every action. The async channel can send the message once and
 -- deliver it twice, and that is no trace of the FIFO channel.
-pub async_not_refines_fifo {ℓ μ} :
-    (M : Type ℓ) → M → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (AsyncChannel M) (FifoChannel M) some some → ⊥
+pub async_not_refines_fifo {ℓ μ} : (M : Type ℓ)
+    → M
+    → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, μ} (async_channel M) (fifo_channel M) some some
+    → ⊥
 async_not_refines_fifo M m S =
     let tr = [ send m, deliver m, deliver m ] in
-    let ex : Trace (AsyncChannel M) tr =
+    let ex : Trace (async_channel M) tr =
       ([], _, refl, step as_send (step (as_deliver here) (step (as_deliver here) nil))) in
     let t = forward_sim_trace S (tr, ex, filter_map-some tr) in
-    fifo_no_redelivery m (subst (Trace (FifoChannel M)) (sym (filter_map-some t.0) ∙ t.2) t.1)
+    fifo_no_redelivery m (subst (Trace (fifo_channel M)) (sym (filter_map-some t.0) ∙ t.2) t.1)
 
--- No-forgery theorem for `AsyncChannel`: if every sent message satisfies predicate `P`,
+-- No-forgery theorem for `async_channel`: if every sent message satisfies predicate `P`,
 -- every message in the channel pool (hence every deliverable message) satisfies `P`.
 pub record AllIn {ℓ μ} {M : Type ℓ} (P : M → Type μ) (q : List M) : Type (ℓ ⊔ μ) where
   pub holds : (m : M) → InList m q → P m
 
--- A filtered AsyncChannel where only messages satisfying `P` may be sent.
+-- An async channel where only messages satisfying `P` may be sent.
 pub data ValidAsyncStep {ℓ} {M : Type ℓ} (P : M → Type ℓ)
     : List M → ChannelAct M → List M → Type ℓ where
   vas_send : {q : List M} {m : M} → P m → ValidAsyncStep P q (send m) (q ++ [ m ])
   vas_deliver : {q : List M} {m : M} → InList m q → ValidAsyncStep P q (deliver m) q
   vas_drop : {q : List M} {m : M} → InList m q → ValidAsyncStep P q (drop m) q
 
-abbrev pub ValidAsyncChannel {ℓ} : {M : Type ℓ} → (M → Type ℓ) → LTS {ℓ, ℓ}
-ValidAsyncChannel {M = M} P = record {
+abbrev pub valid_async_channel {ℓ} : {M : Type ℓ} → (M → Type ℓ) → LTS {ℓ, ℓ}
+valid_async_channel {M = M} P = record {
   State = List M;
   Action = ChannelAct M;
   Init = λ q. q ≡ [];
@@ -242,12 +249,12 @@ all_in_snoc {M = M} {P = P} q m hq pm = record { holds = go q hq.holds }
 
 -- No-forgery invariant: every deliverable message in a reachable state satisfies `P`.
 pub async_no_forgery {ℓ} : {M : Type ℓ} {P : M → Type ℓ} (q : List M)
-    → Reachable (ValidAsyncChannel P) q
+    → Reachable (valid_async_channel P) q
     → (m : M) → InList m q
     → P m
 async_no_forgery {M = M} {P = P} q r = (invariant_sound inv q r).holds
   where
-    inv : InductiveInvariant (ValidAsyncChannel P) (AllIn P)
+    inv : InductiveInvariant (valid_async_channel P) (AllIn P)
     inv = record {
       init_holds = λ s eq. record { holds = λ m hm. elim (subst (InList m) eq hm) [ ] };
       step_preserves = λ s t a hs st. step_case s t a hs st;

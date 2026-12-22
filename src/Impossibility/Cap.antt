@@ -32,8 +32,8 @@ pub data RegStep : ℕ → RegOp → RegResp → ℕ → Type 0 where
   step_read : {v : ℕ} → RegStep v reg_read (read_val v) v
   step_write : {v w : ℕ} → RegStep v (reg_write w) write_ok w
 
-abbrev pub AtomicRegSpec : SeqSpec RegOp RegResp
-AtomicRegSpec = record { State = ℕ; init = 0; step = RegStep }
+abbrev pub atomic_reg_spec : SeqSpec RegOp RegResp
+atomic_reg_spec = record { State = ℕ; init = 0; step = RegStep }
 
 -- Helper: `read_val` is injective.
 pub read_val_inj : {a b : ℕ} → read_val a ≡ read_val b → a ≡ b
@@ -64,7 +64,7 @@ step_keeps_or_writes step_write = inr refl
 -- A run of the register ends in the state it starts from or in a value that one of its operations
 -- wrote. `f` reads an item of the list as an operation and a response.
 run_keeps_or_writes : {I : Type 0} (f : I → RegOp × RegResp) (is : List I) {s t : ℕ}
-    → SeqExec AtomicRegSpec s (map f is) t
+    → SeqExec atomic_reg_spec s (map f is) t
     → (t ≡ s) ⊎ ((j : I) × InList j is × ((f j).0 ≡ reg_write t))
 run_keeps_or_writes f [] seq_nil = inl refl
 run_keeps_or_writes f (k ∷ is) (seq_step h rest) = elim (run_keeps_or_writes f is rest) [
@@ -79,7 +79,7 @@ run_keeps_or_writes f (k ∷ is) (seq_step h rest) = elim (run_keeps_or_writes f
 -- the same register by a write that the linearization numbers before the read. `Obj` may hold any
 -- number of registers.
 pub linearizable_read_returns_initial_or_written :
-    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. AtomicRegSpec)
+    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. atomic_reg_spec)
     (i : I)
     → (H.ev i).op ≡ reg_read
     → (v : ℕ) × ((H.ev i).resp ≡ read_val v)
@@ -91,10 +91,10 @@ linearizable_read_returns_initial_or_written {I = I} {H = H} L i is_read = (vo.p
     read_gives_state (vo.step_valid i refl) is_read,
     from_run (run_keeps_or_writes (op_resp H) R.ops R.run))
   where
-    vo : ObjOrderValid H (H.ev i).obj AtomicRegSpec L.num
+    vo : ObjOrderValid H (H.ev i).obj atomic_reg_spec L.num
     vo = L.valid_obj (H.ev i).obj
 
-    R : ObjRunUpTo H (H.ev i).obj AtomicRegSpec L.num i (vo.post i)
+    R : ObjRunUpTo H (H.ev i).obj atomic_reg_spec L.num i (vo.post i)
     R = obj_order_valid_gives_run vo (λ j k _ _. L.num_inj j k) i refl
 
     -- `i` is a read, so a write is another operation and has another number.
@@ -137,10 +137,10 @@ read_only_history v = record {
 -- Lemma 1: if the read-only history is linearizable, its read returns `0`, the register's initial
 -- value.
 pub linearizable_read_only_returns_zero :
-    (v : ℕ) → Linearizable (read_only_history v) (λ _. AtomicRegSpec) → v ≡ 0
+    (v : ℕ) → Linearizable (read_only_history v) (λ _. atomic_reg_spec) → v ≡ 0
 unfolding read_only_history
 linearizable_read_only_returns_zero v L =
-    let vo : ObjOrderValid (read_only_history v) reg0 AtomicRegSpec L.num = L.valid_obj reg0 in
+    let vo : ObjOrderValid (read_only_history v) reg0 atomic_reg_spec L.num = L.valid_obj reg0 in
     let starts_at_zero : vo.pre ev_solo_read ≡ 0 = elim (vo.pre_source ev_solo_read refl) [
       | inl (_, eq) ↦ eq
       | inr (ev_solo_read, (_, lt, _), _) ↦ absurd (omega lt)
@@ -180,10 +180,10 @@ write_then_read_history v = record {
 -- Lemma 2: if the write-then-read history is linearizable, its read returns `1`. The write of `1`
 -- is the only write in it.
 pub linearizable_write_then_read_returns_one :
-    (v : ℕ) → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 1
+    (v : ℕ) → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec) → v ≡ 1
 unfolding write_then_read_history
 linearizable_write_then_read_returns_one v L =
-    let vo : ObjOrderValid (write_then_read_history v) reg0 AtomicRegSpec L.num =
+    let vo : ObjOrderValid (write_then_read_history v) reg0 atomic_reg_spec L.num =
       L.valid_obj reg0 in
     let write_first : L.num ev_write < L.num ev_read =
       L.respects_pt ev_write ev_read
@@ -199,8 +199,8 @@ linearizable_write_then_read_returns_one v L =
 -- history whose read returns `v` and the write-then-read history whose read returns `v`
 -- linearizable.
 pub cap_two_history_lemma : (v : ℕ)
-    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
-    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
+    → Linearizable (read_only_history v) (λ _. atomic_reg_spec)
+    → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec)
     → ⊥
 cap_two_history_lemma v solo after_write = absurd (
     omega (linearizable_read_only_returns_zero v solo,
