@@ -159,11 +159,12 @@ Two facts stand, and no issue changes them:
 
 ## Upgrading from 0.1
 
-Version 0.2.0 changes names and definitions. The tables list, module by module, every name that was renamed, was removed, or changed in meaning or in what it takes. They hold for 0.1.0 and 0.1.1, which have the same names. An empty last column means a plain rename.
+Version 0.2.0 changes names and definitions. The tables list, module by module, every name that was renamed, removed or changed. They hold for 0.1.0 and 0.1.1, which have the same names. An empty last column means a plain rename.
 
 - A name such as `Lease.non_empty` is a field of the record before the dot.
-- "Changed" means that the name is the same and something else is not: what it states, what it takes, or whether a module of yours can unfold it.
-- A theorem that only follows a definition in the tables is not listed if you call it as before. If you write its universe levels, check them: `ForwardSim` takes one more, before the last; `Linearizable`, `SeqConsistent` and `ObjOrderValid` take one instead of two; and `History`, `Linearizable` and `SeqConsistent` are now in `Type ℓ`.
+- "Changed" means that the name is the same and something else is not: what it states, what it takes, what it computes, or whether a module of yours can unfold it.
+- A theorem that only follows a definition in the tables is not listed if you call it as before.
+- The tables do not list universe levels. If you write them, compare them with the new declaration: `npx -y @zeroae/antt print <file> <name>` prints it, with the levels in braces after the name. `ForwardSim`, `sim_id`, `sim_comp` and the `forward_sim_…` theorems take the level of the observations, `ο`, as well, right after the levels of the systems. `Linearizable`, `SeqConsistent`, `ObjOrderValid` and the theorems about them no longer take the level of an order (`obj_order_valid_congr` took two). `ForwardSim` is now in `Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂ ⊔ ο ⊔ (μ + 1))`, and `History`, `Linearizable`, `SeqConsistent` and `ObjOrderValid` are now in `Type ℓ`.
 
 ### `Transition.LTS`
 
@@ -179,7 +180,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `ForwardSim.map_act` | Removed | Return the matching actions of the second system from `sim_step`. |
 | `ForwardSim.sim_step` | Changed | Return the list of actions first, and before the relation a proof that they show what the step shows. |
 | `forward_sim_exec` | Changed | It returns the list of actions first, and before the relation a proof that both executions show the same. |
-| `forward_sim_trace` | Changed | It takes and gives an `ObsTrace`, not a `Trace`. From `t : Trace M₁ xs`, `(xs, t, refl)` is an `ObsTrace` of `observe obs₁ xs`. Where `obs₁` is `some` and you want the trace `xs` itself, give `filter_map-some xs`, from `std.List`, in place of `refl`. |
+| `forward_sim_trace` | Changed | It takes and gives an `ObsTrace`, not a `Trace`. For `t : Trace M₁ xs`, give `(xs, t, refl)`, which shows `observe obs₁ xs`; where `obs₁` is `some`, `(xs, t, filter_map-some xs)` (from `std.List`) shows `xs` itself. Where `obs₂` is `some`, a result `r` gives back a `Trace M₂`: `subst (Trace M₂) (sym (filter_map-some r.0) ∙ r.2) r.1`. |
 | `RefinementMap` | Changed | Give the map of actions, `act`, after the two systems, and a proof `act_inj` that it is injective. |
 | `RefinementMap.map_act` | Removed | Give `act`. If the map erases or merges actions, use `StutterRefinement`; if it makes several actions of one, use `ForwardSim`. |
 | `RefinementMap.ref_step` | Changed | Give one step labeled `act a`, not an execution. |
@@ -187,7 +188,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `StutterRefinement` | Changed | Give the projection, `project`, after the two systems. |
 | `StutterRefinement.project` | Removed | It is a parameter of the type. |
 | `stutter_to_refinement` | `stutter_to_sim` | It gives the simulation itself: drop `refinement_to_sim` around it. |
-| `stutter_act` | Removed | For one action, `stutter_act project a` is now `observe project [ a ]`. It computes under a line `unfolding filter_map` (from `std.List`). `observe project xs` projects a whole list. |
+| `stutter_act` | Removed | Write `observe project [ a ]` for one action, and `observe project xs` for a list. Where `project a` is `none` or `some b`, it computes under a line `unfolding filter_map` (from `std.List`). Where `project a` is unknown, the old proof by `refl` is refused: split on `project a` first. |
 | `sim_id` | Changed | Give the observation after the system. |
 | `sim_comp` | Changed | Call it as before. Both simulations must observe the middle system in the same way. |
 
