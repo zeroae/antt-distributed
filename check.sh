@@ -3,9 +3,14 @@ set -euo pipefail
 
 ANTT="${ANTT_BIN:-npx -y @zeroae/antt}"
 
-# Checks the project in the current folder. The checker exits 0 on a warning (an unused import, a
-# pattern name that is no constructor) and on an axiom that the project file allows, so both fail
-# here: `<file>:<line>:<col>: warning: …` or `antt: warning: …`, and `antt-project.json: axiom: …`.
+# Prints each line of $1, what the checker said, that reports a warning (an unused import, a pattern
+# name that is no constructor) or an axiom, and fails when there is none. The checker's exit status
+# says nothing of either: `<file>:<line>:<col>: warning: …`, `antt: warning: …`, `<file>: axiom: …`.
+warnings_and_axioms() {
+  grep -E '^([^ ].*:[0-9]+:[0-9]+|antt): warning: |^[^ ].*: axiom: ' <<<"$1"
+}
+
+# Checks the project in the current folder, and fails on a warning or an axiom too.
 check_project() {
   local out status=0
   out="$($ANTT check --no-cache src 2>&1)" || status=$?
@@ -13,12 +18,8 @@ check_project() {
   if [ "$status" -ne 0 ]; then
     return "$status"
   fi
-  if grep -Eq '^([^ ].*:[0-9]+:[0-9]+|antt): warning: ' <<<"$out"; then
-    echo "FAIL: the checker admitted $PWD/src with a warning" >&2
-    return 1
-  fi
-  if grep -Eq '^antt-project\.json: (axiom: |.* rests on [1-9][0-9]* axiom)' <<<"$out"; then
-    echo "FAIL: the checker admitted $PWD/src with an axiom" >&2
+  if warnings_and_axioms "$out" >&2; then
+    echo "FAIL: the checker admitted $PWD/src with the warnings or axioms above" >&2
     return 1
   fi
 }
@@ -34,7 +35,8 @@ echo "=== 3. Verifying negative controls are refused ==="
 # the one the control's first line names (`-- expect: reject [<Kind>] <declaration>`, the form of
 # AnTT's own should-fail fixtures), and its verdict line counts nothing else as wrong. Any other
 # failure (a parse error, a missing or failing import, an error, a hole or an undetermined implicit
-# in another declaration, a bad mount, a limit) is a broken control, not a refusal.
+# in another declaration, a bad mount, a limit) is a broken control, not a refusal. So is a warning
+# or an axiom.
 shopt -s nullglob
 controls=(negative-control/src/False*.antt)
 shopt -u nullglob
@@ -64,7 +66,11 @@ for f in "${controls[@]}"; do
     echo "$out" >&2
     exit 1
   fi
-  # The checker's errors and warnings: every line `<file>:<line>:<col>: …` that is not a note.
+  if warnings_and_axioms "$out" >&2; then
+    echo "FAIL: $f was refused, but with the warnings or axioms above" >&2
+    exit 1
+  fi
+  # The checker's errors: every line `<file>:<line>:<col>: …` that is not a note.
   # Most read `<Kind>: …`; some have no kind word (`unsolved ?0 in …`, `goal ?h in …`).
   errors="$(awk -F': ' '/^[^ ].*:[0-9]+:[0-9]+: / && $2 != "note"' <<<"$out")"
   # An error is the expected one when it is in the control's own file, its kind is <Kind>, and it
