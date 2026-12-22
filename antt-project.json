@@ -2,8 +2,7 @@
   "name": "distributed",
   "mounts": {
     "std": ".antt/lib",
-    "native": ".antt/lib/native",
-    "solver": ".antt/lib/solver"
+    "native": ".antt/lib/native"
   },
   "native-extensions": ["nat"]
 }

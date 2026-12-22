@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Example 2: Fenced, deduplicated, conserved resource accounting.
--- Demonstrates composing `Network.Crash`, `Algebra.Idempotency`, and `Algebra.PCM`.
+-- Instantiates `Network.Crash`, `Algebra.Idempotency`, and `Algebra.PCM`, as three separate lemmas
+-- (no single execution joins them).
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Algebra.Idempotency use
     DedupAct, DedupLTS, DedupState, count_effects, dedup_at_most_once

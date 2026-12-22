@@ -1,15 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Axiomatic consistency and transactional isolation hierarchy:
---   Strict Serializability ⇒ Serializability ⇒ Snapshot Isolation ⇒ Causal Consistency
---   ⇒ (Read-Your-Writes ∧ Monotonic Reads) ⇒ Eventual Consistency.
+--   Strict Serializability ⇒ Serializability ⇒ Snapshot Isolation ⇒ Causal Consistency,
+--   and from Causal Consistency each of Read-Your-Writes, Monotonic Reads and Eventual Consistency.
+--   (Read-Your-Writes ∧ Monotonic Reads does not imply Eventual Consistency.)
 -- Follows Burckhardt (2014) "Principles of Eventual Consistency" and
 -- Cerone, Bernardi & Gotsman (CONCUR 2015) "A Framework for Transactional Consistency Models with Atomic Visibility".
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 
+-- An abstract execution carries relations only: no operations, read values or return values. Each
+-- model below is therefore a constraint on the relations, not on what a client observes.
 -- An abstract execution over transactions/operations `Txn` equipped with:
 --   `so` (session order), `vis` (visibility), `ar` (arbitration — a strict total order),
---   `rt` (real-time precedence), and `conflict` (symmetric write-write conflict predicate).
+--   `rt` (real-time precedence), and `conflict` (write-write conflict predicate; nothing here
+--   requires it to be symmetric).
 pub record AbstractExec {ℓ} : Type (ℓ + 1) where
   pub Txn : Type ℓ
   pub so : Txn → Txn → Type ℓ
@@ -26,8 +30,9 @@ pub record AbstractExec {ℓ} : Type (ℓ + 1) where
   -- Conflicts hold only between distinct transactions.
   pub conflict_neq : (a b : Txn) → conflict a b → a ≢ b
 
--- 1. Eventual Consistency (Burckhardt 2014): visibility respects arbitration (`vis ⊆ ar`),
---    ensuring acyclicity and global convergence to arbitration order.
+-- 1. `Eventual`: visibility respects arbitration (`vis ⊆ ar`), which makes `vis` acyclic. This is
+--    one axiom of Burckhardt's (2014) eventual consistency, not the whole: nothing here says that
+--    every write becomes visible or that replicas converge.
 abbrev pub Eventual {ℓ} : AbstractExec {ℓ} → Type ℓ
 Eventual E = (a b : E.Txn) → E.vis a b → E.ar a b
 
@@ -76,7 +81,7 @@ pub record StrictSerializable {ℓ} (E : AbstractExec {ℓ}) : Type ℓ where
   pub total_vis : (a b : E.Txn) → E.ar a b → E.vis a b
   pub rt_in_ar : (a b : E.Txn) → E.rt a b → E.ar a b
 
--- ---- Complete Implication Hierarchy ----
+-- ---- Implication Hierarchy ----
 
 -- Strict Serializability ⇒ Serializability.
 pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
@@ -106,7 +111,7 @@ si_implies_causal si = record {
   vis_trans = λ a b c hab hbc. si.prefix a b c (si.eventual a b hab) hbc;
 }
 
--- Causal Consistency ⇒ Read-Your-Writes.
+-- Causal Consistency ⇒ Read-Your-Writes (a field of `Causal`).
 pub causal_implies_ryw {ℓ} : {E : AbstractExec {ℓ}} → Causal E → ReadYourWrites E
 causal_implies_ryw c = c.ryw
 
@@ -114,7 +119,7 @@ causal_implies_ryw c = c.ryw
 pub causal_implies_mr {ℓ} : {E : AbstractExec {ℓ}} → Causal E → MonotonicReads E
 causal_implies_mr c a b d hab hso = c.vis_trans a b d hab (c.ryw b d hso)
 
--- Causal Consistency ⇒ Eventual Consistency.
+-- Causal Consistency ⇒ `Eventual` (a field of `Causal`).
 pub causal_implies_eventual {ℓ} : {E : AbstractExec {ℓ}} → Causal E → Eventual E
 causal_implies_eventual c = c.eventual
 

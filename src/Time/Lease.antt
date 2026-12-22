@@ -8,6 +8,7 @@ from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
 -- A granted lease specifies an owner ID, physical start time, and physical expiry deadline `[start, expiry)`.
+-- `non_empty` is `start ≤ expiry`, which admits the empty lease `[t, t)`.
 pub record Lease : Type 0 where
   pub owner : ℕ
   pub start : ℕ
@@ -15,7 +16,7 @@ pub record Lease : Type 0 where
   pub non_empty : start ≤ expiry
 
 -- Guard condition for an owner to act locally under its lease: its conservative upper clock bound
--- must still be strictly below the lease expiry.
+-- must still be strictly below the lease expiry. It does not check the lease's start.
 abbrev pub LeaseGuard : Lease → Calibration → ℕ → Type 0
 LeaseGuard l cal age = upper cal age < l.expiry
 

@@ -7,7 +7,8 @@ from distributed.Consistency.History use OpEvent, RealTimeBefore, SeqSpec
 from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Path use refl, subst, sym, ◌≡◌
 
--- A concurrent history over event index type `I`, targeting objects in `Obj`.
+-- A concurrent history over event index type `I`, targeting objects in `Obj`. `I` may be infinite.
+-- `prog_ord` is supplied by the history and is not derived from `proc`: a history may leave it empty.
 pub record History {ℓ} (I Obj Op Resp : Type ℓ) : Type (ℓ + 1) where
   pub ev : I → OpEvent Obj Op Resp
   -- Single-process program order respects real-time precedence (a process waits for each response
@@ -25,6 +26,8 @@ pub record StrictTotalOrder {ℓ κ} (I : Type ℓ) (R : I → I → Type κ) : 
 -- there exists a state assignment `pre`/`post` per event on `x` matching `spec` where
 -- every immediate predecessor's post-state chains into the successor's pre-state, and
 -- any event with no predecessor starts at `spec.init`.
+-- Over an order with no first event and no adjacent pairs to break the chain (an infinite descending
+-- one, say) these conditions do not pin the states to `spec.init`, and responses nobody produced pass.
 pub record ObjOrderValid {ℓ κ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) (ord : I → I → Type κ) : Type (ℓ ⊔ κ) where
   pub pre : I → spec.State
@@ -59,7 +62,7 @@ obj_order_valid_congr eqv v = record {
         λ k hk o1 o1'. mid2 k hk ((eqv i k hi hk).0 o1) ((eqv k j hk hj).0 o1');
 }
 
--- Sequential Consistency (Lamport 1979): there exists a global strict total order `ord` extending
+-- Sequential Consistency (after Lamport 1979): there exists a global strict total order `ord` extending
 -- program order `prog_ord` such that every object's restricted order is sequentially legal.
 pub record SeqConsistent {ℓ κ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
     (specs : Obj → SeqSpec Op Resp) : Type ((ℓ ⊔ κ) + 1) where
@@ -103,6 +106,8 @@ linearizable_implies_sc {H = H} L = record {
 
 -- Per-object linearizability witness for a single object `x`: linearization instants inside each
 -- event's interval, distinct for distinct events on `x`, and sequentially legal under `pt i < pt j`.
+-- `pt_distinct` is stronger than linearizability of `x`: operations that must share an instant
+-- (two with the same one-instant interval, say) have no such witness.
 pub record ObjLinearizable {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) : Type ℓ where
   pub pt : I → ℕ
@@ -110,8 +115,8 @@ pub record ObjLinearizable {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj O
   pub pt_distinct : (i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → i ≢ j → pt i ≢ pt j
   pub valid : ObjOrderValid {ℓ, 0} H x spec λ i j. pt i < pt j
 
--- Theorem 2 (Herlihy & Wing 1990 — Locality / Composability Theorem):
--- If every individual object `x` in a multi-object history `H` is independently linearizable
+-- Theorem 2 (after Herlihy & Wing 1990 — Locality / Composability):
+-- If every individual object `x` in a multi-object history `H` has an `ObjLinearizable` witness
 -- (with injective object numbering `oid : Obj → ℕ`), then the entire multi-object history `H` is linearizable.
 pub linearizability_local {ℓ} :
     {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)

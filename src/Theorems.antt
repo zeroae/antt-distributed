@@ -3,6 +3,9 @@
 -- Master theorem catalogue for `antt-distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
 -- every headline theorem across all six layers, with its exact statement and proof name.
+-- The names follow the literature; where a statement is narrower than the theorem it is named
+-- after, its comment says so, and the README section "What the theorems say, and what they do
+-- not" gives the detail.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupLTS, DedupState, count_effects
@@ -69,7 +72,8 @@ pub invariant_sound {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → P s
 invariant_sound = LTS.invariant_sound
 
--- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995).
+-- Forward simulation implies trace inclusion under the simulation's own action map `S.map_act`
+-- (after Lynch & Vaandrager 1995). The map is free, so this says nothing about observable traces.
 pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
     {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
     {xs : List M₁.Action}
@@ -77,7 +81,8 @@ pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
     → Trace M₂ (flat_map S.map_act xs)
 forward_sim_trace = Simulation.forward_sim_trace
 
--- Lynch-Tuttle Trace Pasting Theorem for parallel composition of compatible I/O automata (1987).
+-- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
+-- action sequence, internal actions included; external traces and `Compatible` play no part.
 pub ioa_trace_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
     {sA tA : A.State} {sB tB : B.State}
@@ -103,7 +108,8 @@ pub leads_to_trans {ℓ μ ν ξ} :
 leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ} =
     Temporal.leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ}
 
--- Constructive WF1 (contrapositive weak-fairness refutation, zero axioms).
+-- Constructive WF1 (contrapositive weak-fairness refutation, zero axioms). `En` and `Taken` are
+-- state predicates, not actions of a transition system.
 pub wf_refutes_forever {ℓ μ ν ξ} :
     {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
     → WeakFairness En Taken σ
@@ -115,7 +121,9 @@ wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
 
 -- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
 
--- Verdi / Lynch network hierarchy: FIFO refines adversarial async (loss + duplication + reordering).
+-- Verdi / Lynch network hierarchy: a forward simulation from FIFO to adversarial async (loss +
+-- duplication + reordering). Its action map is the identity but is not visible here, and a
+-- `ForwardSim` in the reverse direction exists too (with another map).
 pub fifo_refines_async {ℓ} :
     (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M)
 fifo_refines_async = Channel.fifo_refines_async
@@ -138,7 +146,8 @@ pub stale_token_excluded {ℓ} :
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
 
--- Timeout ambiguity (Halpern & Moses 1990): no client oracle distinguishes committed vs dropped RPCs.
+-- Timeout ambiguity (the lost-reply case of Gray 1978): no client oracle distinguishes committed
+-- from dropped RPCs.
 pub no_client_commit_oracle {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op Resp) (s : S) (op : Op)
     → spec.guard s op
     → (classify : ClientObs Resp → Bool)
@@ -155,7 +164,8 @@ pub lamport_clock_theorem {ℓ} :
     {S : EventSystem {ℓ}} {C : S.Event → ℕ} → LocalClockRules S C → ClockCondition S C
 lamport_clock_theorem = HappensBefore.lamport_clock_theorem
 
--- Fidge-Mattern Isomorphism Theorem (1988/1989): `a ≺ b ↔ V(a) < V(b)`.
+-- Fidge-Mattern characterization (1988/1989): `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
+-- `VectorClockRules`. The rules assume the converse direction (`vc_past_complete`).
 pub fidge_mattern_iff {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
     → VectorClockRules S proc V
     → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
@@ -166,7 +176,8 @@ pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound = BoundedClock.truetime_order_sound
 
--- Sharp two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`.
+-- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂` (an upper bound, not
+-- shown tight; the fourth hypothesis is not needed).
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
@@ -195,14 +206,16 @@ bounded_idempotency_protected = Lease.bounded_idempotency_protected
 
 -- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
 
--- Linearizability implies Sequential Consistency (Herlihy & Wing 1990).
+-- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both definitions admit
+-- an infinite index with no first event, over which they accept histories no register produces.
 pub linearizable_implies_sc {ℓ κ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
     → Linearizable {ℓ, κ} H specs
     → SeqConsistent {ℓ, κ} H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Herlihy-Wing Locality / Composability Theorem (1990): per-object linearizability composes globally.
+-- Locality (after Herlihy & Wing 1990): per-object witnesses with distinct linearization points
+-- (`ObjLinearizable`) compose globally. Some linearizable one-object histories have no such witness.
 pub linearizability_local {ℓ} :
     {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
     (oid : Obj → ℕ)
@@ -211,7 +224,9 @@ pub linearizability_local {ℓ} :
     → Linearizable {ℓ, 0} H specs
 linearizability_local = Linearizability.linearizability_local
 
--- Axiomatic Isolation Hierarchy (Burckhardt 2014; Cerone-Bernardi-Gotsman 2015).
+-- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
+-- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
+-- values; `Eventual` is `vis ⊆ ar` alone, and the last two results are field projections.
 pub strict_ser_implies_ser {ℓ} : {E : AbstractExec {ℓ}} → StrictSerializable E → Serializable E
 strict_ser_implies_ser = Axiomatic.strict_ser_implies_ser
 
@@ -232,7 +247,8 @@ causal_implies_eventual = Axiomatic.causal_implies_eventual
 
 -- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
 
--- Strong Eventual Consistency (SEC) Convergence Theorem for CvRDTs (Shapiro et al. 2011).
+-- Join convergence, the algebraic core of Strong Eventual Consistency (Shapiro et al. 2011): lists
+-- with the same elements have the same join. Not stated about executions of `CvRdtLTS`.
 pub sec_convergence {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
     → SubBag xs ys
     → SubBag ys xs
@@ -278,14 +294,17 @@ rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- ---- Layer 6: Classical Impossibilities & Lower Bounds ----
 
--- CAP Theorem (Gilbert & Lynch 2002): Availability + Partition tolerance refutes Linearizability.
+-- The two-history core of the CAP argument (after Gilbert & Lynch 2002): a read that returns the
+-- same value alone and after a completed `write 1` is not linearizable in both histories. `P` is
+-- two numbers and an assumed equality; nodes, messages, partitions and availability are not modelled.
 pub cap_impossibility : (P : PartitionedAvailableProtocol)
     → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
     → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
     → ⊥
 cap_impossibility = Cap.cap_impossibility
 
--- No exact commit-time expiry check without an observable commit clock.
+-- No exact commit-time expiry check without an observable commit clock. The guard takes no time
+-- argument, so the hypothesis asks one Boolean to be both `true` and `false`.
 pub no_exact_expiry_without_clock {ℓ} :
     {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
     → t₁ < expiry
@@ -300,7 +319,9 @@ pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V)
     → ⊥
 lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
 
--- CALM Principle (Hellerstein / Ameloot et al. 2013): monotone predicates are coordination-free.
+-- The monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013): a monotone
+-- predicate that holds of the join of some updates holds of the join of any superset. Programs and
+-- coordination are not modelled.
 pub calm_monotone_coordination_free {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
     → MonotonePred L P
     → (xs global : List L.A) → SubBag xs global

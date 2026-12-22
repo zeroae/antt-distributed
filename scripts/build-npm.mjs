@@ -7,7 +7,7 @@
 // `@zeroae/antt` peerDependency in npm, yarn, bun, and pnpm) so the package stays 100% read-only
 // inside node_modules and works cleanly under both:
 //   Option 1: direct `"distributed": "node_modules/@zeroae/antt-distributed"` mount
-//   Option 2: launcher-linked `"distributed": ".antt/pkg/distributed"` mount
+//   Option 2 (proposed, docs/npm-packaging.md §3): `"distributed": ".antt/pkg/distributed"` mount
 
 import fs from "node:fs";
 import path from "node:path";

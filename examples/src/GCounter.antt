@@ -31,15 +31,15 @@ gcounter_spec = record {
   inflationary = λ v p. fun_ext λ i. grind (vc_tick_le p v i);
 }
 
--- Strong Eventual Consistency: any two replicas receiving the same G-Counter updates in any
--- order and with any duplication converge to the exact same counter vector.
+-- Join convergence: two lists holding the same G-Counter states, in any order and with any
+-- duplication, fold to the same counter vector.
 pub gcounter_sec_convergence : (xs ys : List VC)
     → SubBag xs ys
     → SubBag ys xs
     → fold_join {L = GCounterLat} xs ≡ fold_join {L = GCounterLat} ys
 gcounter_sec_convergence xs ys sub1 sub2 = sec_convergence {L = GCounterLat} xs ys sub1 sub2
 
--- CALM coordination-free threshold: once replica `p`'s entry reaches at least `k` locally
+-- Monotone threshold: once replica `p`'s entry reaches at least `k` locally
 -- on a subset of updates `xs`, the global merged counter is guaranteed to be `≥ k` at `p`.
 pub gcounter_threshold_monotone : (p k : ℕ) → MonotonePred GCounterLat λ v. k ≤ v p
 gcounter_threshold_monotone p k x y hxy hkx =

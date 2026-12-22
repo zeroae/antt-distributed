@@ -3,7 +3,7 @@
 This document specifies how third-party AnTT libraries (such as `@zeroae/antt-distributed` or `@zeroae/antt-aws`) are packaged for npm so they work both:
 
 1. **Today (Option 1 — zero launcher changes):** directly mounted out of `node_modules/` with zero writes inside `node_modules/` (safe on npm, yarn, bun, pnpm, and Nix).
-2. **With launcher discovery (Option 2 — `.antt/pkg/<name>`):** automatically discovered by `@zeroae/antt`'s launcher (`bin/antt.js`) and symlinked into each project's gitignored `.antt/pkg/<name>`, giving portable, conda-like mounts without mutating `node_modules/@zeroae/antt/lib/`.
+2. **With launcher discovery (Option 2 — `.antt/pkg/<name>`, proposed):** automatically discovered by `@zeroae/antt`'s launcher (`bin/antt.js`) and symlinked into each project's gitignored `.antt/pkg/<name>`, giving portable, conda-like mounts without mutating `node_modules/@zeroae/antt/lib/`. No released launcher does this yet: `@zeroae/antt@0.0.261222` links `.antt/lib` only, and a project that mounts `.antt/pkg/<name>` fails there with `cannot mount`. §3 is the extension that would make it work.
 
 ---
 
@@ -17,7 +17,7 @@ An npm package publishing one or more AnTT libraries declares:
 ```json
 {
   "name": "@zeroae/antt-distributed",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "peerDependencies": {
     "@zeroae/antt": ">=0.0.261222"
   },
@@ -33,7 +33,7 @@ An npm package publishing one or more AnTT libraries declares:
 
 - `antt.format`: schema version (`1`).
 - `antt.libraries`: map from public library name (`distributed`) to its folder relative to the npm package root (`.` for single-library packages, or subfolders like `"dynamodb": "dynamodb"` for multi-library bundles such as `@zeroae/antt-aws`).
-- Each library folder contains a valid `antt-project.json` and `src/` whose `std` / `native` / `solver` mounts point at the sibling `@zeroae/antt` package (`../antt/lib`, `../antt/lib/native`, `../antt/lib/solver`; or `../../@zeroae/antt/lib` for unscoped packages).
+- Each library folder contains a valid `antt-project.json` and `src/` whose `std` / `native` / `solver` mounts point at the sibling `@zeroae/antt` package. The path is relative to the library folder: `../antt/lib`, `../antt/lib/native`, `../antt/lib/solver` for a library at the root of an `@zeroae/…` package; `../@zeroae/antt/lib` for one at the root of an unscoped package; `../../@zeroae/antt/lib` for one at the root of a package in another scope (`@acme/…`); and one more `../` for each folder level a library sits below its package root (`../../antt/lib` for `"dynamodb": "dynamodb"` in `@zeroae/antt-aws`). `scripts/build-npm.mjs` writes the first form only.
   - Because no mount inside the published package uses `.antt/lib`, `@zeroae/antt` **never writes into `node_modules/`**, preserving read-only pnpm/Nix stores.
   - Because AnTT identifies libraries by canonical filesystem path (`docs/packaging.md` §2.2), `../antt/lib` and a consumer's `.antt/lib -> node_modules/@zeroae/antt/lib` resolve to the exact same library with no duplicate-name conflict.
 
@@ -63,7 +63,7 @@ npm install --save-dev @zeroae/antt @zeroae/antt-distributed
 }
 ```
 
-### Mode 2 — Portable `.antt/pkg/<name>` mount (with launcher discovery)
+### Mode 2 — Portable `.antt/pkg/<name>` mount (proposed: needs the launcher discovery of §3)
 
 ```json
 {
@@ -77,7 +77,7 @@ npm install --save-dev @zeroae/antt @zeroae/antt-distributed
 }
 ```
 
-Every `antt` command (`antt check`, `antt lsp`, `antt mcp`, `antt init`) keeps `.antt/lib` and `.antt/pkg/<name>` linked atomically and gitignored.
+With the extension of §3, the launcher would make the `.antt/pkg/<name>` links, atomically and gitignored, in `linkProject()`: the step that links a project's `.antt/lib` before each command the launcher passes to the checker (`antt check`, `antt lsp`, …) and inside `antt mcp`. `antt init` does not go through that step. Until then `npm run test:npm` checks this mode with a link the test makes itself.
 
 ---
 
@@ -89,7 +89,7 @@ Add `.antt/pkg/<name>` discovery beside `makeLink()` / `linkProject()` in `zeroa
 const PKG_PREFIX = ".antt/pkg/";
 
 // Discover npm packages exposing `package.json#antt.libraries` by walking node_modules upward
-// from `projectDir` (nearest wins) and optional colon/semicolon-separated `ANTT_PKG_PATH`.
+// from `projectDir` (nearest wins).
 function discoverPackages(projectDir) {
   const found = new Map(); // libName -> absolute target dir
   const scanNodeModules = (nmDir) => {

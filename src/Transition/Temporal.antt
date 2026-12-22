@@ -111,12 +111,14 @@ leads_to_trans {P = P} {Q = Q} {R = R} {σ = σ} pq qr n pn =
     let q_at : LiftPred Q (suffix (n + eq.0) σ) = subst Q (ap σ omega) eq.1 in
     let er = qr (n + eq.0) q_at in (eq.0 + er.0, subst R (ap σ omega) er.1)
 
--- Weak fairness (Lamport TLA): if `En` holds eventually always, `Taken` occurs infinitely often.
+-- Weak fairness (after Lamport TLA): if `En` holds eventually always, `Taken` holds infinitely often.
+-- Both are predicates on states; nothing ties `Taken` to an action of a transition system.
 abbrev pub WeakFairness {ℓ μ ν} :
     {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
 WeakFairness En Taken σ = EventuallyAlways (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
 
--- Strong fairness (Lamport TLA): if `En` holds infinitely often, `Taken` occurs infinitely often.
+-- Strong fairness (after Lamport TLA): if `En` holds infinitely often, `Taken` holds infinitely
+-- often. Both are predicates on states, as in `WeakFairness`.
 abbrev pub StrongFairness {ℓ μ ν} :
     {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
 StrongFairness En Taken σ = InfinitelyOften (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
@@ -149,7 +151,8 @@ wf_refutes_forever {P = P} {En = En} {Taken = Taken} {σ = σ} wf p_en taken_abs
 
 -- Constructive Floyd / Manna-Pnueli well-founded progress theorem:
 -- If every state in `P` either already satisfies `Q` or steps to a state in `P ⊎ Q` with strictly smaller `ℕ` rank,
--- then `P ↝ Q` holds constructively with an explicit step bound `≤ rank (σ n)`.
+-- then `P ↝ Q` holds constructively. The witness is at most `rank (σ n) + 1` steps ahead; the
+-- statement does not expose that bound.
 pub leads_to_variant {ℓ μ ν} :
     {S : Type ℓ} {P : S → Type μ} {Q : S → Type ν} (rank : S → ℕ) {σ : Behavior S}
     → ((n : ℕ)

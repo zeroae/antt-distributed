@@ -117,7 +117,7 @@ Conserved e = e.reserve + sum_list e.shares + e.held + e.spent ≡ e.limit
 pub conserved_within_limit : (e : EscrowState) → Conserved e → e.held + e.spent ≤ e.limit
 conserved_within_limit e c = omega c
 
--- Replace share at index `i` in `shares` with a new value `v` (returning old value alongside).
+-- Replace share at index `i` in `shares` with a new value `v` (an index past the end changes nothing).
 unfoldable pub set_share : ℕ → ℕ → List ℕ → List ℕ
 set_share _ _ [] = []
 set_share zero v (_ ∷ xs) = v ∷ xs
