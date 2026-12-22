@@ -15,3 +15,15 @@ _Avoid_: Core, base library
 **Classical library**:
 The library that builds on the **Main library** and accepts excluded middle. It holds each **Original theorem** that needs excluded middle.
 _Avoid_: Classical extension, liveness extension
+
+**Run**:
+An infinite sequence of states of a transition system that starts in an initial state, where each step is an action or a **Pause**. It is finite when it only pauses from some position on.
+_Avoid_: Execution, behavior, stuttering run
+
+**Pause**:
+A step of a **Run** in which nothing acts and the state stays the same. An action that leaves the state unchanged is not a pause.
+_Avoid_: Stutter, idle step
+
+**Unpaused run**:
+A **Run** with no **Pause** before its last action, which is the form of run that the papers use.
+_Avoid_: Compact run, paper run
