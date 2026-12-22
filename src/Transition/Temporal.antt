@@ -62,8 +62,8 @@ pub lift_always {ℓ μ} :
     {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → ((n : ℕ) → P (σ n)) → Always (LiftPred P) σ
 lift_always {P = P} {σ = σ} h n = subst P (ap σ omega) (h n)
 
--- `Always` for a lifted state predicate is pointwise `∀ n, P (σ n)`. `P` and `σ` are explicit: no
--- use can infer them.
+-- `Always` for a lifted state predicate is pointwise `∀ n, P (σ n)`. `P` and `σ` are explicit,
+-- since a direct call does not determine `P`.
 pub always_lift_iff {ℓ μ} :
     {S : Type ℓ} (P : S → Type μ) (σ : Behavior S) → Always (LiftPred P) σ ↔ ((n : ℕ) → P (σ n))
 always_lift_iff P σ = (λ h n. subst P (ap σ omega) (h n), lift_always {P = P} {σ = σ})

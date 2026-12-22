@@ -4,8 +4,9 @@ set -euo pipefail
 ANTT="${ANTT_BIN:-npx -y @zeroae/antt}"
 
 # Prints each line of $1, what the checker said, that reports a warning (an unused import, a pattern
-# name that is no constructor) or an axiom, and fails when there is none. The checker's exit status
-# says nothing of either: `<file>:<line>:<col>: warning: …`, `antt: warning: …`, `<file>: axiom: …`.
+# name that is no constructor) or an axiom, and fails when there is none. The checker exits 0
+# on a warning, and on an axiom that the project file allows. The lines are `<file>:<line>:<col>:
+# warning: …`, `antt: warning: …` and `<file>: axiom: …`.
 warnings_and_axioms() {
   grep -E '^([^ ].*:[0-9]+:[0-9]+|antt): warning: |^[^ ].*: axiom: ' <<<"$1"
 }
@@ -35,8 +36,8 @@ echo "=== 3. Verifying negative controls are refused ==="
 # the one the control's first line names (`-- expect: reject [<Kind>] <declaration>`, the form of
 # AnTT's own should-fail fixtures), and its verdict line counts nothing else as wrong. Any other
 # failure (a parse error, a missing or failing import, an error, a hole or an undetermined implicit
-# in another declaration, a bad mount, a limit) is a broken control, not a refusal. So is a warning
-# or an axiom.
+# in another declaration, a bad mount, a limit) is a broken control, not a refusal. So is a warning,
+# or an axiom that an admitted declaration rests on.
 shopt -s nullglob
 controls=(negative-control/src/False*.antt)
 shopt -u nullglob

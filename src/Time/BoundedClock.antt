@@ -20,8 +20,8 @@ Contains iv t = (iv.lo ≤ t) × (t ≤ iv.hi)
 abbrev pub StrictlyBefore : Interval → Interval → Type 0
 StrictlyBefore a b = a.hi < b.lo
 
--- TrueTime External Consistency Lemma: if `[a.lo, a.hi]` strictly precedes `[b.lo, b.hi]`,
--- then any physical instants inside them are strictly ordered (`t₁ < t₂`).
+-- TrueTime interval ordering, the clock step of external consistency: if `[a.lo, a.hi]` strictly
+-- precedes `[b.lo, b.hi]`, then any physical instants inside them are strictly ordered (`t₁ < t₂`).
 pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound a b c1 c2 sb = omega (c1.1, c2.0, sb)
