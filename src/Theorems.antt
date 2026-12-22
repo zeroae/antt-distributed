@@ -43,7 +43,7 @@ use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
 from distributed.Time.BoundedClock use
-    Calibration, Contains, Interval, StrictlyBefore, ValidSample, display, lower, radius, upper
+    Calibration, Contains, Interval, StrictlyBefore, ValidSample, lower, radius, upper
 use distributed.Time.HappensBefore
 from distributed.Time.HappensBefore use
     ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
@@ -234,13 +234,12 @@ pub truetime_order_sound :
 truetime_order_sound = BoundedClock.truetime_order_sound
 
 -- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`. The bound is tight:
--- `BoundedClock.certified_width_bound_attained` meets it with equality. The fourth hypothesis is
--- not needed.
+-- `BoundedClock.certified_width_bound_attained` meets it with equality. The inequality also holds
+-- when the submit display underflows and when the times are reversed. Reversed times have no
+-- certified interval, so there `U₂ - L₁` is not the width of one.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
-    → t_sub ≤ t_obs
-    → radius cal₁ a₁ ≤ display cal₁ a₁
     → upper cal₂ a₂ - lower cal₁ a₁ ≤ (t_obs - t_sub) + 2 * radius cal₁ a₁ + 2 * radius cal₂ a₂
 certified_width_bound = BoundedClock.certified_width_bound
 

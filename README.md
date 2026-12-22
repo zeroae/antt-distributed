@@ -84,7 +84,7 @@ from distributed.Consistency.Axiomatic use
 from distributed.Transition.IOA use Compatible, IOA, compose, compose_exec_pasting
 ```
 
-To move a project from 0.1, see [Upgrading from 0.1](#upgrading-from-01).
+To move a project from 0.2, see [Upgrading from 0.2](#upgrading-from-02). To move one from 0.1, follow [Upgrading from 0.1](#upgrading-from-01) first, and then the 0.2 section.
 
 ## Module inventory
 
@@ -148,13 +148,31 @@ Every theorem here is checked. What is listed is the distance that remains betwe
 - **Fairness** ([#6](https://github.com/zeroae/antt-distributed/issues/6)). `StateWeakFairness` and `StateStrongFairness` are conditions on two state predicates. Nothing ties them to an `LTS` or says that an action occurred.
 - **Locality** ([#7](https://github.com/zeroae/antt-distributed/issues/7)). `locality_with_distinct_points` asks for distinct linearization points for distinct operations on one object, and for distinct object numbers below a bound. Operations on one object that must share an instant have no such witness, so the theorem covers fewer histories than Herlihy and Wing's. The converse is not stated.
 - **Convergence and monotonicity** ([#8](https://github.com/zeroae/antt-distributed/issues/8)). `fold_join_same_elements` and `monotone_pred_holds_of_larger_fold` are facts about folds of lists. They are not stated about executions of `cvrdt_lts`, and there is no model of a distributed program or of coordination.
-- **Width bound** ([#9](https://github.com/zeroae/antt-distributed/issues/9)). `certified_width_bound` has a hypothesis that it does not need: `radius cal₁ a₁ ≤ display cal₁ a₁`.
 - **Pending operations** ([#20](https://github.com/zeroae/antt-distributed/issues/20)). Every operation of a `History` has a response and a return time. An operation that was invoked and has not returned, because its process crashed or the history ends first, cannot be written down. Herlihy and Wing allow it: there, a history is linearizable when some of its pending operations can be given responses, the others dropped, and the completed history linearized. Here a write that never returned, but whose value a later read returns, must be given an invented response and return time, or left out.
 
 Two facts stand, and no issue changes them:
 
 - **Axiomatic models.** An `AbstractExec` has relations and no operations or return values, so each model is a constraint on the relations, not on what a client observes.
 - **Negative controls.** Each shows that the checker refuses one wrong proof of a false claim, not that the claim has no proof. The header of a control names the library theorem that refutes its claim, or says that there is none.
+
+## Upgrading from 0.2
+
+The version after 0.2.0 drops two hypotheses that the width bound does not need. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+
+### `Time.BoundedClock`
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `certified_width_bound` | Changed | Delete the last two arguments, the proofs of `t_sub ≤ t_obs` and `radius cal₁ a₁ ≤ display cal₁ a₁`. The conclusion is the same. The entry in `Theorems` changed in the same way. |
+| `certified_width_bound_attained` | Changed | The component `radius … ≤ display …` is gone, so the two equations each move up one place: `.3` is now `.2`, and `.4` is now `.3`. |
+
+### Examples
+
+These are in the repository, not in the npm package.
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `concrete_window_width` | Changed | Delete the third argument, the proof of `t_sub ≤ t_obs`. |
 
 ## Upgrading from 0.1
 
