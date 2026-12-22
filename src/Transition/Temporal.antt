@@ -5,7 +5,7 @@
 -- Follows Lamport (1994), "The Temporal Logic of Actions", and Manna & Pnueli (1995).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use InductiveInvariant, LTS
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use ap, subst, sym, ◌≡◌
 
 -- An infinite behavior is an infinite sequence of states indexed by natural-number steps.
@@ -46,7 +46,7 @@ pub suffix_shift {ℓ} :
     {S : Type ℓ} (k m : ℕ) (σ : Behavior S) (n : ℕ) → suffix m (suffix k σ) n ≡ suffix (k + m) σ n
 suffix_shift k m σ n = ap σ omega
 
--- Exact suffix equality via function extensionality (pointwise helper).
+-- The suffix from step 0 is the behavior itself, step by step.
 pub suffix_zero {ℓ} : {S : Type ℓ} (σ : Behavior S) (n : ℕ) → suffix 0 σ n ≡ σ n
 suffix_zero σ n = ap σ omega
 
@@ -57,14 +57,15 @@ pub always_imp {ℓ μ ν} : {S : Type ℓ} {P : Behavior S → Type μ} {Q : Be
     → Always Q σ
 always_imp f {σ = σ} h n = f (suffix n σ) (h n)
 
--- `Always` for a lifted state predicate is pointwise `∀ n, P (σ n)`.
-pub always_lift_iff {ℓ μ} :
-    {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → Always (LiftPred P) σ → (n : ℕ) → P (σ n)
-always_lift_iff {P = P} {σ = σ} h n = subst P (ap σ omega) (h n)
-
+-- A state predicate that holds at every step holds always.
 pub lift_always {ℓ μ} :
     {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → ((n : ℕ) → P (σ n)) → Always (LiftPred P) σ
 lift_always {P = P} {σ = σ} h n = subst P (ap σ omega) (h n)
+
+-- `Always` for a lifted state predicate is pointwise `∀ n, P (σ n)`.
+pub always_lift_iff {ℓ μ} :
+    {S : Type ℓ} {P : S → Type μ} {σ : Behavior S} → Always (LiftPred P) σ ↔ ((n : ℕ) → P (σ n))
+always_lift_iff {P = P} {σ = σ} = (λ h n. subst P (ap σ omega) (h n), lift_always {P = P} {σ = σ})
 
 -- Temporal induction for lifted state predicates.
 pub always_induction {ℓ μ} : {S : Type ℓ} {P : S → Type μ} {σ : Behavior S}
