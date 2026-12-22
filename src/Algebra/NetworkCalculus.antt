@@ -83,7 +83,8 @@ pub record BucketState : Type 0 where
   pub refilled : ℕ
   pub spent : ℕ
 
--- One refill-and-debit step of a discrete token bucket with clipping at `cap`.
+-- One refill-and-debit step of a discrete token bucket with clipping at `cap`. Subtraction stops
+-- at 0, so a `cost` above the available tokens is still booked whole in `spent`.
 abbrev pub bucket_step : BucketState → ℕ → ℕ → BucketState
 bucket_step s gain cost = record {
   cap = s.cap;

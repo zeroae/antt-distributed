@@ -1,7 +1,7 @@
 {
   "name": "@zeroae/antt-distributed",
-  "version": "0.1.0",
-  "description": "Foundational mathematics of distributed systems in AnTT (zero axioms): transition systems, I/O automata, channels, clocks, linearizability, axiomatic consistency, CRDTs, PCMs, network calculus, and CAP/CALM impossibilities.",
+  "version": "0.1.1",
+  "description": "Foundational mathematics of distributed systems in AnTT (zero axioms): transition systems, I/O automata, channels, clocks, linearizability, axiomatic consistency, CRDTs, PCMs, network calculus, and the cores of the CAP and CALM arguments.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

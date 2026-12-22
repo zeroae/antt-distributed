@@ -78,6 +78,8 @@ dedup_replay_noop seen (dedup_fresh not_seen) = absurd (not_seen seen)
 dedup_replay_noop seen (dedup_replay _) = refl
 
 -- Count how many times request `id` actually mutates the base state (`dedup_fresh`) in an execution.
+-- Shut: users cannot evaluate it on an execution; they have `dedup_at_most_once` and
+-- `dedup_zero_after_seen`.
 pub count_effects {ℓ} :
     {S Id Op : Type ℓ} {s0 : S} {apply : S → Op → S} {s t : DedupState S Id}
     {xs : List (DedupAct Id Op)} (id : Id)

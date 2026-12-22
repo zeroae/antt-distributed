@@ -7,7 +7,10 @@ from std.List use List, [], flat_map, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, subst, sym, ◌≡◌
 
--- Action-homomorphic forward simulation (covers renaming, stuttering/erasure, and multi-step refinement).
+-- Forward simulation with an action map of its own choosing (covers renaming, stuttering/erasure,
+-- and multi-step refinement). Because `map_act` is a free field, the type `ForwardSim M₁ M₂` alone
+-- does not relate the observable behaviour of the two systems: with `map_act = λ _. []`, any `M₁`
+-- simulates into any `M₂` that has an initial state.
 pub record ForwardSim {ℓ₁ κ₁ ℓ₂ κ₂ μ} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
     : Type ((ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂ ⊔ μ) + 1) where
   pub rel : M₁.State → M₂.State → Type μ
@@ -31,7 +34,8 @@ forward_sim_exec S r (step h rest) =
     let s1 = S.sim_step _ _ _ _ r h in
     let s2 = forward_sim_exec S s1.2 rest in (s2.0, exec_append s1.1 s2.1, s2.2)
 
--- Trace inclusion theorem (Lynch & Vaandrager 1995): every trace of `M₁` maps to a trace of `M₂`.
+-- Trace inclusion (after Lynch & Vaandrager 1995): every trace of `M₁` maps, under `S.map_act`, to
+-- a trace of `M₂`.
 pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ μ} :
     {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} (S : ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ} M₁ M₂)
     {xs : List M₁.Action}
@@ -82,7 +86,7 @@ refinement_to_sim R = record {
       (R.ref t₁, subst (λ x. Exec _ x (R.map_act a) (R.ref t₁)) eq (R.ref_step s₁ t₁ a h), refl);
 }
 
--- Identity forward simulation (reflexivity).
+-- Identity forward simulation (reflexivity). Shut: users cannot see that its action map is `λ a. [ a ]`.
 pub sim_id {ℓ κ} : (M : LTS {ℓ, κ}) → ForwardSim {ℓ, κ, ℓ, κ, ℓ} M M
 sim_id M = record {
   rel = λ s₁ s₂. s₁ ≡ s₂;
@@ -91,7 +95,7 @@ sim_id M = record {
   sim_step = λ s₁ t₁ a s₂ eq h. (t₁, subst (λ x. Exec M x [ a ] t₁) eq (exec_single h), refl);
 }
 
--- Composition of forward simulations (transitivity).
+-- Composition of forward simulations (transitivity). Shut: users cannot see its action map.
 pub sim_comp {ℓ₁ κ₁ ℓ₂ κ₂ ℓ₃ κ₃ μ₁ μ₂} : {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} {M₃ : LTS {ℓ₃, κ₃}}
     → ForwardSim {ℓ₁, κ₁, ℓ₂, κ₂, μ₁} M₁ M₂
     → ForwardSim {ℓ₂, κ₂, ℓ₃, κ₃, μ₂} M₂ M₃

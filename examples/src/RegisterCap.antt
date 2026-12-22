@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Example 4: Positive linearizability proof of an atomic register execution alongside CAP impossibility.
+-- Example 4: Positive linearizability proof of an atomic register execution alongside an instance of
+-- the two-history CAP argument.
 -- Demonstrates `Consistency.Linearizability` and `Impossibility.Cap`.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.Linearizability use
@@ -89,8 +90,8 @@ write_then_read_one_is_linearizable = record {
 pub write_then_read_one_is_sc : SeqConsistent {0, 0} (partitioned_history 1) λ _. AtomicRegSpec
 write_then_read_one_is_sc = linearizable_implies_sc write_then_read_one_is_linearizable
 
--- Negative check via CAP: a naive partitioned protocol returning its local value `0` on Node 2
--- satisfies solo-read linearizability, so it CANNOT linearize the partitioned write-then-read run.
+-- Negative check via the CAP argument: a read that returns `0` both alone and after a completed
+-- `write 1` cannot be linearizable in both histories.
 pub stale_local_read_refutes_linearizability :
     Linearizable {0, 0} (read_only_history 0) (λ _. AtomicRegSpec)
     → Linearizable {0, 0} (partitioned_history 0) (λ _. AtomicRegSpec)

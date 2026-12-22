@@ -19,7 +19,8 @@ pub data HappensBefore {ℓ} (S : EventSystem {ℓ}) : S.Event → S.Event → T
   hb_msg : {a b : S.Event} → S.msg_ord a b → HappensBefore S a b
   hb_trans : {a b c : S.Event} → HappensBefore S a b → HappensBefore S b c → HappensBefore S a c
 
--- Two events are concurrent (`a ∥ b`) when neither happens before the other.
+-- Two events are concurrent (`a ∥ b`) when neither happens before the other. The definition does
+-- not ask for `a ≢ b`: every event that does not precede itself is concurrent with itself.
 abbrev pub Concurrent {ℓ} : (S : EventSystem {ℓ}) → S.Event → S.Event → Type ℓ
 Concurrent S a b = ¬ HappensBefore S a b × ¬ HappensBefore S b a
 
@@ -57,7 +58,9 @@ pub hb_asymmetric {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
     → ¬ HappensBefore S b a
 hb_asymmetric cc h1 h2 = absurd (omega (cc _ _ h1, cc _ _ h2))
 
--- Lamport's total order (`⇒`): break clock ties using a process identifier `pid : Event → ℕ`.
+-- Lamport's order (`⇒`): break clock ties using a process identifier `pid : Event → ℕ`. It is a
+-- strict order. It is total only when `C` and `pid` together tell distinct events apart, which
+-- this module neither assumes nor proves.
 abbrev pub LamportTotal {ℓ} :
     {S : EventSystem {ℓ}} → (S.Event → ℕ) → (S.Event → ℕ) → S.Event → S.Event → Type 0
 LamportTotal C pid a b = (C a < C b) ⊎ ((C a ≡ C b) × (pid a < pid b))
@@ -78,7 +81,7 @@ lamport_total_trans C pid (inl lt1) (inr e2) = inl (omega (lt1, e2.0))
 lamport_total_trans C pid (inr e1) (inl lt2) = inl (omega (e1.0, lt2))
 lamport_total_trans C pid (inr e1) (inr e2) = inr (omega (e1.0, e2.0), omega (e1.1, e2.1))
 
--- Lamport's Total Order Extension Theorem: `LamportTotal C pid` strictly extends `HappensBefore`.
+-- Extension: `LamportTotal C pid` contains `HappensBefore`.
 pub lamport_total_extends_hb {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ} (pid : S.Event → ℕ)
     → ClockCondition S C
     → {a b : S.Event} → HappensBefore S a b

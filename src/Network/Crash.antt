@@ -99,6 +99,7 @@ pub data FencedStep {ℓ} {Val : Type ℓ}
   -- Authority issues a strictly fresher monotonic token.
   f_grant : {s : FencedState Val} → FencedStep s grant_token (record s { issued = suc s.issued })
   -- Any process holding a previously issued token (`tok ≤ s.issued`) may submit a write packet.
+  -- Token 0 passes this test in the initial state, before any `grant_token`.
   f_enqueue : {s : FencedState Val} {tok : ℕ} {v : Val}
       → tok ≤ s.issued
       → FencedStep s (enqueue_write tok v) (record s { pool = (tok, v) ∷ s.pool })

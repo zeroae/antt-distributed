@@ -18,6 +18,7 @@ abbrev pub StrongRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → 
 StrongRead H inv_v ret_v k out = (t : ℕ) × (inv_v ≤ t) × (t ≤ ret_v) × (out ≡ H t k)
 
 -- Eventual point read completing at `ret_v`: may observe any version `t ≤ ret_v` (possibly stale).
+-- Nothing bounds the staleness: a read may return version 0 forever.
 abbrev pub EventualRead {ℓ} : {K V : Type ℓ} → StoreHistory K V → ℕ → K → Option V → Type ℓ
 EventualRead H ret_v k out = (t : ℕ) × (t ≤ ret_v) × (out ≡ H t k)
 

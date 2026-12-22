@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Formal proof of the CAP Theorem (Gilbert & Lynch, SIGACT News 2002):
--- No two-node partitioned read/write register can simultaneously be Available and Linearizable.
+-- The two-history core of the CAP argument (after Gilbert & Lynch, SIGACT News 2002):
+-- a read of an atomic register that returns the same value alone and after a completed `write 1`
+-- is not linearizable in both histories. Nodes, messages, partitions and availability are not
+-- modelled: that a partitioned node cannot tell the two runs apart is assumed, not proved.
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History, Linearizable, ObjOrderValid
@@ -134,19 +136,21 @@ linearizable_write_then_read_returns_one v L =
         → v ≡ 1
     extract_chain step_write step_read eq = sym eq
 
--- A partitioned two-node register protocol that is Available on both sides of a partition:
+-- The assumption the argument rests on, as a record: two numbers and an equality between them.
+-- It stands for a partitioned two-node register protocol that is available on both sides:
 --   - `n2_solo_val` is what Node 2 returns in the read-only execution (no writes anywhere).
 --   - `n2_part_val` is what Node 2 returns in the partitioned execution (Node 1 wrote `1` across the cut).
 --   - `partition_indistinguishable`: because all cross-partition messages are dropped, Node 2 has the
 --     exact same local view in both runs and therefore returns the same value (`n2_part_val ≡ n2_solo_val`).
+-- Nothing in the record is a protocol: any number `n` gives one, with both values `n`.
 pub record PartitionedAvailableProtocol : Type 0 where
   pub n2_solo_val : ℕ
   pub n2_part_val : ℕ
   pub partition_indistinguishable : n2_part_val ≡ n2_solo_val
 
--- CAP Theorem (Gilbert & Lynch 2002):
--- No available partitioned two-node register protocol can guarantee Linearizability (Atomic Register)
--- on both the solo-read execution and the partitioned write-then-read execution.
+-- The two-history core of CAP (after Gilbert & Lynch 2002):
+-- if the read returns the same value in the solo-read history and in the write-then-read history,
+-- the two histories are not both linearizable for an atomic register.
 pub cap_impossibility : (P : PartitionedAvailableProtocol)
     → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
     → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)

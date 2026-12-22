@@ -1,8 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- The CALM Principle (Hellerstein / Ameloot, Neven & Van den Bussche, JACM 2013):
---   1. Monotone properties over join-semilattice state are coordination-free (preserved by stale reads & merges).
---   2. Non-monotone guards (e.g. bounded-budget admission) admit safety violations without coordination.
+-- The monotone half of the CALM intuition (after Hellerstein / Ameloot, Neven & Van den Bussche, JACM 2013):
+--   1. A monotone predicate over join-semilattice state is preserved by merging in more updates.
+--   2. A predicate with a conflict witness (two safe states whose join is unsafe) is not monotone.
+-- There is no model of a distributed program or of coordination here, so this is not the CALM theorem.
 from Prim.Native.Nat use ◌+◌, ◌≤◌
 from distributed.Algebra.Semilattice use
     JoinSemilattice, fold_join, fold_join_subbag, le, le_join_left
@@ -13,7 +14,7 @@ from std.List use List
 abbrev pub MonotonePred {ℓ μ} : (L : JoinSemilattice {ℓ}) → (L.A → Type μ) → Type (ℓ ⊔ μ)
 MonotonePred L P = (x y : L.A) → le {L = L} x y → P x → P y
 
--- Theorem 1 (CALM — Monotone ⇒ Coordination-Free):
+-- Theorem 1 (monotone predicates survive merging):
 -- If `P` is monotone on semilattice `L`, then any replica observing a local subset `xs` of the
 -- global update set `global` (`SubBag xs global`) where `P (fold_join xs)` holds can safely
 -- conclude `P (fold_join global)` WITHOUT coordinating with other replicas.
@@ -44,7 +45,7 @@ conflict_refutes_monotonicity {L = L} c mono = c.merged_unsafe (
     mono c.left_local (L.join c.left_local c.right_local)
       (le_join_left {L = L} c.left_local c.right_local) c.left_safe)
 
--- Concrete CALM separation witness on additive concurrent spend (`limit = 10`):
+-- An arithmetic illustration of concurrent overspend (`limit = 10`), not tied to the definitions above:
 -- Two replicas independently check `local_spend + 6 ≤ 10` against a stale global spend of `0`;
 -- both pass locally (`6 ≤ 10`), yet their combined spend is `12 > 10`.
 pub concurrent_overspend_witness : (0 + 6 ≤ 10) × (0 + 6 ≤ 10) × ¬ (6 + 6 ≤ 10)

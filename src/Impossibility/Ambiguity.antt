@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Epistemic and observability impossibilities:
---   1. Timeout ambiguity under message loss (Halpern & Moses 1990).
+-- Observability limits:
+--   1. Timeout ambiguity under message loss (the lost-reply case of Gray 1978).
 --   2. Impossibility of exact commit-time expiry enforcement without an observable commit clock.
 --   3. Non-exclusion of absence in lagging / eventually consistent reads.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
@@ -13,7 +13,7 @@ from std.Logic use inl
 from std.Option use none, some
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
--- Impossibility 1 (Halpern-Moses / Ambiguous Commit):
+-- Impossibility 1 (Ambiguous Commit; `Rpc.no_client_commit_oracle` under another name):
 -- No client-local decision procedure over `ClientObs` can distinguish a committed write from
 -- an unexecuted write across all permitted unreliable-network outcomes.
 pub timeout_oracle_impossible {ℓ} :
@@ -30,6 +30,8 @@ timeout_oracle_impossible = no_client_commit_oracle
 -- Any deterministic guard `guard : State → Cmd → Bool` that reads ONLY the pre-commit state `s`
 -- and fixed command `cmd` (without access to the server's physical commit instant `t_commit`)
 -- CANNOT simultaneously accept at `t₁ < expiry` and reject at `expiry ≤ t₂` on the same `(s, cmd)`.
+-- The guard takes no time argument, so the hypothesis asks one Boolean to be `true` and `false`:
+-- the statement is immediate, and is no result about protocols that do read a clock.
 pub no_exact_expiry_without_clock {ℓ} :
     {State Cmd : Type ℓ} (guard : State → Cmd → Bool) (s : State) (cmd : Cmd) (expiry t₁ t₂ : ℕ)
     → t₁ < expiry

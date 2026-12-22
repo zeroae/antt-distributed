@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Asynchronous network channel models and their formal refinement hierarchy:
---   FifoChannel ⊑ ReorderChannel ⊑ LossyChannel ⊑ AsyncChannel (loss + duplication + reordering, no forgery).
+-- Asynchronous network channel models and a chain of forward simulations between them:
+--   FifoChannel → ReorderChannel → LossyChannel → AsyncChannel (loss + duplication + reordering, no forgery).
+-- Each simulation uses the identity action map. The definitions are shut, so that fact is not
+-- available to users, and `ForwardSim` alone does not order the channels (see `Transition.Simulation`).
 -- Follows Lynch (1996) Ch. 14 and Wilcox et al. (Verdi, PLDI 2015).
 from distributed.Transition.LTS use
     Exec, InductiveInvariant, LTS, Reachable, exec_single, invariant_sound
@@ -24,7 +26,8 @@ pub remove_in {ℓ} : {A : Type ℓ} {x : A} {xs ys : List A} → Remove x xs ys
 remove_in rm_here = here
 remove_in (rm_there r) = there (remove_in r)
 
--- Subbag / subset inclusion between lists (every element of `xs` appears in `ys`).
+-- Element inclusion between lists (every element of `xs` appears in `ys`). Despite the name it
+-- ignores multiplicity: `SubBag [ x, x ] [ x ]` holds.
 abbrev pub SubBag {ℓ} : {A : Type ℓ} → List A → List A → Type ℓ
 SubBag {A = A} xs ys = (m : A) → InList m xs → InList m ys
 
@@ -175,7 +178,7 @@ lossy_refines_async M = record {
     step_sim q₁ (drop m) t₁ q₂ sub (lo_drop r) =
         (q₂, exec_single (as_drop (sub m (remove_in r))), λ z hz. sub z (remove_subbag r z hz))
 
--- Transitive hierarchy theorem: FifoChannel ⊑ AsyncChannel.
+-- The composite simulation from FifoChannel to AsyncChannel.
 pub fifo_refines_async {ℓ} :
     (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (AsyncChannel M)
 fifo_refines_async M =

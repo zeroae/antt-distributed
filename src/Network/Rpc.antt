@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Remote procedure call semantics separating invocation, server effect, and client observation.
--- Formalizes ambiguous commit outcomes under message loss (Gray 1978; Halpern & Moses 1990).
+-- Formalizes ambiguous commit outcomes under message loss (Gray 1978). The knowledge-theoretic
+-- account of Halpern & Moses (1990) is not formalized.
 from std.Bool use Bool, false, false≢true, true
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
 

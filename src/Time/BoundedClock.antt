@@ -89,7 +89,8 @@ pub certify_commit : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_o
     → (lower cal₁ a₁ ≤ t_commit) × (t_commit ≤ upper cal₂ a₂)
 certify_commit vs1 vs2 le1 le2 = (omega (vs1.err_lo, le1), omega (vs2.err_hi, le2))
 
--- Certified commit interval constructed from two valid bracketing samples.
+-- Certified commit interval constructed from two valid bracketing samples. Shut: users cannot
+-- compute its `lo` and `hi`; `certify_commit` states the same bounds as a lemma.
 pub certified_interval : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_commit t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
@@ -102,10 +103,11 @@ certified_interval {cal₁ = cal₁} {cal₂ = cal₂} {a₁ = a₁} {a₂ = a�
   ordered = omega (vs1.err_lo, vs2.err_hi, le1, le2);
 }
 
--- Sharp Width Bound Theorem:
--- When the submit display does not underflow zero (`radius₁ ≤ display₁`), the certified interval width
--- is bounded by `physical_elapsed + 2 * radius₁ + 2 * radius₂`
+-- Width Bound Theorem:
+-- The certified interval width is bounded by `physical_elapsed + 2 * radius₁ + 2 * radius₂`
 -- (factor of 2 covers both unfavorable hardware offset and the symmetric safety margin).
+-- This is an upper bound; nothing here shows it is attained. The hypothesis `radius₁ ≤ display₁`
+-- is not needed: the bound also holds when the submit display underflows zero.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs

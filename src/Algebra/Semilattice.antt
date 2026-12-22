@@ -83,9 +83,9 @@ mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
   pub fold_join_subbag : (xs ys : List L.A) → SubBag xs ys → le (fold_join xs) (fold_join ys)
   fold_join_subbag xs ys sub = fold_join_lub xs λ x hx. fold_join_mem ys (sub x hx)
 
-  -- Strong Eventual Consistency (SEC) Convergence Theorem (Shapiro et al. 2011):
-  -- Any two replicas that have received the same set of updates — in ANY order and with ANY
-  -- amount of message duplication — converge to the exact same state without coordination.
+  -- Join convergence, the algebraic core of Strong Eventual Consistency (Shapiro et al. 2011):
+  -- two lists with the same elements, in any order and with any duplication, have the same join.
+  -- It is a fact about `fold_join`; it is not stated about replicas or executions of `CvRdtLTS`.
   pub sec_convergence :
       (xs ys : List L.A) → SubBag xs ys → SubBag ys xs → fold_join xs ≡ fold_join ys
   sec_convergence xs ys sub1 sub2 =

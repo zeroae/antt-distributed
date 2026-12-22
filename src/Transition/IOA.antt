@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Input/Output Automata (IOA) and parallel composition with trace projection and pasting.
+-- Input/Output Automata (IOA) and parallel composition with projection and execution pasting.
 -- Follows Lynch & Tuttle (1987, 1989), "An Introduction to Input/Output Automata".
 from distributed.Transition.LTS use Exec, LTS, Reachable, exec_cons_inv, exec_nil_eq, nil, step
 from distributed.Transition.Simulation use StutterRefinement, stutter_invariant_transfer
@@ -24,7 +24,8 @@ participates input = true
 participates output = true
 participates internal = true
 
--- Predicate classifying whether an action is external (input or output).
+-- Predicate classifying whether an action is external (input or output). Nothing below uses it:
+-- the module has no notion of an external trace.
 abbrev pub is_external : ActRole → Bool
 is_external absent = false
 is_external input = true
@@ -47,6 +48,7 @@ abbrev pub to_lts {ℓ κ} : {Act : Type κ} → IOA {ℓ, κ} Act → LTS {ℓ,
 to_lts {Act = Act} A = record { State = A.State; Action = Act; Init = A.Init; Step = A.Step }
 
 -- Signature compatibility (Lynch & Tuttle 1989): no shared outputs, and internal actions are private.
+-- `Compose` takes it as an argument; no proof in this module uses its fields.
 pub record Compatible {ℓ₁ ℓ₂ κ} {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act)
     : Type κ where
   pub no_shared_output : (a : Act) → A.role a ≡ output → B.role a ≢ output
@@ -244,7 +246,10 @@ peel_component X s t a rest true eb ex =
 peel_component X s t a rest false eb ex =
     (s, subst (λ x. cond x (X.Step s a s) (s ≡ s)) (sym eb) refl, ex)
 
--- Lynch-Tuttle Trace Pasting Theorem: synchronized component executions paste into an execution of `Compose A B`.
+-- Execution pasting (after Lynch & Tuttle): given one action sequence `tr` of the composition,
+-- internal actions included, executions of `A` and `B` over their restrictions of `tr` paste into an
+-- execution of `Compose A B` over `tr`. This is not the theorem about external traces, in which
+-- internal actions are hidden and the interleaving has to be found.
 pub compose_exec_pasting {ℓ₁ ℓ₂ κ} :
     {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
     {sA tA : A.State} {sB tB : B.State}
