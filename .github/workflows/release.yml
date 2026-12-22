@@ -28,7 +28,7 @@ jobs:
       - name: Pack tarball
         run: |
           mkdir -p tarballs
-          npm pack --pack-destination tarballs dist/npm
+          npm pack --pack-destination tarballs ./dist/npm
       - uses: actions/upload-artifact@v4
         with:
           name: tarballs
