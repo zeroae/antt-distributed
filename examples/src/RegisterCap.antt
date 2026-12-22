@@ -1,17 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Example 4: Two register histories that are linearizable, and one that is not, by the two-history
--- lemma at the core of the CAP argument.
+-- Example 4: Two register histories that are linearizable, one that is not, by the two-history lemma
+-- at the core of the CAP argument, and one that is sequentially consistent only when a process reads
+-- its own write.
 -- Demonstrates `Consistency.Linearizability` and `Impossibility.Cap`.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.Linearizability use
-    FirstOn, ImmediatelyBeforeOn, Linearizable, ObjOrderValid, SeqConsistent,
+    FirstOn, History, ImmediatelyBeforeOn, Linearizable, ObjOrderValid, SeqConsistent,
     linearizable_implies_sc
 from distributed.Impossibility.Cap use
-    AtomicRegSpec, RegStep, SingleObj, SoloIdx, TwoIdx, cap_two_history_lemma, ev_read,
-    ev_solo_read, ev_write, read_only_history, reg0, step_read, step_write, write_then_read_history
+    AtomicRegSpec, RegOp, RegResp, RegStep, SingleObj, SoloIdx, TwoIdx, cap_two_history_lemma,
+    ev_read, ev_solo_read, ev_write, read_only_history, read_result, read_val, reg0, reg_read,
+    reg_write, step_read, step_write, write_ok, write_result, write_then_read_history
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use refl, ◌≡◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
 -- Positive check: a write of `1` at `[0, 1]` followed by a read of `1` at `[2, 3]` is linearizable.
 -- The write is numbered 0 and the read 1; the write starts from the initial state, and the read from
@@ -121,3 +123,45 @@ read_only_zero_is_linearizable = record {
 pub stale_read_after_write_is_not_linearizable :
     ¬ Linearizable (write_then_read_history 0) λ _. AtomicRegSpec
 stale_read_after_write_is_not_linearizable = cap_two_history_lemma 0 read_only_zero_is_linearizable
+
+-- One process writes `1` at `[0, 1]` and then reads at `[2, 3]` and gets `v`.
+unfoldable pub own_write_then_read_history : ℕ → History TwoIdx SingleObj RegOp RegResp
+own_write_then_read_history v = record {
+  ev = λ i. elim i [
+    | ev_write ↦ record {
+      proc = 1;
+      obj = reg0;
+      op = reg_write 1;
+      resp = write_ok;
+      inv_t = 0;
+      ret_t = 1;
+      well_formed = omega;
+    }
+    | ev_read ↦ record {
+      proc = 1;
+      obj = reg0;
+      op = reg_read;
+      resp = read_val v;
+      inv_t = 2;
+      ret_t = 3;
+      well_formed = omega;
+    }
+  ];
+}
+
+-- Negative check for sequential consistency: program order comes from the events, so a process that
+-- wrote `1` and then reads the register, which nobody else writes, gets `1`.
+pub own_write_then_read_returns_one :
+    (v : ℕ) → SeqConsistent (own_write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 1
+unfolding own_write_then_read_history
+own_write_then_read_returns_one v S =
+    let vo : ObjOrderValid (own_write_then_read_history v) reg0 AtomicRegSpec S.num =
+      S.valid_obj reg0 in
+    let write_first : S.num ev_write < S.num ev_read =
+      S.respects_prog ev_write ev_read (refl, omega) in
+    let starts_at_one : vo.pre ev_read ≡ 1 = elim (vo.pre_source ev_read refl) [
+      | inl (first, _) ↦ absurd (first ev_write refl write_first)
+      | inr (ev_write, _, eq) ↦ sym eq ∙ write_result (vo.step_valid ev_write refl)
+      | inr (ev_read, (_, lt, _), _) ↦ absurd (omega lt)
+    ] in
+    read_result (vo.step_valid ev_read refl) starts_at_one
