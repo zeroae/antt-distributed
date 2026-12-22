@@ -2,10 +2,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- MUST BE REFUSED: claims a client-observed timeout proves the server did not commit.
 -- The claim is refuted by `Network.Rpc.timeout_is_ambiguous`: a commit whose reply is lost also
--- ends in a timeout.
-from distributed.Network.Rpc use DidCommit, RpcOutcome, RpcSpec, ServerEffect, timeout
+-- ends in a timeout. The same proof is accepted when the client observes `nack r`.
+from distributed.Network.Rpc use
+    DidCommit, RpcOutcome, RpcSpec, ServerEffect, nack_certifies_unchanged, timeout
 
 pub bad_timeout_is_abort {ℓ} : {S Op Resp : Type ℓ} {spec : RpcSpec S Op Resp}
     {s : S} {op : Op} {eff : ServerEffect S Resp}
     → RpcOutcome spec s op eff timeout → ¬ DidCommit eff
-bad_timeout_is_abort _ h = h
+bad_timeout_is_abort outcome = (nack_certifies_unchanged outcome).0

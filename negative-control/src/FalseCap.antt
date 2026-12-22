@@ -1,15 +1,15 @@
 -- expect: reject [TypeMismatch] bad_cap
 -- SPDX-License-Identifier: Apache-2.0
--- MUST BE REFUSED: claims that if a read-only history whose read returns `v` is linearizable, so is
--- the history where a write of `1` returns before that read is invoked.
--- Refuted by `linearizable_write_then_read_returns_one` in `distributed.Impossibility.Cap`: the second
--- history is linearizable only when `v` is `1`, and the first is linearizable when `v` is `0`
--- (`read_only_zero_is_linearizable` in the register example).
+-- MUST BE REFUSED: claims that if the write-then-read history is linearizable, its read returns
+-- `0`, the value from before the write. The claim is refuted by
+-- `Impossibility.Cap.linearizable_write_then_read_returns_one`: the read returns `1`, and with `1`
+-- the history is linearizable (`write_then_read_one_is_linearizable` in the register example). The
+-- same proof is accepted when the claim says `1`.
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.Linearizability use Linearizable
-from distributed.Impossibility.Cap use AtomicRegSpec, read_only_history, write_then_read_history
+from distributed.Impossibility.Cap use
+    AtomicRegSpec, linearizable_write_then_read_returns_one, write_then_read_history
+from std.Path use ◌≡◌
 
-pub bad_cap : (v : ℕ)
-    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
-    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
-bad_cap v h = h
+pub bad_cap : (v : ℕ) → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 0
+bad_cap v L = linearizable_write_then_read_returns_one v L
