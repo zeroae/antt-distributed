@@ -111,7 +111,7 @@ The index of the headline theorems of all six layers. Each entry gives the exact
 
 ### Layer 3 — `Time`: Logical Time, Physical Uncertainty & Leases
 
-- `Time.HappensBefore` — Abstract event systems (`EventSystem`), happens-before (`HappensBefore`), and concurrency of two different events (`Concurrent`, `concurrent_sym`, `concurrent_irrefl`). **Lamport's Clock Theorem** (`lamport_clock_theorem`): the two local clock rules (`LocalClockRules`) imply the clock condition (`ClockCondition`), and under that condition happens-before is irreflexive and asymmetric (`hb_irreflexive`, `hb_asymmetric`). Lamport's tie-broken order (`LamportTotal`) is a strict order (`lamport_total_irrefl`, `lamport_total_trans`) that extends happens-before (`lamport_total_extends_hb`). It relates any two distinct events (`lamport_total_is_total`), for a clock that satisfies the local rules, when any two distinct events of one process are locally ordered. After Lamport (1978).
+- `Time.HappensBefore` — Abstract event systems (`EventSystem`), happens-before (`HappensBefore`), and concurrency of two different events (`Concurrent`, `concurrent_sym`, `concurrent_irrefl`). **Lamport's Clock Theorem** (`lamport_clock_theorem`): the two local clock rules (`LocalClockRules`) imply the clock condition (`ClockCondition`), and under that condition happens-before is irreflexive and asymmetric (`hb_irreflexive`, `hb_asymmetric`). Lamport's tie-broken order (`LamportTotal`) is a strict order (`lamport_total_irrefl`, `lamport_total_trans`), and for a clock that satisfies the clock condition it extends happens-before (`lamport_total_extends_hb`). It relates any two distinct events (`lamport_total_is_total`), for a clock that satisfies the local rules, when any two distinct events of one process are locally ordered. After Lamport (1978).
 - `Time.VectorClock` — Vector clocks (`VC`, which is `ℕ → ℕ`), `vc_tick`, `vc_join`, the pointwise order (`vc_le`, `vc_lt`), the join-semilattice laws (`vc_join_lub`, `vc_join_comm`, `vc_join_assoc`, `vc_join_idem`), and strict advance on a local tick and on the receipt of a message (`vc_tick_lt`, `vc_receive_dom_local`, `vc_receive_dom_msg`). For any clock assignment `V` that satisfies `VectorClockRules`: **soundness**, `a ≺ b` implies `V(a) < V(b)` (`vc_sound`); the equivalence `a ≺ b ↔ V(a) < V(b)`, which rests on the assumed rule `vc_past_complete` (`vc_rules_characterize_hb`); and two different events with incomparable clocks are concurrent (`vc_incomparable_concurrent`). After Fidge (1988) and Mattern (1989).
 - `Time.BoundedClock` — Closed physical intervals (`Interval`), the order of instants in two disjoint intervals, which is the clock step of TrueTime's external consistency (`truetime_order_sound`), drift-bounded local calibrations (`Calibration`, `radius`, `lower`, `upper`, `ValidSample`, `sample_sound`), two-sample commit certification (`certify_commit`, `certify_window`, `certified_interval`), and the **commit-interval width bound** `upper₂ - lower₁ ≤ (t_obs - t_sub) + 2 r₁ + 2 r₂` (`certified_width_bound`). The bound is tight: an example meets it with equality (`certified_width_bound_attained`). After Marzullo & Owicki (1983), Corbett et al. (Spanner TrueTime, OSDI 2012), and Kaynar et al. (Timed I/O Automata).
 - `Time.Lease` — Leases that are never empty (`Lease`, with `start < expiry`) and guards that check both ends of a lease against a bounded clock (`LeaseGuard`). A guard that passes on a valid sample means that the lease is valid at that instant (`lease_guard_sound`, `LeaseValidAt`). **Lease mutual exclusion** (`lease_mutual_exclusion`): when the intervals of two leases do not overlap, both guards cannot pass on samples valid at one instant. Also a model of TTL with delayed deletion (`TtlStep`, `ttl_safe_before_expiry`, `ttl_ambiguous_after_expiry`, `bounded_idempotency_protected`). After Gray & Cheriton (1989).
@@ -119,7 +119,7 @@ The index of the headline theorems of all six layers. Each entry gives the exact
 ### Layer 4 — `Consistency`: Histories, Linearizability & Axiomatic Isolation
 
 - `Consistency.History` — Operation intervals (`OpEvent`), strict real-time precedence (`RealTimeBefore`, `rt_irrefl`, `rt_trans`, `rt_asym`), program order read off the events (`ProgramBefore`: same process, and the first returned before the second was invoked), sequential object specifications (`SeqSpec`), and prefix-closed sequential executions (`SeqExec`, `seq_exec_prefix`). After Herlihy & Wing (1990).
-- `Consistency.Linearizability` — Concurrent histories (`History`) and two consistency conditions on them. Both order the operations by an injective numbering with natural numbers, so each operation has finitely many before it. The operations on one object are valid under a numbering (`ObjOrderValid`) when each is a legal step from the initial state, if it is the first, or from the post-state of its immediate predecessor on the object. Sequential consistency (`SeqConsistent`) asks for a numbering that respects program order; linearizability (`Linearizable`) asks for one that respects linearization points inside the operations' intervals. A linearization respects real-time order (`linearizable_respects_rt`), and **`linearizable_implies_sc`**. Under such a numbering, the operations on an object up to any one of them, taken in order, form a run of the object's specification from its initial state (`obj_order_valid_gives_run`). A **locality theorem** (`locality_with_distinct_points`): per-object witnesses with distinct linearization points (`ObjLinearizable`) compose into a linearization of the whole history, when the objects have distinct numbers below a bound. After Lamport (1979) and Herlihy & Wing (1990).
+- `Consistency.Linearizability` — Concurrent histories (`History`) and two consistency conditions on them. Both order the operations by an injective numbering with natural numbers, so each operation has finitely many before it. The operations on one object are valid under a numbering (`ObjOrderValid`) when each is a legal step from the initial state, if it is the first, or from the post-state of its immediate predecessor on the object. Sequential consistency (`SeqConsistent`) asks for a numbering that respects program order; linearizability (`Linearizable`) asks for one that respects linearization points inside the operations' intervals. A linearization respects real-time order (`linearizable_respects_rt`), and every linearizable history is sequentially consistent (`linearizable_implies_sc`). Under such a numbering, the operations on an object up to any one of them, taken in order, form a run of the object's specification from its initial state (`obj_order_valid_gives_run`). A **locality theorem** (`locality_with_distinct_points`): per-object witnesses with distinct linearization points (`ObjLinearizable`) compose into a linearization of the whole history, when the objects have distinct numbers below a bound. After Lamport (1979) and Herlihy & Wing (1990).
 - `Consistency.Axiomatic` — Abstract executions (`AbstractExec` with `so`, `vis`, `ar`, `rt`, `conflict`) and a machine-checked hierarchy of implications between constraints on those relations:
   `StrictSerializable ⇒ Serializable ⇒ SnapshotIsolation ⇒ Causal` (`strict_ser_implies_ser`, `ser_implies_si`, `si_implies_causal`), and from `Causal` each of `ReadYourWrites`, `MonotonicReads` and `VisWithinAr`, which says that visibility lies within arbitration (`causal_implies_ryw`, `causal_implies_mr`, `causal_implies_vis_within_ar`).
   After Burckhardt (2014) and Cerone, Bernardi & Gotsman (CONCUR 2015).
@@ -150,6 +150,7 @@ Every theorem here is checked. What is listed is the distance that remains betwe
 - **Convergence and monotonicity** ([#8](https://github.com/zeroae/antt-distributed/issues/8)). `fold_join_same_elements` and `monotone_pred_holds_of_larger_fold` are facts about folds of lists. They are not stated about executions of `cvrdt_lts`, and there is no model of a distributed program or of coordination.
 - **Width bound** ([#9](https://github.com/zeroae/antt-distributed/issues/9)). `certified_width_bound` has a hypothesis that it does not need: `radius cal₁ a₁ ≤ display cal₁ a₁`.
 - **Program order at a shared endpoint** ([#18](https://github.com/zeroae/antt-distributed/issues/18)). `ProgramBefore` orders two operations of one process only when the first returned strictly before the second was invoked. Two that share an endpoint, such as `[0, 1]` and `[1, 2]`, are not ordered, so `SeqConsistent` and `Linearizable` accept a history where a process misses its own write. Give the operations of one process disjoint intervals.
+- **Pending operations** ([#20](https://github.com/zeroae/antt-distributed/issues/20)). Every operation of a `History` has a response and a return time. An operation that was invoked and has not returned, because its process crashed or the history ends first, cannot be written down. Herlihy and Wing allow it: there, a history is linearizable when some of its pending operations can be given responses, the others dropped, and the completed history linearized. Here a write that never returned, but whose value a later read returns, must be given an invented response and return time, or left out.
 
 Two facts stand, and no issue changes them:
 
@@ -161,7 +162,7 @@ Two facts stand, and no issue changes them:
 Version 0.2.0 changes names and definitions. The tables list, module by module, every name that was renamed, was removed, or changed in meaning or in what it takes. They hold for 0.1.0 and 0.1.1, which have the same names. An empty last column means a plain rename.
 
 - A name such as `Lease.non_empty` is a field of the record before the dot.
-- "Changed" means that the name is the same and what it states or takes is not.
+- "Changed" means that the name is the same and something else is not: what it states, what it takes, or whether a module of yours can unfold it.
 - A theorem that only follows a definition in the tables is not listed if you call it as before. If you write its universe levels, check them: `ForwardSim` takes one more, `Linearizable`, `SeqConsistent` and `ObjOrderValid` take one instead of two, and `History` is in `Type ℓ`.
 
 ### `Transition.LTS`
@@ -178,7 +179,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `ForwardSim.map_act` | Removed | Return the matching actions of the second system from `sim_step`. |
 | `ForwardSim.sim_step` | Changed | Return the list of actions first, and before the relation a proof that they show what the step shows. |
 | `forward_sim_exec` | Changed | It returns the list of actions first, and before the relation a proof that both executions show the same. |
-| `forward_sim_trace` | Changed | It takes and gives an `ObsTrace`, not a `Trace`. From `t : Trace M₁ xs`, pass `(xs, t, refl)`. |
+| `forward_sim_trace` | Changed | It takes and gives an `ObsTrace`, not a `Trace`. From `t : Trace M₁ xs`, `(xs, t, refl)` is an `ObsTrace` of `observe obs₁ xs`. Where `obs₁` is `some` and you want the trace `xs` itself, give `filter_map-some xs`, from `std.List`, in place of `refl`. |
 | `RefinementMap` | Changed | Give the map of actions, `act`, after the two systems, and a proof `act_inj` that it is injective. |
 | `RefinementMap.map_act` | Removed | Give `act`. If the map erases or merges actions, use `StutterRefinement`; if it makes several actions of one, use `ForwardSim`. |
 | `RefinementMap.ref_step` | Changed | Give one step labeled `act a`, not an execution. |
@@ -186,7 +187,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `StutterRefinement` | Changed | Give the projection, `project`, after the two systems. |
 | `StutterRefinement.project` | Removed | It is a parameter of the type. |
 | `stutter_to_refinement` | `stutter_to_sim` | It gives the simulation itself: drop `refinement_to_sim` around it. |
-| `stutter_act` | Removed | `observe project xs` projects a list of actions. |
+| `stutter_act` | Removed | For one action, `stutter_act project a` is now `observe project [ a ]`. It computes under a line `unfolding filter_map` (from `std.List`). `observe project xs` projects a whole list. |
 | `sim_id` | Changed | Give the observation after the system. |
 | `sim_comp` | Changed | Call it as before. Both simulations must observe the middle system in the same way. |
 
@@ -226,7 +227,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `CrashStopLTS` | `crash_stop_lts` | |
 | `RecoveryLTS` | `recovery_lts` | |
 | `FencedLTS` | `fenced_lts` | |
-| `FencedStep` | Changed | Token 0 is never granted, so a run from an initial state needs a `grant_token` before its first write. |
+| `FencedStep` | Changed | Token 0 is never granted, so a run from an initial state needs a `grant_token` before its first write or `install_fence`. |
 | `f_enqueue` | Changed | Give `Granted s tok`, the pair of `1 ≤ tok` and `tok ≤ s.issued`, in place of the second alone. |
 | `f_commit` | Changed | Give `Granted s tok` as the second argument, before `s.fence ≤ tok`. |
 | `f_install` | Changed | Give `Granted s tok` in place of `tok ≤ s.issued`. |
@@ -258,19 +259,19 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `Lease.non_empty` | Changed | Prove `start < expiry`, not `start ≤ expiry`. There is no empty lease. |
 | `LeaseGuard` | Changed | Give a pair: `l.start ≤ lower cal age`, and the old guard. |
 | `lease_guard_sound` | Changed | Give the lease as the first argument. It concludes `LeaseValidAt l t`, whose second part is the old conclusion. |
-| `lease_mutual_exclusion` | Changed | Put `inl` before the old proof of order, since either lease may come first. Give the whole guard of the second lease, not only its first part. |
+| `lease_mutual_exclusion` | Changed | Put `inl` before the old proof of order, since either lease may come first. Both guards are now whole pairs: the first also needs `l₁.start ≤ lower cal₁ a₁`, and the second also needs `upper cal₂ a₂ < l₂.expiry`. |
 
 ### `Consistency.Linearizability`
 
 | 0.1 | 0.2 | What to do |
 |---|---|---|
-| `History.prog_ord`, `History.prog_real_time` | Removed | Drop both fields. Program order is `ProgramBefore`, read off the events. |
+| `History.prog_ord`, `History.prog_real_time` | Removed | Drop both fields. Program order is `ProgramBefore`, read off the events. It relates one operation to another exactly when they are of one process and the first returned before the second was invoked. In 0.1 a `prog_ord` could leave out such a pair, or relate operations of two processes. |
 | `StrictTotalOrder` | Removed | An order of operations is now an injective numbering, `num : I → ℕ`. |
-| `SeqConsistent`, `Linearizable` | Changed | Both are stricter. Every operation has finitely many before it, and its pre-state is the initial state or the post-state of its immediate predecessor on the object, so some histories that 0.1 accepted are refused. |
+| `SeqConsistent`, `Linearizable` | Changed | Every operation has finitely many before it, and its pre-state is the initial state or the post-state of its immediate predecessor on the object, so some histories that 0.1 accepted are refused. `Linearizable` accepts no history that it refused in 0.1. Neither does `SeqConsistent`, unless the history's `prog_ord` related operations of two processes: a history is no longer held to that part of the order. |
 | `ObjOrderValid` | Changed | Give a numbering in place of an order. |
 | `ObjOrderValid.init_first`, `ObjOrderValid.adjacent_chain` | `ObjOrderValid.pre_source` | Say for each operation on the object where its pre-state comes from: the initial state, if it is the first, or the post-state of its immediate predecessor, which you name. |
 | `SeqConsistent.ord`, `SeqConsistent.is_total` | `SeqConsistent.num`, `SeqConsistent.num_inj` | Give a numbering, and a proof that it is injective. |
-| `SeqConsistent.respects_prog` | Changed | It is about `ProgramBefore`, not about an order that the history supplies. |
+| `SeqConsistent.respects_prog` | Changed | It is about `ProgramBefore`, not about an order that the history supplies, and it concludes `num i < num j`. |
 | `Linearizable.ord`, `Linearizable.is_total` | `Linearizable.num`, `Linearizable.num_inj` | Give a numbering, and a proof that it is injective. |
 | `Linearizable.respects_pt` | Changed | It concludes `num i < num j`. |
 | `SeqConsistent.valid_obj`, `Linearizable.valid_obj`, `ObjLinearizable.valid` | Changed | They give `ObjOrderValid` for a numbering. In `ObjLinearizable` the numbering is `pt`. |
@@ -374,8 +375,9 @@ These are in the repository, not in the npm package.
 | `gcounter_sec_convergence` | `gcounter_fold_join_same_elements` | |
 | `gcounter_threshold_coordination_free` | `gcounter_threshold_holds_of_larger_fold` | |
 | `stale_local_read_refutes_linearizability` | `stale_read_after_write_is_not_linearizable` | Drop the first argument: the example now proves it. |
-| `concrete_lease_exclusive` | Changed | Give the whole guard of the second lease, as for `lease_mutual_exclusion`. |
+| `concrete_lease_exclusive` | Changed | Both guards are now whole pairs, as for `lease_mutual_exclusion`. |
 | `bad_cap` | Changed | It claims that the read after the write returns 0. |
+| `FalseEventualSer` | `FalseVisWithinArSer` | The module and its file. |
 | `bad_eventual_is_ser` | `bad_vis_within_ar_is_ser` | |
 
 ## Worked examples (`examples/`)
