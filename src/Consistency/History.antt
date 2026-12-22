@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Concurrent operation histories, real-time precedence, program order, and sequential object
--- specifications.
+-- The operations of concurrent histories, real-time precedence, program order, and sequential
+-- object specifications. The record of a whole history is `History`, in
+-- `Consistency.Linearizability`.
 -- Follows Herlihy & Wing (1990), "Linearizability: A Correctness Condition for Concurrent Objects".
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -37,11 +38,11 @@ pub rt_asym {ℓ} :
     {Obj Op Resp : Type ℓ} {a b : OpEvent Obj Op Resp} → RealTimeBefore a b → ¬ RealTimeBefore b a
 rt_asym {a = a} {b = b} h1 h2 = absurd (omega (a.well_formed, b.well_formed, h1, h2))
 
--- Program order: `e₁` and `e₂` are of one process, and `e₁` returned before `e₂` was invoked. It is
--- read off the events, so a history cannot supply another one. Two operations of one process whose
--- intervals meet are not ordered, not even when they share only an endpoint (`[0, 1]` and
--- `[1, 2]`): a history of processes that issue one operation at a time should give them disjoint
--- intervals.
+-- Program order: `e₁` and `e₂` are of one process, and `e₁` returned strictly before `e₂` was
+-- invoked. It is read off the events, so a history cannot supply another one. Two events of one
+-- process whose intervals share an instant, if only an endpoint (`[0, 1]` and `[1, 2]`), are not
+-- ordered. No history has two such operations (`History.one_at_a_time`), so in a history program
+-- order relates any two different operations of one process, one way or the other.
 abbrev pub ProgramBefore {ℓ} :
     {Obj Op Resp : Type ℓ} → OpEvent Obj Op Resp → OpEvent Obj Op Resp → Type 0
 ProgramBefore e₁ e₂ = (e₁.proc ≡ e₂.proc) × RealTimeBefore e₁ e₂

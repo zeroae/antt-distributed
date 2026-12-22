@@ -268,9 +268,11 @@ bounded_idempotency_protected = Lease.bounded_idempotency_protected
 -- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
 
 -- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both number the operations
--- injectively by natural numbers, so each operation has finitely many before it, and both give every
--- operation's pre-state: the initial state, or the post-state of its immediate predecessor on the
--- object. Program order is read off the events (`ProgramBefore`).
+-- injectively by natural numbers, so each operation has finitely many before it, and both give
+-- every operation's pre-state: the initial state, or the post-state of its immediate predecessor on
+-- the object. Program order is read off the events (`ProgramBefore`). In a `History` a process has
+-- one operation at a time, so program order relates any two different operations of one process,
+-- one way or the other.
 pub linearizable_implies_sc {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
     → Linearizable H specs

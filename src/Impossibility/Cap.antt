@@ -132,7 +132,11 @@ read_only_history v = record {
     ret_t = 3;
     well_formed = omega;
   };
+  one_at_a_time = λ i j _. inl (only_op i j);
 }
+  where
+    only_op : (i j : SoloIdx) → i ≡ j
+    only_op ev_solo_read ev_solo_read = refl
 
 -- Lemma 1: if the read-only history is linearizable, its read returns `0`, the register's initial
 -- value.
@@ -174,6 +178,10 @@ write_then_read_history v = record {
       ret_t = 3;
       well_formed = omega;
     }
+  ];
+  one_at_a_time = elim [
+    | ev_write ↦ elim [ ev_write ↦ λ _. inl refl | ev_read ↦ λ _. inr (inl omega) ]
+    | ev_read ↦ elim [ ev_write ↦ λ _. inr (inr omega) | ev_read ↦ λ _. inl refl ]
   ];
 }
 

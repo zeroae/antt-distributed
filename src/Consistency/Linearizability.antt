@@ -14,9 +14,31 @@ from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use refl, subst, sym, ◌≡◌
 
 -- A concurrent history over event index type `I`, targeting objects in `Obj`. `I` may be infinite.
--- The events are all there is: program order is `ProgramBefore`, read off them.
+-- A process has one operation at a time (`one_at_a_time`): Herlihy and Wing (1990, section 2.1)
+-- call such a history well-formed. Program order is not a field. It is `ProgramBefore`, read off
+-- the events, and in a history it relates any two different operations of one process, one way or
+-- the other.
 pub record History {ℓ} (I Obj Op Resp : Type ℓ) : Type ℓ where
   pub ev : I → OpEvent Obj Op Resp
+  -- Two operations of one process are the same operation, or one returned strictly before the other
+  -- was invoked. This asks nothing of operations of different processes.
+  pub one_at_a_time : (i j : I)
+      → (ev i).proc ≡ (ev j).proc
+      → (i ≡ j) ⊎ (RealTimeBefore (ev i) (ev j) ⊎ RealTimeBefore (ev j) (ev i))
+
+-- In a history, two operations of one process whose intervals share an instant `t` are the same
+-- operation. An endpoint is in the interval, so `[0, 1]` and `[1, 2]` share the instant 1.
+pub same_proc_same_instant_same_op {ℓ} :
+    {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (i j : I) (t : ℕ)
+    → (H.ev i).proc ≡ (H.ev j).proc
+    → ((H.ev i).inv_t ≤ t) × (t ≤ (H.ev i).ret_t)
+    → ((H.ev j).inv_t ≤ t) × (t ≤ (H.ev j).ret_t)
+    → i ≡ j
+same_proc_same_instant_same_op H i j t same_proc in_i in_j = elim (H.one_at_a_time i j same_proc) [
+  | inl same ↦ same
+  | inr (inl before) ↦ absurd (omega (in_i.1, before, in_j.0))
+  | inr (inr after) ↦ absurd (omega (in_j.1, after, in_i.0))
+]
 
 -- No operation on object `x` has a smaller number than `i`.
 abbrev pub FirstOn {ℓ} :
@@ -235,9 +257,9 @@ pub record SeqConsistent {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op 
   pub valid_obj : (x : Obj) → ObjOrderValid H x (specs x) num
 
 -- Linearizability (Herlihy & Wing 1990) via linearization points: each operation `i` has an instant
--- `pt i ∈ [inv_t, ret_t]`, and there is an injective numbering of the operations that gives a smaller
--- number to a smaller point and under which each object's operations are sequentially valid.
--- Operations may share a point; the numbering then orders them.
+-- `pt i ∈ [inv_t, ret_t]`, and there is an injective numbering of the operations that gives a
+-- smaller number to a smaller point and under which each object's operations are sequentially
+-- valid. Operations of different processes may share a point; the numbering then orders them.
 pub record Linearizable {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp)
     (specs : Obj → SeqSpec Op Resp) : Type ℓ where
   pub pt : I → ℕ
@@ -271,10 +293,10 @@ linearizable_implies_sc L = record {
 }
 
 -- Per-object linearizability witness for a single object `x`: a linearization instant inside each
--- operation's interval, distinct for distinct operations on `x`, and sequential validity in the order
--- of the instants.
--- `pt_distinct` is stronger than linearizability of `x`: operations that must share an instant
--- (two with the same one-instant interval, say) have no such witness.
+-- operation's interval, distinct for distinct operations on `x`, and sequential validity in the
+-- order of the instants.
+-- `pt_distinct` is stronger than linearizability of `x`: operations that must share an instant (two
+-- of different processes with the same one-instant interval, say) have no such witness.
 pub record ObjLinearizable {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) : Type ℓ where
   pub pt : I → ℕ
