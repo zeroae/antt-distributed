@@ -2,9 +2,10 @@
 
 -- Asynchronous network channel models and a chain of forward simulations between them:
 --   FifoChannel → ReorderChannel → LossyChannel → AsyncChannel (loss + duplication + reordering, no forgery).
--- The channels share one action type, and both sides of each simulation observe every action (`some`),
--- so each step says that every trace of sends, deliveries and drops of one channel is one of the next.
--- The converse of the whole chain fails: the async channel does not refine the FIFO channel.
+-- The channels share one action type, and both sides of each simulation observe every action
+-- (`some`), so each step says that every trace of sends, deliveries and drops of one channel is one
+-- of the next. The converse of the whole chain fails: under the same observation, the async channel
+-- does not refine the FIFO channel.
 -- Follows Lynch (1996) Ch. 14 and Wilcox et al. (Verdi, PLDI 2015).
 from distributed.Transition.LTS use
     InductiveInvariant, LTS, Reachable, Trace, exec_cons_inv, exec_single, invariant_sound, nil,
@@ -116,9 +117,12 @@ AsyncChannel M = record {
 -- Refinement 1: FifoChannel ⊑ ReorderChannel (a refinement map, the identity on states and actions).
 pub fifo_refines_reorder {ℓ} :
     (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (FifoChannel M) (ReorderChannel M) some some
-fifo_refines_reorder M =
-    refinement_to_sim
-      (record { ref = λ q. q; ref_init = λ q hi. hi; ref_step = λ s t a h. step_map h })
+fifo_refines_reorder M = refinement_to_sim (record {
+  act_inj = λ a b e. e;
+  ref = λ q. q;
+  ref_init = λ q hi. hi;
+  ref_step = λ s t a h. step_map h;
+})
   where
     step_map : {s t : List M} {a : ChannelAct M} → FifoStep s a t → ReorderStep s a t
     step_map fifo_send = re_send
@@ -127,9 +131,12 @@ fifo_refines_reorder M =
 -- Refinement 2: ReorderChannel ⊑ LossyChannel (a refinement map, the identity on states and actions).
 pub reorder_refines_lossy {ℓ} :
     (M : Type ℓ) → ForwardSim {ℓ, ℓ, ℓ, ℓ, ℓ, ℓ} (ReorderChannel M) (LossyChannel M) some some
-reorder_refines_lossy M =
-    refinement_to_sim
-      (record { ref = λ q. q; ref_init = λ q hi. hi; ref_step = λ s t a h. step_map h })
+reorder_refines_lossy M = refinement_to_sim (record {
+  act_inj = λ a b e. e;
+  ref = λ q. q;
+  ref_init = λ q hi. hi;
+  ref_step = λ s t a h. step_map h;
+})
   where
     step_map : {s t : List M} {a : ChannelAct M} → ReorderStep s a t → LossyStep s a t
     step_map re_send = lo_send

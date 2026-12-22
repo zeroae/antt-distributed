@@ -21,7 +21,7 @@ ObsTrace M obs os = (xs : List M.Action) × Trace M xs × (observe obs xs ≡ os
 -- Forward simulation of `M₁` by `M₂`, where `obs₁` and `obs₂` say what is observed of each system's
 -- actions. A step of `M₁` is matched by an execution of `M₂` that shows exactly what the step shows:
 -- nothing, or that one observation. Both observations are parameters, so the type says which
--- behaviour is preserved, and a proof cannot choose to erase an action.
+-- behavior is preserved, and a proof cannot choose to erase an action.
 pub record ForwardSim {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} {Obs : Type ο} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
     (obs₁ : M₁.Action → Option Obs) (obs₂ : M₂.Action → Option Obs)
     : Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂ ⊔ ο ⊔ (μ + 1)) where
@@ -163,16 +163,20 @@ stutter_invariant_transfer R {P = P} inv₂ s₁ r₁ =
     forward_sim_invariant (stutter_to_sim R) inv₂ (λ x y eq py. subst P (sym eq) py) s₁ r₁
 
 -- Refinement map (Abadi & Lamport 1991, without stuttering): a function on states that takes each
--- step labelled `a` to one step labelled `act a`. For two systems with the same actions, `act` is
--- `λ a. a`.
+-- step labeled `a` to one step labeled `act a`. `act` identifies each action of `M₁` with one of
+-- `M₂` (`λ a. a` when the two have the same actions), and `act_inj` keeps distinct actions
+-- distinct. A map that merges or erases labels is a `StutterRefinement`, whose type shows the
+-- projection.
 pub record RefinementMap {ℓ₁ κ₁ ℓ₂ κ₂} (M₁ : LTS {ℓ₁, κ₁}) (M₂ : LTS {ℓ₂, κ₂})
     (act : M₁.Action → M₂.Action) : Type (ℓ₁ ⊔ κ₁ ⊔ ℓ₂ ⊔ κ₂) where
+  pub act_inj : (a b : M₁.Action) → act a ≡ act b → a ≡ b
   pub ref : M₁.State → M₂.State
   pub ref_init : (s₁ : M₁.State) → M₁.Init s₁ → M₂.Init (ref s₁)
   pub ref_step :
       (s₁ t₁ : M₁.State) (a : M₁.Action) → M₁.Step s₁ a t₁ → M₂.Step (ref s₁) (act a) (ref t₁)
 
--- Every refinement map is a forward simulation where every action of both systems is observed.
+-- Every refinement map is a forward simulation where every action of both systems is observed,
+-- those of the first as the action of the second that `act` identifies them with.
 unfoldable pub refinement_to_sim {ℓ₁ κ₁ ℓ₂ κ₂} :
     {M₁ : LTS {ℓ₁, κ₁}} {M₂ : LTS {ℓ₂, κ₂}} {act : M₁.Action → M₂.Action}
     → RefinementMap M₁ M₂ act
