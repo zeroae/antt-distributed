@@ -8,8 +8,8 @@
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.Linearizability use Linearizable
 from distributed.Impossibility.Cap use
-    AtomicRegSpec, linearizable_write_then_read_returns_one, write_then_read_history
+    atomic_reg_spec, linearizable_write_then_read_returns_one, write_then_read_history
 from std.Path use ◌≡◌
 
-pub bad_cap : (v : ℕ) → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec) → v ≡ 0
+pub bad_cap : (v : ℕ) → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec) → v ≡ 0
 bad_cap v L = linearizable_write_then_read_returns_one v L

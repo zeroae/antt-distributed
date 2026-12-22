@@ -27,8 +27,8 @@ pub data CrashStopStep {ℓ} (M : LTS {ℓ, ℓ})
       {s t : M.State} {a : M.Action} → M.Step s a t → CrashStopStep M (alive s) (run a) (alive t)
   cs_fail : {s : M.State} → CrashStopStep M (alive s) fail crashed
 
-abbrev pub CrashStopLTS {ℓ} : LTS {ℓ, ℓ} → LTS {ℓ, ℓ}
-CrashStopLTS M = record {
+abbrev pub crash_stop_lts {ℓ} : LTS {ℓ, ℓ} → LTS {ℓ, ℓ}
+crash_stop_lts M = record {
   State = CrashState M.State;
   Action = CrashStopAct M.Action;
   Init = λ cs. elim cs [ alive s ↦ M.Init s | crashed ↦ Empty {ℓ} ];
@@ -60,9 +60,9 @@ pub data RecoveryStep {ℓ} {D V Act : Type ℓ} (v0 : V) (step_fn : D × V → 
       → RecoveryStep v0 step_fn s reboot
           (record { durable = s.durable; volatile = v0; boot = suc s.boot })
 
-abbrev pub RecoveryLTS {ℓ} :
+abbrev pub recovery_lts {ℓ} :
     {D V Act : Type ℓ} → (D → Type ℓ) → V → (D × V → Act → D × V → Type ℓ) → LTS {ℓ, ℓ}
-RecoveryLTS {D = D} {V = V} {Act = Act} init_d v0 step_fn = record {
+recovery_lts {D = D} {V = V} {Act = Act} init_d v0 step_fn = record {
   State = RecoveryState D V;
   Action = RecoveryAct Act;
   Init = λ s. init_d s.durable × (s.volatile ≡ v0) × (s.boot ≡ 0);
@@ -73,7 +73,7 @@ RecoveryLTS {D = D} {V = V} {Act = Act} init_d v0 step_fn = record {
 pub boot_monotone {ℓ} :
     {D V Act : Type ℓ} {init_d : D → Type ℓ} {v0 : V} {step_fn : D × V → Act → D × V → Type ℓ}
     {s t : RecoveryState D V} {xs : List (RecoveryAct Act)}
-    → Exec (RecoveryLTS init_d v0 step_fn) s xs t
+    → Exec (recovery_lts init_d v0 step_fn) s xs t
     → s.boot ≤ t.boot
 boot_monotone nil = omega
 boot_monotone (step (rec_normal _) rest) = boot_monotone rest
@@ -122,8 +122,8 @@ pub data FencedStep {ℓ} {Val : Type ℓ}
       → Granted s tok
       → FencedStep s (install_fence tok) (record s { fence = tok })
 
-abbrev pub FencedLTS {ℓ} : {Val : Type ℓ} → Val → LTS {ℓ, ℓ}
-FencedLTS {Val = Val} v0 = record {
+abbrev pub fenced_lts {ℓ} : {Val : Type ℓ} → Val → LTS {ℓ, ℓ}
+fenced_lts {Val = Val} v0 = record {
   State = FencedState Val;
   Action = FencedAct Val;
   Init = λ s. (s.issued ≡ 0) × (s.fence ≡ 0) × (s.stored ≡ v0) × (s.pool ≡ []);
@@ -140,7 +140,7 @@ fenced_step_token_granted (inr (f_commit _ g _)) = g
 -- Monotonicity of the storage fence across any finite execution.
 pub fence_monotone {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s t : FencedState Val} {xs : List (FencedAct Val)}
-    → Exec (FencedLTS v0) s xs t
+    → Exec (fenced_lts v0) s xs t
     → s.fence ≤ t.fence
 fence_monotone nil = omega
 fence_monotone (step f_grant rest) = fence_monotone rest
@@ -151,7 +151,7 @@ fence_monotone (step (f_install le _) rest) = omega (le, fence_monotone rest)
 -- The number of issued tokens never decreases across any finite execution.
 pub issued_monotone {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s t : FencedState Val} {xs : List (FencedAct Val)}
-    → Exec (FencedLTS v0) s xs t
+    → Exec (fenced_lts v0) s xs t
     → s.issued ≤ t.issued
 issued_monotone nil = omega
 issued_monotone (step f_grant rest) = omega (issued_monotone rest)
@@ -162,7 +162,7 @@ issued_monotone (step (f_install _ _) rest) = issued_monotone rest
 -- Only `grant_token` issues a token: an execution without one leaves the number issued unchanged.
 pub issued_unchanged_without_grant {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s t : FencedState Val} {xs : List (FencedAct Val)}
-    → Exec (FencedLTS v0) s xs t
+    → Exec (fenced_lts v0) s xs t
     → ¬ InList grant_token xs
     → t.issued ≡ s.issued
 issued_unchanged_without_grant nil _ = refl
@@ -181,10 +181,10 @@ pub record FencedInv {ℓ} {Val : Type ℓ} (s : FencedState Val) : Type ℓ whe
   pub pool_granted : (tok : ℕ) (v : Val) → InList (tok, v) s.pool → Granted s tok
 
 pub fenced_invariant {ℓ} :
-    {Val : Type ℓ} (v0 : Val) (s : FencedState Val) → Reachable (FencedLTS v0) s → FencedInv s
+    {Val : Type ℓ} (v0 : Val) (s : FencedState Val) → Reachable (fenced_lts v0) s → FencedInv s
 fenced_invariant {Val = Val} v0 s r = invariant_sound inv s r
   where
-    inv : InductiveInvariant (FencedLTS v0) FencedInv
+    inv : InductiveInvariant (fenced_lts v0) FencedInv
     inv = record {
       init_holds = λ st hi. record {
         fence_le_issued = omega (hi.0, hi.1);
@@ -237,7 +237,7 @@ pub data LastCommit {ℓ} {Val : Type ℓ} (tok : ℕ) (v : Val) : List (FencedA
 pub committed_write_granted {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)} {tok : ℕ}
     {v : Val}
-    → Exec (FencedLTS v0) s₀ xs s
+    → Exec (fenced_lts v0) s₀ xs s
     → InList (commit_write tok v) xs
     → Granted s tok
 committed_write_granted nil hm = elim hm [ ]
@@ -262,7 +262,7 @@ past_other_action tail (inr h) = inr (h.0, last_there h.1)
 -- Storage holds the last write that an execution commits, or what it held before if there is none.
 pub stored_is_last_commit {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s t : FencedState Val} {xs : List (FencedAct Val)}
-    → Exec (FencedLTS v0) s xs t
+    → Exec (fenced_lts v0) s xs t
     → (NoCommit xs × (t.stored ≡ s.stored)) ⊎ ((tok : ℕ) × LastCommit tok t.stored xs)
 stored_is_last_commit nil = inl (λ _ _ hm. elim hm [ ], refl)
 stored_is_last_commit (step f_grant rest) =
@@ -284,8 +284,8 @@ stored_is_last_commit (step (f_commit {tok = k} {v = w} _ _ _) rest) =
 -- storage holds the initial value, or storage holds the last write committed.
 pub fenced_writes_granted {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
-    → (FencedLTS v0).Init s₀
-    → Exec (FencedLTS v0) s₀ xs s
+    → (fenced_lts v0).Init s₀
+    → Exec (fenced_lts v0) s₀ xs s
     → ((tok : ℕ) (v : Val) → InList (tok, v) s.pool → Granted s tok)
       × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
 fenced_writes_granted {v0 = v0} {s₀ = s₀} {s = s} {xs = xs} hi ex =
@@ -299,8 +299,8 @@ fenced_writes_granted {v0 = v0} {s₀ = s₀} {s = s} {xs = xs} hi ex =
 -- none was committed on the way there, and storage holds the initial value.
 pub nothing_committed_before_grant {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
-    → (FencedLTS v0).Init s₀
-    → Exec (FencedLTS v0) s₀ xs s
+    → (fenced_lts v0).Init s₀
+    → Exec (fenced_lts v0) s₀ xs s
     → s.issued ≡ 0
     → (s.pool ≡ []) × NoCommit xs × (s.stored ≡ v0)
 nothing_committed_before_grant {Val = Val} {s = s} {xs = xs} hi ex none =
@@ -324,7 +324,7 @@ pub stale_token_excluded {ℓ} :
     {t_old t_new : ℕ} {v : Val}
     → t_old < t_new
     → t_new ≤ s₁.fence
-    → Exec (FencedLTS v0) s₁ xs s₂
+    → Exec (fenced_lts v0) s₁ xs s₂
     → FencedStep s₂ (commit_write t_old v) s₃
     → ⊥
 stale_token_excluded lt le ex (f_commit _ _ f_le) = absurd (omega (lt, le, fence_monotone ex, f_le))

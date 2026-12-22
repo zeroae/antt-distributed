@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌≤◌
 from distributed.Algebra.Semilattice use
     CvRdtSpec, JoinSemilattice, fold_join, fold_join_same_elements
 from distributed.Impossibility.Calm use MonotonePred, monotone_pred_holds_of_larger_fold
-from distributed.Network.Channel use SubBag
+from distributed.Network.Channel use ListSubset
 from distributed.Time.VectorClock use
     VC, vc_join, vc_join_assoc, vc_join_comm, vc_join_idem, vc_join_zero_left, vc_tick, vc_tick_le,
     vc_zero
@@ -14,8 +14,8 @@ from std.List use List
 from std.Path use ap, fun_ext, ◌≡◌
 
 -- The G-Counter join-semilattice over `VC = ℕ → ℕ` with pointwise `max` and bottom `vc_zero`.
-abbrev pub GCounterLat : JoinSemilattice {0}
-GCounterLat = record {
+abbrev pub gcounter_lat : JoinSemilattice {0}
+gcounter_lat = record {
   A = VC;
   bot = vc_zero;
   join = vc_join;
@@ -26,7 +26,7 @@ GCounterLat = record {
 }
 
 -- Local increment at replica `p` is inflationary (`le v (vc_tick p v)`).
-pub gcounter_spec : CvRdtSpec GCounterLat ℕ
+pub gcounter_spec : CvRdtSpec gcounter_lat ℕ
 gcounter_spec = record {
   apply = λ v p. vc_tick p v;
   inflationary = λ v p. fun_ext λ i. grind (vc_tick_le p v i);
@@ -35,23 +35,23 @@ gcounter_spec = record {
 -- Two lists that hold the same G-Counter states, in any order and with any duplication, fold to the
 -- same counter vector.
 pub gcounter_fold_join_same_elements : (xs ys : List VC)
-    → SubBag xs ys
-    → SubBag ys xs
-    → fold_join {L = GCounterLat} xs ≡ fold_join {L = GCounterLat} ys
+    → ListSubset xs ys
+    → ListSubset ys xs
+    → fold_join {L = gcounter_lat} xs ≡ fold_join {L = gcounter_lat} ys
 gcounter_fold_join_same_elements xs ys sub1 sub2 =
-    fold_join_same_elements {L = GCounterLat} xs ys sub1 sub2
+    fold_join_same_elements {L = gcounter_lat} xs ys sub1 sub2
 
 -- "Entry `p` of the counter is at least `k`" is a monotone predicate on counter vectors.
-pub gcounter_threshold_monotone : (p k : ℕ) → MonotonePred GCounterLat λ v. k ≤ v p
+pub gcounter_threshold_monotone : (p k : ℕ) → MonotonePred gcounter_lat λ v. k ≤ v p
 gcounter_threshold_monotone p k x y hxy hkx =
     let eq_p : vc_join x y p ≡ y p = ap (λ f. f p) hxy in grind (hkx, eq_p)
 
 -- If entry `p` of the join of `xs` is at least `k`, so is entry `p` of the join of any list
 -- `global` that holds every element of `xs`.
 pub gcounter_threshold_holds_of_larger_fold : (p k : ℕ) (xs global : List VC)
-    → SubBag xs global
-    → k ≤ (fold_join {L = GCounterLat} xs) p
-    → k ≤ (fold_join {L = GCounterLat} global) p
+    → ListSubset xs global
+    → k ≤ (fold_join {L = gcounter_lat} xs) p
+    → k ≤ (fold_join {L = gcounter_lat} global) p
 gcounter_threshold_holds_of_larger_fold p k xs global sub h =
-    monotone_pred_holds_of_larger_fold GCounterLat (λ v. k ≤ v p) (gcounter_threshold_monotone p k)
+    monotone_pred_holds_of_larger_fold gcounter_lat (λ v. k ≤ v p) (gcounter_threshold_monotone p k)
       xs global sub h
