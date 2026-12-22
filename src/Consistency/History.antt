@@ -1,9 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Concurrent operation histories, real-time precedence, and sequential object specifications.
+-- Concurrent operation histories, real-time precedence, program order, and sequential object
+-- specifications.
 -- Follows Herlihy & Wing (1990), "Linearizability: A Correctness Condition for Concurrent Objects".
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
 
 -- A completed operation event with process identifier, target object, operation, response,
 -- and physical invocation/response interval `[inv_t, ret_t]`.
@@ -34,6 +36,13 @@ rt_trans {b = b} h1 h2 = omega (h1, b.well_formed, h2)
 pub rt_asym {ℓ} :
     {Obj Op Resp : Type ℓ} {a b : OpEvent Obj Op Resp} → RealTimeBefore a b → ¬ RealTimeBefore b a
 rt_asym {a = a} {b = b} h1 h2 = absurd (omega (a.well_formed, b.well_formed, h1, h2))
+
+-- Program order: `e₁` and `e₂` are of one process, and `e₁` returned before `e₂` was invoked. It is
+-- read off the events, so a history cannot supply another one. Two operations of one process whose
+-- intervals meet are not ordered.
+abbrev pub ProgramBefore {ℓ} :
+    {Obj Op Resp : Type ℓ} → OpEvent Obj Op Resp → OpEvent Obj Op Resp → Type 0
+ProgramBefore e₁ e₂ = (e₁.proc ≡ e₂.proc) × RealTimeBefore e₁ e₂
 
 -- Sequential specification of a single concurrent object.
 pub record SeqSpec {ℓ} (Op Resp : Type ℓ) : Type (ℓ + 1) where

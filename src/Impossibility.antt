@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Classical impossibility and separation theorems: CAP, epistemic ambiguity, and CALM non-monotonicity.
+-- Classical impossibility and separation theorems: the two-history lemma behind CAP, epistemic
+-- ambiguity, and CALM non-monotonicity.
 pub mod Cap
 pub mod Ambiguity
 pub mod Calm

@@ -84,13 +84,14 @@ try {
   chmodRecursive(pkgDir, 0o555);
 
   const consumerSrc = `from distributed.Consistency.Linearizability use Linearizable
-from distributed.Impossibility.Cap use AtomicRegSpec, PartitionedAvailableProtocol, cap_impossibility, partitioned_history, read_only_history
+from distributed.Impossibility.Cap use AtomicRegSpec, cap_two_history_lemma, read_only_history, write_then_read_history
+from Prim.Native.Nat use ℕ
 
-pub cap_check : (P : PartitionedAvailableProtocol)
-    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+pub cap_check : (v : ℕ)
+    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
+    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
     → ⊥
-cap_check = cap_impossibility
+cap_check = cap_two_history_lemma
 `;
 
   // ---- Mode 1: Direct node_modules mount (Option 1 — works today with unmodified @zeroae/antt) ----
