@@ -1,31 +1,30 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Example 4: Positive linearizability proof of an atomic register execution alongside an instance of
--- the two-history CAP argument.
+-- Example 4: Two register histories that are linearizable, and one that is not, by the two-history
+-- lemma at the core of the CAP argument.
 -- Demonstrates `Consistency.Linearizability` and `Impossibility.Cap`.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.Linearizability use
-    Linearizable, ObjOrderValid, SeqConsistent, linearizable_implies_sc
+    FirstOn, ImmediatelyBeforeOn, Linearizable, ObjOrderValid, SeqConsistent,
+    linearizable_implies_sc
 from distributed.Impossibility.Cap use
-    AtomicRegSpec, RegStep, SingleObj, TwoIdx, cap_impossibility, ev_read, ev_write,
-    partitioned_history, read_only_history, reg0, step_read, step_write
+    AtomicRegSpec, RegStep, SingleObj, SoloIdx, TwoIdx, cap_two_history_lemma, ev_read,
+    ev_solo_read, ev_write, read_only_history, reg0, step_read, step_write, write_then_read_history
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, ◌≡◌
 
--- Positive check: `Write(1)` at `[0, 1]` followed by `Read → 1` at `[2, 3]` IS linearizable!
+-- Positive check: a write of `1` at `[0, 1]` followed by a read of `1` at `[2, 3]` is linearizable.
+-- The write is numbered 0 and the read 1; the write starts from the initial state, and the read from
+-- the write's post-state.
 pub write_then_read_one_is_linearizable :
-    Linearizable {0, 0} (partitioned_history 1) λ _. AtomicRegSpec
-unfolding partitioned_history
+    Linearizable (write_then_read_history 1) λ _. AtomicRegSpec
+unfolding write_then_read_history
 write_then_read_one_is_linearizable = record {
-  pt = λ i. elim i [ ev_write ↦ 0 | ev_read ↦ 2 ];
-  ord = λ i j. pt_fn i < pt_fn j;
-  is_total = record {
-    irrefl = λ i h. absurd (omega h);
-    trans = λ _ _ _ h1 h2. omega (h1, h2);
-    total = tot;
-  };
+  pt = pt_fn;
+  num = num_fn;
+  num_inj = inj;
   in_interval = in_iv;
-  respects_pt = λ _ _ lt. lt;
+  respects_pt = mono;
   valid_obj = vo;
 }
   where
@@ -33,17 +32,27 @@ write_then_read_one_is_linearizable = record {
     pt_fn ev_write = 0
     pt_fn ev_read = 2
 
-    tot : (i j : TwoIdx) → (i ≡ j → ⊥) → (pt_fn i < pt_fn j) ⊎ (pt_fn j < pt_fn i)
-    tot ev_write ev_write neq = absurd (neq refl)
-    tot ev_write ev_read _ = inl omega
-    tot ev_read ev_write _ = inr omega
-    tot ev_read ev_read neq = absurd (neq refl)
+    num_fn : TwoIdx → ℕ
+    num_fn ev_write = 0
+    num_fn ev_read = 1
+
+    inj : (i j : TwoIdx) → num_fn i ≡ num_fn j → i ≡ j
+    inj ev_write ev_write _ = refl
+    inj ev_write ev_read eq = absurd (omega eq)
+    inj ev_read ev_write eq = absurd (omega eq)
+    inj ev_read ev_read _ = refl
 
     in_iv : (i : TwoIdx)
-        → (((partitioned_history 1).ev i).inv_t ≤ pt_fn i)
-          × (pt_fn i ≤ ((partitioned_history 1).ev i).ret_t)
+        → (((write_then_read_history 1).ev i).inv_t ≤ pt_fn i)
+          × (pt_fn i ≤ ((write_then_read_history 1).ev i).ret_t)
     in_iv ev_write = (omega, omega)
     in_iv ev_read = (omega, omega)
+
+    mono : (i j : TwoIdx) → pt_fn i < pt_fn j → num_fn i < num_fn j
+    mono ev_write ev_write h = absurd (omega h)
+    mono ev_write ev_read _ = omega
+    mono ev_read ev_write h = absurd (omega h)
+    mono ev_read ev_read h = absurd (omega h)
 
     pre_fn : TwoIdx → ℕ
     pre_fn ev_write = 0
@@ -56,46 +65,59 @@ write_then_read_one_is_linearizable = record {
     step_ok : (i : TwoIdx)
         → RegStep
             (pre_fn i)
-            ((partitioned_history 1).ev i).op
-            ((partitioned_history 1).ev i).resp
+            ((write_then_read_history 1).ev i).op
+            ((write_then_read_history 1).ev i).resp
             (post_fn i)
     step_ok ev_write = step_write
     step_ok ev_read = step_read
 
-    first_ok : (i : TwoIdx) → ((k : TwoIdx) → (pt_fn k < pt_fn i) → ⊥) → pre_fn i ≡ 0
-    first_ok ev_write _ = refl
-    first_ok ev_read no_prev = absurd (no_prev ev_write omega)
+    nothing_between : (k : TwoIdx) → 0 < num_fn k → ¬ (num_fn k < 1)
+    nothing_between k h1 h2 = absurd (omega (h1, h2))
 
-    adj_ok : (i j : TwoIdx) → pt_fn i < pt_fn j → post_fn i ≡ pre_fn j
-    adj_ok ev_write ev_write h = absurd (omega h)
-    adj_ok ev_write ev_read _ = refl
-    adj_ok ev_read ev_write h = absurd (omega h)
-    adj_ok ev_read ev_read h = absurd (omega h)
+    source : (i : TwoIdx)
+        → (FirstOn (write_then_read_history 1) reg0 num_fn i × (pre_fn i ≡ 0))
+          ⊎ ((j : TwoIdx) × ImmediatelyBeforeOn (write_then_read_history 1) reg0 num_fn j i
+              × (post_fn j ≡ pre_fn i))
+    source ev_write = inl (λ k _ lt. absurd (omega lt), refl)
+    source ev_read = inr (ev_write, (refl, omega, λ k _. nothing_between k), refl)
 
-    ev_obj : (k : TwoIdx) → ((partitioned_history 1).ev k).obj ≡ reg0
-    ev_obj ev_write = refl
-    ev_obj ev_read = refl
-
-    vo : (x : SingleObj)
-        → ObjOrderValid {0, 0} (partitioned_history 1) x AtomicRegSpec λ i j. pt_fn i < pt_fn j
+    vo : (x : SingleObj) → ObjOrderValid (write_then_read_history 1) x AtomicRegSpec num_fn
     vo reg0 = record {
       pre = pre_fn;
       post = post_fn;
       step_valid = λ i _. step_ok i;
-      init_first = λ i _ np. first_ok i λ k lt. np k (ev_obj k) lt;
-      adjacent_chain = λ i j _ _ lt _. adj_ok i j lt;
+      pre_source = λ i _. source i;
     }
 
--- Corollary: the same execution is sequentially consistent by `linearizable_implies_sc`.
-pub write_then_read_one_is_sc : SeqConsistent {0, 0} (partitioned_history 1) λ _. AtomicRegSpec
+-- Corollary: the same history is sequentially consistent by `linearizable_implies_sc`.
+pub write_then_read_one_is_sc : SeqConsistent (write_then_read_history 1) λ _. AtomicRegSpec
 write_then_read_one_is_sc = linearizable_implies_sc write_then_read_one_is_linearizable
 
--- Negative check via the CAP argument: a read that returns `0` both alone and after a completed
--- `write 1` cannot be linearizable in both histories.
-pub stale_local_read_refutes_linearizability :
-    Linearizable {0, 0} (read_only_history 0) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history 0) (λ _. AtomicRegSpec)
-    → ⊥
-stale_local_read_refutes_linearizability =
-    cap_impossibility
-      (record { n2_solo_val = 0; n2_part_val = 0; partition_indistinguishable = refl })
+-- Positive check: a lone read of the initial value `0` is linearizable.
+pub read_only_zero_is_linearizable : Linearizable (read_only_history 0) λ _. AtomicRegSpec
+unfolding read_only_history
+read_only_zero_is_linearizable = record {
+  pt = λ _. 2;
+  num = λ _. 0;
+  num_inj = one_op;
+  in_interval = λ _. (omega, omega);
+  respects_pt = λ _ _ lt. absurd (omega lt);
+  valid_obj = vo;
+}
+  where
+    one_op : (i j : SoloIdx) → ◌≡◌ {A = ℕ} 0 0 → i ≡ j
+    one_op ev_solo_read ev_solo_read _ = refl
+
+    vo : (x : SingleObj) → ObjOrderValid (read_only_history 0) x AtomicRegSpec λ _. 0
+    vo reg0 = record {
+      pre = λ _. 0;
+      post = λ _. 0;
+      step_valid = λ _ _. step_read;
+      pre_source = λ _ _. inl (λ _ _ lt. absurd (omega lt), refl);
+    }
+
+-- Negative check, by the two-history lemma: the read may return `0` when nothing was written, so it
+-- may not return `0` after a write of `1` has returned.
+pub stale_read_after_write_is_not_linearizable :
+    ¬ Linearizable (write_then_read_history 0) λ _. AtomicRegSpec
+stale_read_after_write_is_not_linearizable = cap_two_history_lemma 0 read_only_zero_is_linearizable

@@ -31,8 +31,7 @@ use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
 from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
 use distributed.Impossibility.Cap
-from distributed.Impossibility.Cap use
-    AtomicRegSpec, PartitionedAvailableProtocol, partitioned_history, read_only_history
+from distributed.Impossibility.Cap use AtomicRegSpec, read_only_history, write_then_read_history
 use distributed.Network.Channel
 from distributed.Network.Channel use AsyncChannel, FifoChannel, InList, SubBag, ValidAsyncChannel
 use distributed.Network.Crash
@@ -206,23 +205,28 @@ bounded_idempotency_protected = Lease.bounded_idempotency_protected
 
 -- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
 
--- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both definitions admit
--- an infinite index with no first event, over which they accept histories no register produces.
-pub linearizable_implies_sc {ℓ κ} :
+-- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both number the operations
+-- injectively by natural numbers, so each operation has finitely many before it, and both give every
+-- operation's pre-state: the initial state, or the post-state of its immediate predecessor on the
+-- object. Program order is read off the events (`ProgramBefore`).
+pub linearizable_implies_sc {ℓ} :
     {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
-    → Linearizable {ℓ, κ} H specs
-    → SeqConsistent {ℓ, κ} H specs
+    → Linearizable H specs
+    → SeqConsistent H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Locality (after Herlihy & Wing 1990): per-object witnesses with distinct linearization points
--- (`ObjLinearizable`) compose globally. Some linearizable one-object histories have no such witness.
-pub linearizability_local {ℓ} :
+-- Locality with distinct points (after Herlihy & Wing 1990): per-object witnesses whose linearization
+-- points are distinct for distinct operations (`ObjLinearizable`) compose to a linearization of the
+-- whole history, when the objects are numbered injectively below a bound. Herlihy and Wing's theorem
+-- has neither restriction; some linearizable one-object histories have no such witness.
+pub locality_with_distinct_points {ℓ} :
     {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
-    (oid : Obj → ℕ)
+    (oid : Obj → ℕ) (bound : ℕ)
+    → ((x : Obj) → oid x < bound)
     → ((x y : Obj) → oid x ≡ oid y → x ≡ y)
     → ((x : Obj) → ObjLinearizable H x (specs x))
-    → Linearizable {ℓ, 0} H specs
-linearizability_local = Linearizability.linearizability_local
+    → Linearizable H specs
+locality_with_distinct_points = Linearizability.locality_with_distinct_points
 
 -- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
 -- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
@@ -294,14 +298,15 @@ rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- ---- Layer 6: Classical Impossibilities & Lower Bounds ----
 
--- The two-history core of the CAP argument (after Gilbert & Lynch 2002): a read that returns the
--- same value alone and after a completed `write 1` is not linearizable in both histories. `P` is
--- two numbers and an assumed equality; nodes, messages, partitions and availability are not modelled.
-pub cap_impossibility : (P : PartitionedAvailableProtocol)
-    → Linearizable {0, 0} (read_only_history P.n2_solo_val) (λ _. AtomicRegSpec)
-    → Linearizable {0, 0} (partitioned_history P.n2_part_val) (λ _. AtomicRegSpec)
+-- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): no value `v` is
+-- the read's result both in a linearizable read-only history and in a linearizable history where a
+-- write of `1` returns before the read is invoked. This is not the CAP theorem: nodes, messages,
+-- partitions and availability are not modelled.
+pub cap_two_history_lemma : (v : ℕ)
+    → Linearizable (read_only_history v) (λ _. AtomicRegSpec)
+    → Linearizable (write_then_read_history v) (λ _. AtomicRegSpec)
     → ⊥
-cap_impossibility = Cap.cap_impossibility
+cap_two_history_lemma = Cap.cap_two_history_lemma
 
 -- No exact commit-time expiry check without an observable commit clock. The guard takes no time
 -- argument, so the hypothesis asks one Boolean to be both `true` and `false`.
