@@ -7,7 +7,7 @@
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use OpEvent, ProgramBefore, RealTimeBefore, SeqSpec
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Path use refl, subst, ◌≡◌
 
 -- A concurrent history over event index type `I`, targeting objects in `Obj`. `I` may be infinite.
 -- The events are all there is: program order is `ProgramBefore`, read off them.
