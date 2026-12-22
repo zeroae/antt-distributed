@@ -6,9 +6,11 @@ from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
 from distributed.Algebra.NetworkCalculus use
     Flow, HasArrivalCurve, HasServiceCurve, rate_latency_backlog, rate_latency_curve,
     token_bucket_curve
-from distributed.Time.BoundedClock use Calibration, ValidSample, certified_width_bound, lower, upper
+from distributed.Time.BoundedClock use
+    Calibration, ValidSample, certified_interval, certified_width_bound, lower, upper
 from distributed.Time.Lease use Lease, LeaseGuard, lease_mutual_exclusion
 from std.Bool use true
+from std.Path use refl, ◌≡◌
 
 -- Two gateways with 2 ms initial error and 200 ppm drift over a 5000 ms calibration age
 -- (`ceil(5000 * 200 / 1_000_000) = 1 ms`, so total radius = 3 ms each).
@@ -31,6 +33,22 @@ pub concrete_window_width : {w₁ w₂ t_sub t_obs : ℕ}
     → upper (gw_cal w₂) 5000 - lower (gw_cal w₁) 5000 ≤ 24
 concrete_window_width vs1 vs2 ord elapsed =
     let b = certified_width_bound vs1 vs2 ord omega in omega (b, elapsed)
+
+-- Two gateway samples 12 ms apart, each off by its full 3 ms radius: the submit clock shows 5997 at
+-- true time 6000, and the observe clock shows 6015 at true time 6012.
+pub gw_submit_sample : ValidSample (gw_cal 997) 5000 6000
+gw_submit_sample = record { is_healthy = refl; within_age = omega; err_hi = omega; err_lo = omega }
+
+pub gw_observe_sample : ValidSample (gw_cal 1015) 5000 6012
+gw_observe_sample = record { is_healthy = refl; within_age = omega; err_hi = omega; err_lo = omega }
+
+-- For a commit at any instant between them, the certified interval is `[5994, 6018]`, computed by
+-- unfolding its definition. Its width is the 24 ms of the bound above.
+pub concrete_certified_ends : {t_commit : ℕ} (after : 6000 ≤ t_commit) (before : t_commit ≤ 6012)
+    → ((certified_interval gw_submit_sample gw_observe_sample after before).lo ≡ 5994)
+      × ((certified_interval gw_submit_sample gw_observe_sample after before).hi ≡ 6018)
+unfolding certified_interval
+concrete_certified_ends after before = (refl, refl)
 
 -- Concrete lease handover safety: Lease 1 expires at 1000, Lease 2 starts at 1000.
 -- No physical instant `t` allows both owners to hold valid bounded-clock guards simultaneously.

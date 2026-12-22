@@ -196,8 +196,9 @@ pub truetime_order_sound :
     (a b : Interval) {t₁ t₂ : ℕ} → Contains a t₁ → Contains b t₂ → StrictlyBefore a b → t₁ < t₂
 truetime_order_sound = BoundedClock.truetime_order_sound
 
--- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂` (an upper bound, not
--- shown tight; the fourth hypothesis is not needed).
+-- Two-sample commit-interval width bound: `U₂ - L₁ ≤ elapsed + 2 r₁ + 2 r₂`. The bound is tight:
+-- `BoundedClock.certified_width_bound_attained` meets it with equality. The fourth hypothesis is
+-- not needed.
 pub certified_width_bound : {cal₁ cal₂ : Calibration} {a₁ a₂ t_sub t_obs : ℕ}
     → ValidSample cal₁ a₁ t_sub
     → ValidSample cal₂ a₂ t_obs
