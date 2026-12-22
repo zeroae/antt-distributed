@@ -3,7 +3,8 @@
 -- Example 1: Grow-Only Counter (G-Counter) state-based CRDT (Shapiro et al., SSS 2011).
 -- Demonstrates `Algebra.Semilattice` + `Time.VectorClock` + `Impossibility.Calm`.
 from Prim.Native.Nat use ℕ, ◌≤◌
-from distributed.Algebra.Semilattice use CvRdtSpec, JoinSemilattice, fold_join, sec_convergence
+from distributed.Algebra.Semilattice use
+    CvRdtSpec, JoinSemilattice, fold_join, fold_join_same_elements
 from distributed.Impossibility.Calm use MonotonePred, calm_monotone_coordination_free
 from distributed.Network.Channel use SubBag
 from distributed.Time.VectorClock use
@@ -31,13 +32,14 @@ gcounter_spec = record {
   inflationary = λ v p. fun_ext λ i. grind (vc_tick_le p v i);
 }
 
--- Join convergence: two lists holding the same G-Counter states, in any order and with any
--- duplication, fold to the same counter vector.
-pub gcounter_sec_convergence : (xs ys : List VC)
+-- Two lists that hold the same G-Counter states, in any order and with any duplication, fold to the
+-- same counter vector.
+pub gcounter_fold_join_same_elements : (xs ys : List VC)
     → SubBag xs ys
     → SubBag ys xs
     → fold_join {L = GCounterLat} xs ≡ fold_join {L = GCounterLat} ys
-gcounter_sec_convergence xs ys sub1 sub2 = sec_convergence {L = GCounterLat} xs ys sub1 sub2
+gcounter_fold_join_same_elements xs ys sub1 sub2 =
+    fold_join_same_elements {L = GCounterLat} xs ys sub1 sub2
 
 -- Monotone threshold: once replica `p`'s entry reaches at least `k` locally
 -- on a subset of updates `xs`, the global merged counter is guaranteed to be `≥ k` at `p`.

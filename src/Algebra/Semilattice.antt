@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Bounded join-semilattices, state-based CRDTs (CvRDTs), and Strong Eventual Consistency (SEC).
+-- Bounded join-semilattices, joins of lists of updates, and state-based CRDT replicas (CvRDTs).
 -- Follows Shapiro, Preguiça, Baquero & Zawirski (SSS 2011), "Conflict-Free Replicated Data Types".
 from distributed.Network.Channel use InList, SubBag, here, there
 from distributed.Transition.LTS use Exec, LTS, nil, step
@@ -83,12 +83,12 @@ mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
   pub fold_join_subbag : (xs ys : List L.A) → SubBag xs ys → le (fold_join xs) (fold_join ys)
   fold_join_subbag xs ys sub = fold_join_lub xs λ x hx. fold_join_mem ys (sub x hx)
 
-  -- Join convergence, the algebraic core of Strong Eventual Consistency (Shapiro et al. 2011):
-  -- two lists with the same elements, in any order and with any duplication, have the same join.
-  -- It is a fact about `fold_join`; it is not stated about replicas or executions of `CvRdtLTS`.
-  pub sec_convergence :
+  -- Two lists with the same elements, in any order and with any duplication, have the same join.
+  -- It is a fact about `fold_join`, on which the convergence argument of Shapiro et al. (2011)
+  -- rests; it is not stated about replicas or executions of `CvRdtLTS`.
+  pub fold_join_same_elements :
       (xs ys : List L.A) → SubBag xs ys → SubBag ys xs → fold_join xs ≡ fold_join ys
-  sec_convergence xs ys sub1 sub2 =
+  fold_join_same_elements xs ys sub1 sub2 =
       le_antisymm (fold_join_subbag xs ys sub1) (fold_join_subbag ys xs sub2)
 
 -- State-based CRDT (CvRDT) replica LTS: local updates are inflationary (`s ≤ s'`) and remote

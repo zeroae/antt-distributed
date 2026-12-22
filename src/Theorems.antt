@@ -240,13 +240,14 @@ causal_implies_mr = Axiomatic.causal_implies_mr
 
 -- ---- Layer 5: Algebraic Foundations (CRDTs, PCMs, Deduplication, Network Calculus) ----
 
--- Join convergence, the algebraic core of Strong Eventual Consistency (Shapiro et al. 2011): lists
--- with the same elements have the same join. Not stated about executions of `CvRdtLTS`.
-pub sec_convergence {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
+-- Two lists with the same elements, in any order and with any duplication, have the same join: a fact
+-- about folds, used in the convergence argument of Shapiro et al. (2011). Not stated about replicas
+-- or executions of `CvRdtLTS`.
+pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.A)
     → SubBag xs ys
     → SubBag ys xs
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
-sec_convergence = Semilattice.sec_convergence
+fold_join_same_elements = Semilattice.fold_join_same_elements
 
 -- Mutual exclusion of exclusive ownership in `ExclPCM` (Calcagno-O'Hearn-Yang 2007).
 pub excl_no_double_ownership {ℓ} :
