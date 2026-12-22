@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Linear-time temporal operators, stuttering runs, constructive fairness, and well-founded liveness.
+-- Linear-time temporal operators, stuttering runs, fairness conditions on state predicates, and
+-- well-founded liveness.
 -- Follows Lamport (1994), "The Temporal Logic of Actions", and Manna & Pnueli (1995).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use InductiveInvariant, LTS
@@ -111,32 +112,35 @@ leads_to_trans {P = P} {Q = Q} {R = R} {σ = σ} pq qr n pn =
     let q_at : LiftPred Q (suffix (n + eq.0) σ) = subst Q (ap σ omega) eq.1 in
     let er = qr (n + eq.0) q_at in (eq.0 + er.0, subst R (ap σ omega) er.1)
 
--- Weak fairness (after Lamport TLA): if `En` holds eventually always, `Taken` holds infinitely often.
--- Both are predicates on states; nothing ties `Taken` to an action of a transition system.
-abbrev pub WeakFairness {ℓ μ ν} :
+-- Weak fairness of state predicates (after Lamport TLA): if `En` holds eventually always, `Taken`
+-- holds infinitely often. Both are predicates on states; nothing ties `Taken` to an action of a
+-- transition system.
+abbrev pub StateWeakFairness {ℓ μ ν} :
     {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
-WeakFairness En Taken σ = EventuallyAlways (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
+StateWeakFairness En Taken σ = EventuallyAlways (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
 
--- Strong fairness (after Lamport TLA): if `En` holds infinitely often, `Taken` holds infinitely
--- often. Both are predicates on states, as in `WeakFairness`.
-abbrev pub StrongFairness {ℓ μ ν} :
+-- Strong fairness of state predicates (after Lamport TLA): if `En` holds infinitely often, `Taken`
+-- holds infinitely often. Both are predicates on states, as in `StateWeakFairness`.
+abbrev pub StateStrongFairness {ℓ μ ν} :
     {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
-StrongFairness En Taken σ = InfinitelyOften (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
+StateStrongFairness En Taken σ =
+    InfinitelyOften (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
 
--- Strong fairness implies weak fairness.
+-- For the same two state predicates, `StateStrongFairness` implies `StateWeakFairness`.
 pub sf_implies_wf {ℓ μ ν} : {S : Type ℓ} {En : S → Type μ} {Taken : S → Type ν} {σ : Behavior S}
-    → StrongFairness En Taken σ
-    → WeakFairness En Taken σ
+    → StateStrongFairness En Taken σ
+    → StateWeakFairness En Taken σ
 sf_implies_wf {En = En} {σ = σ} sf ea = sf io
   where
     io : InfinitelyOften (LiftPred En) σ
     io n = (ea.0, subst En (ap σ omega) (ea.1 n))
 
--- Constructive WF1 (contrapositive form, zero axioms): under weak fairness, a behavior cannot
--- remain forever in `P ∧ ¬ Q` when `P ∧ ¬ Q` enables a `Taken` transition that leaves `P ∧ ¬ Q`.
+-- Constructive WF1 (contrapositive form, zero axioms): when `P` implies `En`, no state satisfies
+-- both `P` and `Taken`, and `StateWeakFairness En Taken` holds of `σ`, then `P` cannot hold at every
+-- state of `σ`.
 pub wf_refutes_forever {ℓ μ ν ξ} :
     {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
-    → WeakFairness En Taken σ
+    → StateWeakFairness En Taken σ
     → ((s : S) → P s → En s)
     → ((s : S) → P s → Taken s → ⊥)
     → Always (LiftPred P) σ

@@ -56,7 +56,7 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, LeadsTo, LiftPred, StutterRun, WeakFairness
+    Always, Behavior, LeadsTo, LiftPred, StateWeakFairness, StutterRun
 from std.Bool use Bool, false, true
 from std.List use List, flat_map
 from std.Logic use ◌↔◌
@@ -112,7 +112,7 @@ leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ} =
 -- state predicates, not actions of a transition system.
 pub wf_refutes_forever {ℓ μ ν ξ} :
     {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
-    → WeakFairness En Taken σ
+    → StateWeakFairness En Taken σ
     → ((s : S) → P s → En s)
     → ((s : S) → P s → Taken s → ⊥)
     → Always (LiftPred P) σ
