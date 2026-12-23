@@ -11,13 +11,12 @@ from distributed.Algebra.Semilattice use
 from distributed.Network.Channel use
     InList, here, in_append_left, in_append_right, in_cons_inv, there
 from distributed.Time.Computation use
-    Acyclic, Before, Computation, FinitePast, Processes, UpTo, processes_finite_past
+    Acyclic, Before, Computation, FinitePast, Processes, UpTo, causal, processes_finite_past
 from distributed.Time.HappensBefore use hb_local, hb_msg, hb_trans
 from distributed.Time.VectorClock use
     AdvanceRule, VC, before_entry_lt, clock_or_zero, entry_le_before, knows, mattern_theorem_10,
-    merged, vc_advance_at, vc_join, vc_join_assoc, vc_join_comm, vc_join_idem, vc_join_left,
-    vc_join_lub, vc_join_right, vc_join_zero_left, vc_le, vc_le_antisymm, vc_le_refl, vc_le_trans,
-    vc_zero
+    own_above_zero, vc_join, vc_join_assoc, vc_join_comm, vc_join_idem, vc_join_left, vc_join_lub,
+    vc_join_right, vc_join_zero_left, vc_le, vc_le_antisymm, vc_le_refl, vc_le_trans, vc_zero
 from native.Bool use leb, leb-eq-true_iff
 from native.Bridge use le_prop
 from native.Decide use dec_le, dec_lt, ℕ_discrete
@@ -43,7 +42,7 @@ pub record ClosedSet {E : Type 0} (R : E → E → Type 0) : Type 0 where
 
 -- The order of the events of one process, `<_l` in the paper.
 abbrev pub LocalBefore : (C : Computation) → C.Event → C.Event → Type 0
-LocalBefore C a b = (C.proc a ≡ C.proc b) × (C.nth a < C.nth b)
+LocalBefore C = (causal C).local_ord
 
 -- Definition 1: a finite set of events that has, with each event, all earlier ones of its process.
 -- It may have no event of some process. The paper assumes an initial event for each process instead.
@@ -493,9 +492,7 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
       → IsLast C X.has (C.proc a) o
       → V a (C.proc a) ≤ clock_or_zero V o (C.proc a)
       → X.has a ≡ true
-  reached X a none h le = absurd (
-      omega (le, above a, ap (λ f. f (C.proc a)) (rule a),
-        vc_advance_at (C.proc a) (d a) (merged C V a)))
+  reached X a none h le = absurd (omega (le, own_above_zero C acyclic past d above V rule a))
   reached X a (some c) h le = elim (dec_lt (C.nth a) (C.nth c)) [
     | yes lt ↦ X.closed a c (sym h.1, lt) h.0
     | no nlt ↦ elim (ℕ_discrete (C.nth a) (C.nth c)) [
@@ -707,11 +704,6 @@ line_to C (suc m) x eq =
 -- For any clocks `V` that follow the rule, with increments above zero.
 mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
     (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) where
-  own_above_zero : (e : C.Event) → 0 < V e (C.proc e)
-  own_above_zero e =
-      omega
-        (above e, ap (λ f. f (C.proc e)) (rule e), vc_advance_at (C.proc e) (d e) (merged C V e))
-
   -- The own entries of a process are in the order of its events.
   own_order :
       (x y : C.Event) → C.proc x ≡ C.proc y → V x (C.proc x) ≤ V y (C.proc x) → C.nth x ≤ C.nth y
@@ -730,7 +722,8 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
   shown_prop p n a b = go a b
     where
       not_both : n ≡ 0 → (x : C.Event) × (C.proc x ≡ p) × (V x p ≡ n) → ⊥
-      not_both z x = absurd (omega (own_above_zero x.0, ap (V x.0) x.1, x.2, z))
+      not_both z x =
+          absurd (omega (own_above_zero C acyclic past d above V rule x.0, ap (V x.0) x.1, x.2, z))
 
       same_one : (x y : (x : C.Event) × (C.proc x ≡ p) × (V x p ≡ n)) → x ≡ y
       same_one x y =
@@ -766,7 +759,7 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
   pub possible_zero : Possible C V vc_zero
   possible_zero = record {
     shown = λ p. inl refl;
-    keeps = λ s r m h. own_above_zero r;
+    keeps = λ s r m h. own_above_zero C acyclic past d above V rule r;
     ends = ∣ (0, λ p h. refl) ∣₁;
   }
 
@@ -843,7 +836,7 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
       → (X.has e ≡ true) ↔ (V e (C.proc e) ≤ time V X (C.proc e))
   in_cut_iff X e = (λ h. (time_is_sup V X).0 e h (C.proc e),
       λ le. ∥∥₁_elim (time_attained V X (C.proc e)) (Bool-set (X.has e) true) λ a. elim a [
-        | inl z ↦ absurd (omega (z, le, own_above_zero e))
+        | inl z ↦ absurd (omega (z, le, own_above_zero C acyclic past d above V rule e))
         | inr w ↦
             inside X e w.0 w.1
               (entry_le_before C acyclic past d above V rule e w.0 (omega (w.2, le)))
@@ -905,7 +898,9 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
               → C.proc e ≡ k
               → V e (C.proc e) ≤ v (C.proc e)
               → InList e l)
-      of_process (inl z) = ([], λ e pe le. absurd (omega (own_above_zero e, le, ap v pe, z)))
+      of_process (inl z) = ([],
+          λ e pe le.
+            absurd (omega (own_above_zero C acyclic past d above V rule e, le, ap v pe, z)))
       of_process (inr x) =
           let r = line_to C (C.nth x.0) x.0 refl in
           (r.0,
@@ -940,7 +935,9 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
             let le = (leb-eq-true_iff (V e (C.proc e)) (v (C.proc e))).0 h in
             elim (dec_lt (C.proc e) k.0) [
               | yes lt ↦ r.1 e lt le
-              | no nlt ↦ absurd (omega (k.1 (C.proc e) (omega nlt), le, own_above_zero e))
+              | no nlt ↦ absurd (
+                  omega (k.1 (C.proc e) (omega nlt), le,
+                    own_above_zero C acyclic past d above V rule e))
             ]);
     closed = λ a e b h.
         (leb-eq-true_iff (V a (C.proc a)) (v (C.proc a))).1

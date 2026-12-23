@@ -236,6 +236,10 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
   own : (e : C.Event) → V e (C.proc e) ≡ merged C V e (C.proc e) + d e
   own e = ap (λ f. f (C.proc e)) (rule e) ∙ vc_advance_at (C.proc e) (d e) (merged C V e)
 
+  -- An event has advanced its own entry, so that entry is above zero.
+  pub own_above_zero : (e : C.Event) → 0 < V e (C.proc e)
+  own_above_zero e = omega (own e, above e)
+
   merged_le : (e : C.Event) → vc_le (merged C V e) (V e)
   merged_le e =
       subst (vc_le (merged C V e)) (sym (rule e)) (vc_advance_le (C.proc e) (d e) (merged C V e))
@@ -314,7 +318,7 @@ mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event
   -- `a` is `b` or happens before it.
   pub entry_le_before : (a b : C.Event) → V a (C.proc a) ≤ V b (C.proc a) → UpTo C b a
   entry_le_before a b le = elim (knows b (C.proc a)) [
-    | inl z ↦ absurd (omega (le, z, own a, above a))
+    | inl z ↦ absurd (omega (le, z, own_above_zero a))
     | inr w ↦ elim (dec_lt (C.nth w.0) (C.nth a)) [
       | yes lt ↦ absurd (omega (before_entry_lt w.0 a (hb_local (w.1, lt)), le, w.2))
       | no nl ↦ elim (ℕ_discrete (C.nth a) (C.nth w.0)) [
