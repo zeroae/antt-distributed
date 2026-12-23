@@ -127,3 +127,29 @@ _Avoid_: Commit point, effect time
 **Local**:
 Said of a property of **Histories**: a history has it exactly when, for each object, the part of the history on that object has it.
 _Avoid_: Compositional, modular
+
+### Causality and clocks
+
+**Computation**:
+The events of a message-passing system: each process has a sequence of events, and each event that receives a message names the event that sent it. Events of different processes are in no order but **Happens before**.
+_Avoid_: Execution, event structure, diagram
+
+**Happens before**:
+The smallest transitive relation on the events of a **Computation** that contains the order within each process and the order from a send to its receive.
+_Avoid_: Causes, precedes, causality relation
+
+**Causal past**:
+The events that **Happen before** a given event.
+_Avoid_: History, cone
+
+**Independent**:
+Said of two events when neither **Happens before** the other. Each event is independent of itself.
+_Avoid_: Parallel, unrelated
+
+**Concurrent**:
+Said of two different events that are **Independent**.
+_Avoid_: Simultaneous
+
+**Vector clock**:
+What gives each event of a **Computation** a number for every process: the larger of what the event before it in its process has and what the sender of its message has, with its own process's number then advanced by a whole number above zero.
+_Avoid_: Version vector, logical time
