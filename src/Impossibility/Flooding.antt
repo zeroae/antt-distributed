@@ -3,25 +3,27 @@
 -- The flooding transducer of a query `P` that is defined everywhere, after Lemma 4.7, Theorem 4.10 and
 -- Proposition 5.2 of Ameloot, Neven & Van den Bussche (J. ACM 60(2), 2013). Each time a node acts, it
 -- sends and stores all the input facts that it has, from its own input, its memory and the messages
--- that it gets, and it outputs the answer of `P` on them. "Since Q is monotone, no incorrect tuples
--- are output this way" (p. 14), and in a fair run every node comes to have the whole input. So for a
--- monotone `P` the transducer computes `P` on every transducer network (`flood_computes`), and it is
--- coordination-free (`flood_coordination_free`). For every `P` it is oblivious (`flood_oblivious`),
--- and its queries are in each language that has `P` (`flood_uses`).
+-- that it gets. In the same step it outputs the answer of `P` on "the part of the input already
+-- accumulated in memory" (p. 14), so a fact that it stores counts for the output from its next step on.
+-- "Since Q is monotone, no incorrect tuples are output this way" (p. 14), and in a fair run every node
+-- comes to have the whole input in its memory. So for a monotone `P` the transducer computes `P` on
+-- every transducer network (`flood_computes`), and it is coordination-free
+-- (`flood_coordination_free`). For every `P` it is oblivious (`flood_oblivious`), and its queries are
+-- in each language that has `P` (`flood_uses`).
 --
 -- The paper's node sends its own input and forwards each message that it gets. This one also sends
 -- what is in its memory, so one query says both what it stores and what it sends. Each fact that a
--- node has is again and again in the buffers of its neighbours, and so fairness delivers it. The
--- paper's output query reads the memory only. This one reads the input, the messages and the memory in
--- one step, so a language has to let a query read one relation as the union of several (`Language`).
+-- node has is again and again in the buffers of its neighbours, and so fairness delivers it.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use
     SameElements, append_subset, difference, in_difference, in_difference_inv, in_flat_map,
     in_flat_map_inv, same_elements_refl, same_elements_sym, same_elements_trans, without_repeats,
     without_repeats_same
 from distributed.Impossibility.Gathering use
-    gather, gather_copies, gather_expressed, gather_rules, gathered, nothing, nothing_expressed
-from distributed.Impossibility.Heartbeats use ConfigurationOn, output_grows, pause_or_step, solo_run
+    gather, gather_expressed, gather_rules, gathered, memory_names, nothing, nothing_expressed,
+    remembered, remembered_is, remembered_reads
+from distributed.Impossibility.Heartbeats use
+    ConfigurationOn, beats, output_grows, pause_or_step, solo_run
 from distributed.Impossibility.Query use
     Fact, Instance, Language, Monotone, Query, Schema, Total, after, same_fact
 from distributed.Impossibility.TransducerNetwork use
@@ -45,7 +47,7 @@ abbrev pub flood : {V : Type 0} {D E : Schema} (P : Query V D E) → Total P →
 flood {D} {E} P total = record {
   Msg = D;
   Mem = D;
-  output = after P (gather D E);
+  output = after P (remembered D E);
   insert = gather D E;
   delete = nothing D E;
   send = gather D E;
@@ -56,15 +58,14 @@ flood {D} {E} P total = record {
 }
 
 -- Its queries are in every language that has `P`: three are unions of conjunctive queries, and the
--- output query is `P`, reading each input relation as the union of its three copies.
+-- output query is `P`, reading the input relations under the names of the memory relations.
 pub flood_uses : {V : Type 0}
     → V
     → {D E : Schema} (P : Query V D E) (total : Total P) (L : Language V) → L.In P
     → Uses (flood P total) L
 flood_uses v {D} {E} P total L p =
-    let expressed = gather_expressed D E v in
-    let gathers = L.has_ucq (gather_rules D E) (gather D E) expressed in
-    (L.after_copies (gather_rules D E) (gather D E) P (gather_copies D E) expressed p, gathers,
+    let gathers = L.has_ucq (gather_rules D E) (gather D E) (gather_expressed D E v) in
+    (L.after_renaming (memory_names D E) (remembered D E) P (remembered_reads D E) p, gathers,
       L.has_ucq [] (nothing D E) (nothing_expressed D E), gathers)
 
 mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P) where
@@ -79,6 +80,17 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
       → all_seen I s m sys ≡ I ++ (m ++ s.1)
   seen_is I s m sys = gathered D E I m s.1 s.0 sys
 
+  -- The input facts that a node has in its memory when it acts.
+  abbrev in_memory :
+      Instance V D → Local same (flood P total) → Instance V D → Instance V System → Instance V D
+  in_memory I s m sys = (remembered D E).answer (reads same (flood P total) I s m sys) tt
+
+  memory_is :
+      (I : Instance V D) (s : Local same (flood P total)) (m : Instance V D)
+      (sys : Instance V System)
+      → in_memory I s m sys ≡ s.1
+  memory_is I s m sys = remembered_is D E I m s.1 s.0 sys
+
   -- It "does not read the relations Id and All".
   pub flood_oblivious : Oblivious same (flood P total)
   flood_oblivious =
@@ -88,7 +100,13 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
         λ I s m sys sys'.
           subst (λ l. SameElements (all_seen I s m sys) l)
             (seen_is I s m sys ∙ sym (seen_is I s m sys')) (same_elements_refl _) in
-      (λ I s m sys sys' d e. P.same_answer _ _ (g I s m sys sys') d.1 e.1,
+      let k : (I : Instance V D) (s : Local same (flood P total)) (m : Instance V D)
+            (sys sys' : Instance V System)
+          → SameElements (in_memory I s m sys) (in_memory I s m sys') =
+        λ I s m sys sys'.
+          subst (λ l. SameElements (in_memory I s m sys) l)
+            (memory_is I s m sys ∙ sym (memory_is I s m sys')) (same_elements_refl _) in
+      (λ I s m sys sys' d e. P.same_answer _ _ (k I s m sys sys') d.1 e.1,
         λ I s m sys sys' d e. g I s m sys sys', λ I s m sys sys' d e. same_elements_refl [],
         λ I s m sys sys' d e. g I s m sys sys')
 
@@ -114,6 +132,13 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
     seen_at_is :
         (s : conf) (x : N.Node) (m : Instance V D) → seen_at s x m ≡ H x ++ (m ++ (s.0 x).1)
     seen_at_is s x m = seen_is (H x) (s.0 x) m (system same (flood P total) N x)
+
+    -- What node `x` has in its memory in the configuration `s`. Its output query runs on this.
+    abbrev memory_at : conf → N.Node → Instance V D → Instance V D
+    memory_at s x m = in_memory (H x) (s.0 x) m (system same (flood P total) N x)
+
+    memory_at_is : (s : conf) (x : N.Node) (m : Instance V D) → memory_at s x m ≡ (s.0 x).1
+    memory_at_is s x m = memory_is (H x) (s.0 x) m (system same (flood P total) N x)
 
     abbrev whole_answer : Instance V E
     whole_answer = P.answer I (total I)
@@ -174,11 +199,13 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
     safe_step s a t safe (k, taken, moves) =
         let part_of = splits_within taken in
         let w = seen_within s a.0 a.1 safe λ f h. (safe a.0).2 f (part_of.0 f h) in
+        let stored : ListSubset (memory_at s a.0 a.1) I =
+          subst (λ l. ListSubset l I) (sym (memory_at_is s a.0 a.1)) (safe a.0).0 in
         subst Safe (sym moves) λ x.
           (node_after N.same_node act no_state (λ m. ListSubset m.1 I) s a.0 a.1 k x
               (λ e. updated_within (safe a.0).0 w) λ n. (safe x).0,
             node_after N.same_node act no_state (λ m. ListSubset m.0 whole_answer) s a.0 a.1 k x
-              (λ e. append_subset (safe a.0).1 (mono _ I _ (total I) w)) λ n. (safe x).1,
+              (λ e. append_subset (safe a.0).1 (mono _ I _ (total I) stored)) λ n. (safe x).1,
             buffer_after N.same_node act no_state (λ b. ListSubset b I) s a.0 a.1 k x
               (λ e.
                 append_subset (λ f h. (safe a.0).2 f (part_of.1 f h))
@@ -201,9 +228,13 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
 
       -- ---- Every node learns every fact ----
 
+      -- Node `x` has the fact in its memory.
+      abbrev Stored : N.Node → Fact V D → ℕ → Type 0
+      Stored x f n = InList f ((r.0.0.state n).0 x).1
+
       -- Node `x` has the fact in its input or in its memory.
       abbrev Knows : N.Node → Fact V D → ℕ → Type 0
-      Knows x f n = InList f (H x) ⊎ InList f ((r.0.0.state n).0 x).1
+      Knows x f n = InList f (H x) ⊎ Stored x f n
 
       -- What a node knows it sees when it acts.
       sees : (x : N.Node) (f : Fact V D) (n : ℕ) (m : Instance V D)
@@ -214,29 +245,33 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
         | inr h ↦ in_append_right (H x) _ (in_append_right m _ h)
       ])
 
-      remembers : (x : N.Node) (f : Fact V D) (n : ℕ) → Knows x f n → Knows x f (suc n)
-      remembers x f n (inl h) = inl h
-      remembers x f n (inr h) = elim (pause_or_step r.0.0 n) [
-        | inl p ↦ inr (subst (λ (s : conf). InList f (s.0 x).1) p.1 h)
-        | inr a ↦ inr (
+      -- Nothing is deleted from a memory.
+      stays_stored : (x : N.Node) (f : Fact V D) (n : ℕ) → Stored x f n → Stored x f (suc n)
+      stays_stored x f n h = elim (pause_or_step r.0.0 n) [
+        | inl p ↦ subst (λ (s : conf). InList f (s.0 x).1) p.1 h
+        | inr a ↦
             subst (λ (s : conf). InList f (s.0 x).1) (sym a.2.2)
               (node_after N.same_node act no_state (λ m. InList f m.1) (r.0.0.state n) a.0.0 a.0.1
                 a.2.0 x
                 (λ e.
                   updated_has f
                     (in_append_left _ _ (subst (λ y. InList f ((r.0.0.state n).0 y).1) (sym e) h)))
-                λ n. h))
+                λ n. h)
       ]
 
-      still_knows : (x : N.Node) (f : Fact V D) (n d : ℕ) → Knows x f n → Knows x f (n + d)
-      still_knows x f n zero k = subst (Knows x f) {x = n} {y = n + 0} omega k
-      still_knows x f n (suc d) k =
-          subst (Knows x f) {x = suc (n + d)} {y = n + suc d} omega
-            (remembers x f (n + d) (still_knows x f n d k))
+      stored_after : (x : N.Node) (f : Fact V D) (n d : ℕ) → Stored x f n → Stored x f (n + d)
+      stored_after x f n zero k = subst (Stored x f) {x = n} {y = n + 0} omega k
+      stored_after x f n (suc d) k =
+          subst (Stored x f) {x = suc (n + d)} {y = n + suc d} omega
+            (stays_stored x f (n + d) (stored_after x f n d k))
+
+      stored_later : (x : N.Node) (f : Fact V D) (n m : ℕ) → n ≤ m → Stored x f n → Stored x f m
+      stored_later x f n m le k =
+          subst (Stored x f) {x = n + (m - n)} {y = m} (omega le) (stored_after x f n (m - n) k)
 
       knows_later : (x : N.Node) (f : Fact V D) (n m : ℕ) → n ≤ m → Knows x f n → Knows x f m
-      knows_later x f n m le k =
-          subst (Knows x f) {x = n + (m - n)} {y = m} (omega le) (still_knows x f n (m - n) k)
+      knows_later x f n m le (inl h) = inl h
+      knows_later x f n m le (inr h) = inr (stored_later x f n m le h)
 
       -- When `z` knows a fact, then from every position on, the fact is at some later one in the
       -- buffer of each neighbour, since `z` sends all it knows each time it acts.
@@ -299,11 +334,27 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
               | inr i ↦ knows_later x f n _ omega (all f i)
             ])
 
-      -- Once a node knows the whole input, it outputs the whole answer the next time it acts.
+      -- Once a node knows the whole input, it stores all of it the next time it acts.
+      stores_all : (x : N.Node) → (n : ℕ) × ((f : Fact V D) → InList f I → Stored x f n)
+      stores_all x =
+          let (n, all) = learns x I λ f h. h in
+          let (j, le, (a, _, (is_x, (k, _, moves)))) = r.1.0 x n in
+          let s = r.0.0.state j in
+          (suc j,
+            λ f i.
+              subst (λ (s : conf). InList f (s.0 x).1) (sym moves)
+                (node_after N.same_node act no_state (λ m. InList f m.1) s a.0 a.1 k x
+                  (λ e. updated_has f (
+                    in_append_right (s.0 a.0).1 _ (
+                      subst (λ y. InList f (seen_at s y a.1)) (sym is_x)
+                        (sees x f j a.1 (knows_later x f n j le (all f i))))))
+                  λ n. absurd (n is_x)))
+
+      -- And the time after that it outputs the whole answer.
       full_at : (n : ℕ) × ListSubset whole_answer (out_at same (flood P total) N r n)
       full_at =
           let x = N.some_node in
-          let (n, all) = learns x I λ f h. h in
+          let (n, all) = stores_all x in
           let (j, le, (a, _, (is_x, (k, _, moves)))) = r.1.0 x n in
           let s = r.0.0.state j in
           (suc j,
@@ -313,9 +364,9 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
                   (node_after N.same_node act no_state (λ m. InList g m.0) s a.0 a.1 k x
                     (λ e. in_append_right (s.0 a.0).0 _ (
                       mono I _ (total I) _
-                        (λ f i.
-                          subst (λ y. InList f (seen_at s y a.1)) (sym is_x)
-                            (sees x f j a.1 (knows_later x f n j le (all f i))))
+                        (λ f i. subst (InList f) (sym (memory_at_is s a.0 a.1)) (
+                          subst (λ y. InList f (s.0 y).1) (sym is_x)
+                            (stored_later x f n j le (all f i))))
                         g h))
                     λ n. absurd (n is_x))))
 
@@ -345,22 +396,27 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
 
   -- Proposition 5.2, "Every monotone query Q expressible in L can be distributedly computed by a
   -- coordination-free L-transducer" (p. 16), for a query that is defined everywhere. When every node
-  -- starts with the whole input, one heartbeat is enough.
+  -- starts with the whole input, two heartbeats of one node are enough: it stores the input in the first
+  -- and outputs the answer in the second.
   pub flood_coordination_free : Monotone P → CoordinationFree same (flood P total)
   flood_coordination_free mono N I =
       let H : Inputs same (flood P total) N = λ x. I in
       let x = N.some_node in
       let spread : Spread same (flood P total) N I H =
         (λ f h. (in_flat_map_inv H N.nodes h).2, λ f h. in_flat_map H (N.every x) h) in
-      let (r, e, at_e, silent) = solo_run same (flood P total) N H x 1 in
+      let (r, e, at_e, silent) = solo_run same (flood P total) N H x 2 in
+      let sys = system same (flood P total) N x in
+      -- What the node has after its first heartbeat.
+      let s = beats same (flood P total) I sys 1 in
+      let stored : ListSubset I s.1 = λ f i.
+        updated_has mono N I H spread {M = []} {A = all_seen I ([], []) [] sys} f
+          (subst (InList f) (sym (seen_is I ([], []) [] sys)) (in_append_left I _ i)) in
       let full : ListSubset (P.answer I (total I)) (out_at same (flood P total) N r e) = λ g h.
         in_flat_map (λ x. ((r.0.0.state e).0 x).0) (N.every x)
           (subst (λ (s : Local same (flood P total)). InList g s.0) (sym at_e)
-            (mono I _ (total I) _
-              (λ f i.
-                subst (InList f) (sym (seen_is I ([], []) [] (system same (flood P total) N x)))
-                  (in_append_left I _ i))
-              g h)) in
+            (in_append_right s.0 _ (
+              mono I _ (total I) _
+                (λ f i. subst (InList f) (sym (memory_is I s [] sys)) (stored f i)) g h))) in
       let settled = settles_from mono N I H spread r e full in
       (H, spread, r, e, silent,
         λ j le. same_elements_trans (settled j le) (same_elements_sym (settled e omega)))

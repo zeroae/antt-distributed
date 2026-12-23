@@ -139,7 +139,7 @@ A **Query** whose answer only grows when its input grows, between any two inputs
 _Avoid_: Positive query
 
 **Query language**:
-A class of **Queries** that contains the unions of conjunctive queries, and in which a query may read one relation as the union of several.
+A class of **Queries** that contains the unions of conjunctive queries, and in which a query may read its relations under other names inside a larger schema.
 _Avoid_: Logic, fragment
 
 **Transducer**:
