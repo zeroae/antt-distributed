@@ -1,0 +1,10 @@
+{
+  "name": "distributed_classical",
+  "mounts": {
+    "std": ".antt/lib",
+    "native": ".antt/lib/native",
+    "distributed": ".."
+  },
+  "native-extensions": ["nat"],
+  "axioms": ["Prim.Axiom.lem"]
+}

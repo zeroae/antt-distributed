@@ -280,8 +280,8 @@ stored_is_last_commit (step (f_commit {tok = k} {v = w} _ _ _) rest) =
 
 -- Granted Writes Theorem: in every reachable state each write in flight carries a granted token, and
 -- so does the stored write once one is committed. The state does not record the stored write's token,
--- so the theorem reads it off the run that reached the state: either the run commits nothing and
--- storage holds the initial value, or storage holds the last write committed.
+-- so the theorem reads it off the finite run that reached the state: either the run commits nothing
+-- and storage holds the initial value, or storage holds the last write committed.
 pub fenced_writes_granted {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
     → (fenced_lts v0).Init s₀

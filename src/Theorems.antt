@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Master theorem catalog for `antt-distributed`, with zero axioms.
+-- Master theorem catalog for the library `distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
 -- every headline theorem across all six layers, with its exact statement and proof name.
 -- A name says what is stated. Where the statement is only a part of a known result, its comment
@@ -59,7 +59,10 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, LeadsTo, LiftPred, StateWeakFairness, StutterRun
+    Always, Behavior, Fragment, LeadsTo, LiftPred, Run, RunTrace, Same, StateWeakFairness, items,
+    of_list
+use distributed.Transition.Unpaused
+from distributed.Transition.Unpaused use LPO, Unpaused
 from std.Bool use Bool, false, true
 from std.List use List, []
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -98,12 +101,38 @@ pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
 ioa_exec_pasting = IOA.compose_exec_pasting
 
--- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
-pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
+-- Every beginning of a run is a finite execution (after Lynch & Tuttle 1989 and Lamport 1994): up to
+-- any position, the actions taken so far lead from the first state to the state there. A run may
+-- pause, and the pauses are left out. It holds from any start state.
+pub run_prefix {ℓ κ} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (n : ℕ) → Exec M (r.state 0) (items r.act n) (r.state n)
+run_prefix = Temporal.run_prefix
+
+-- An inductive invariant holds at every position of a run (after Lamport 1994), through its pauses
+-- and whether or not it ends.
+pub run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → InductiveInvariant M P
-    → {σ : Behavior M.State} → StutterRun M σ
-    → Always (LiftPred P) σ
-stutter_run_invariant = Temporal.stutter_run_invariant
+    → (r : Run M) (n : ℕ) → P (r.0.state n)
+run_invariant = Temporal.run_invariant
+
+-- The finite traces of runs are the observable traces of `ObsTrace`: a list is what `obs` shows of
+-- some finite execution from an initial state exactly when, followed by pauses, it is a trace of a
+-- run. Two traces are the same when they have the same finite beginnings, pauses left out (`Same`).
+pub finite_trace_iff {ℓ κ ο} :
+    {M : LTS {ℓ, κ}} {Obs : Type ο} (obs : M.Action → Option Obs) (os : List Obs)
+    → ObsTrace M obs os ↔ RunTrace M obs (of_list os)
+finite_trace_iff = Temporal.finite_trace_iff
+
+-- Every run gives an unpaused run, which is a run of Lynch & Tuttle (1989), with the same start and
+-- the same actions in order. It holds from any start state. It is proved from the limited principle
+-- of omniscience (`LPO`): every sequence of marks has a mark somewhere, or has none. The paper has no
+-- such assumption, since its runs never pause. The classical library proves the principle from
+-- excluded middle, and has this theorem with no assumption (`unpaused_run`).
+pub lpo_gives_unpaused_run {ℓ κ} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M)
+    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+lpo_gives_unpaused_run = Unpaused.lpo_gives_unpaused_run
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
 pub leads_to_trans {ℓ μ ν ξ} :
@@ -161,9 +190,9 @@ pub stale_token_excluded {ℓ} :
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
 
--- Granted writes: after any run from an initial state, each write in flight carries a token from 1 up
--- to the number issued. Either the run commits nothing and storage holds the initial value, or
--- storage holds the last write committed, whose token lies in that range too.
+-- Granted writes: after any finite run from an initial state, each write in flight carries a token
+-- from 1 up to the number issued. Either the run commits nothing and storage holds the initial
+-- value, or storage holds the last write committed, whose token lies in that range too.
 pub fenced_writes_granted {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
     → (fenced_lts v0).Init s₀
@@ -172,8 +201,8 @@ pub fenced_writes_granted {ℓ} :
       × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
 fenced_writes_granted = Crash.fenced_writes_granted
 
--- Nothing before the first grant: a run from an initial state that ends with no token issued leaves
--- no write in flight, has committed none, and leaves the initial value in storage.
+-- Nothing before the first grant: a finite run from an initial state that ends with no token issued
+-- leaves no write in flight, has committed none, and leaves the initial value in storage.
 pub nothing_committed_before_grant {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
     → (fenced_lts v0).Init s₀
@@ -278,10 +307,10 @@ pub linearizable_implies_sc {ℓ} :
     → SeqConsistent H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Sequential validity gives runs of the specification: for a numbering that gives distinct numbers
--- to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`) of
--- exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
--- `i` last. Their operations and responses are a run of `spec` from its initial state to the
+-- Sequential validity gives finite runs of the specification: for a numbering that gives distinct
+-- numbers to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`)
+-- of exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
+-- `i` last. Their operations and responses are a finite run of `spec` from its initial state to the
 -- post-state of `i`. The numbering of a linearizable or a sequentially consistent history is such a
 -- numbering for every object.
 pub obj_order_valid_gives_run {ℓ} :

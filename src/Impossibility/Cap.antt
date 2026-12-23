@@ -61,8 +61,8 @@ step_keeps_or_writes :
 step_keeps_or_writes step_read = inl refl
 step_keeps_or_writes step_write = inr refl
 
--- A run of the register ends in the state it starts from or in a value that one of its operations
--- wrote. `f` reads an item of the list as an operation and a response.
+-- A finite run of the register ends in the state it starts from or in a value that one of its
+-- operations wrote. `f` reads an item of the list as an operation and a response.
 run_keeps_or_writes : {I : Type 0} (f : I → RegOp × RegResp) (is : List I) {s t : ℕ}
     → SeqExec atomic_reg_spec s (map f is) t
     → (t ≡ s) ⊎ ((j : I) × InList j is × ((f j).0 ≡ reg_write t))

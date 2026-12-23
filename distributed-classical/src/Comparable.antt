@@ -1,0 +1,10 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Excluded middle compares the elements of any set.
+from Prim.Axiom use lem
+from std.HLevel use Discrete
+from std.Path use ◌≡◌
+
+-- That `v` and `w` are equal is a proposition, since `V` is a set, so the axiom decides it.
+pub lem_compares {ℓ} : {V : Type ℓ} → IsSet V → Discrete V
+lem_compares set v w = lem (v ≡ w) (set v w)

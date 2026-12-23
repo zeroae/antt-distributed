@@ -1,0 +1,25 @@
+# CALM asks for a monotone query defined everywhere, inside the language
+
+Status: Proposed
+
+Ameloot, Neven and Van den Bussche state CALM (J. ACM 2013, Theorem 5.9) for every query language that contains the unions of conjunctive queries, and their queries may be undefined on some inputs. For both at once it is false, by an argument on paper that is not checked in AnTT. A transducer network gives an output on every input, so what it computes is defined everywhere, and a language can hold a monotone query with no such extension in it. The computable queries are such a language. So the spec states the theorem with one condition: if the query is monotone, the language also has a monotone query that is defined everywhere and agrees with it where it is defined.
+
+The condition holds by itself in two cases, and the spec asks for both: a query that is defined everywhere, in any language, and any query when the language is all queries.
+
+A query that is undefined on some inputs is monotone when I ⊆ J gives Q(I) ⊆ Q(J) wherever both are defined. The journal version does not define the word. The arXiv version also asks that Q is defined on J. With that definition the theorem is false, which the prototype proves.
+
+A query language is a class of queries that contains the unions of conjunctive queries, and in which a query may read one relation as the union of several. The second half is ours. The paper uses it without saying so, when a node runs the query on what it has in its input, its memory and its messages.
+
+## Considered Options
+
+- **Only the two cases, with no general theorem.** Shorter, but it says nothing about a query that is undefined on some inputs in a restricted language.
+- **Only queries that are defined everywhere.** The simplest statement, but the paper's queries may be undefined.
+- **No languages, only the class of all queries,** as in the arXiv version. Then the theorem no longer says that a query of a language is computed by a transducer of that language.
+
+## Consequences
+
+- The theorem needs no axiom, so it goes in the main library, for data values that can be compared.
+- For all queries, the main library asks that each input says whether the query is defined on it. Without that the theorem gives weak excluded middle: every statement is false or not false. So the version with no such condition goes in the classical library, which also drops the condition on data values.
+- That a query is monotone when it is computed without coordination, or by an oblivious transducer, needs only comparable data values.
+- The paper proves that an oblivious transducer is coordination-free, and gets "oblivious implies monotone" from that. The first can fail when the query is undefined on some inputs, so the spec proves the second directly.
+- Runs may pause here, and the paper's do not. Both give the same theorem, with no axiom.

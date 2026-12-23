@@ -1,10 +1,10 @@
 # `antt-distributed`
 
-Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries with **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, network calculus, and a two-history lemma from the CAP argument.
+Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, network calculus, and a two-history lemma from the CAP argument. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
 
-Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/solver` in `anthropics/rattle`): a single project file (`antt-project.json`, naming the library `distributed`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
+Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/reals-classical`, `antt/lib/solver` in `anthropics/rattle`): one project file for each library (`antt-project.json` for `distributed`, [`distributed-classical/antt-project.json`](distributed-classical/antt-project.json) for `distributed_classical`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
 
-Read [`src/Theorems.antt`](src/Theorems.antt) first for the exact statement of every headline theorem.
+Read [`src/Theorems.antt`](src/Theorems.antt) first for the exact statement of every headline theorem of `distributed`. The classical library has [its own index](distributed-classical/src/Theorems.antt).
 
 ## Checking
 
@@ -16,10 +16,11 @@ Or run AnTT directly:
 
 ```sh
 npx -y @zeroae/antt check --no-cache src
+(cd distributed-classical && npx -y @zeroae/antt check --no-cache src)
 (cd examples && npx -y @zeroae/antt check --no-cache src)
 ```
 
-Every module in `src/` and `examples/src/` is admitted in full with zero holes, zero warnings, and zero axioms. Every module in `negative-control/src/False*.antt` must be refused with the error its first line names (`-- expect: reject [<Kind>] <declaration>`) and no other. A control shows that the checker refuses one wrong proof of a false claim; it does not show that the claim has no proof.
+Every module in `src/` and `examples/src/` is admitted in full with zero holes, zero warnings, and zero axioms. Every module in `distributed-classical/src/` is admitted in full with zero holes and zero warnings, and that library rests on one axiom, excluded middle (`Prim.Axiom.lem`). `./check.sh` itself lists the axioms that each project has to rest on. One axiom more fails, and so does one fewer, whatever the project file accepts. Every module in `negative-control/src/False*.antt` must be refused with the error its first line names (`-- expect: reject [<Kind>] <declaration>`) and no other. A control shows that the checker refuses one wrong proof of a false claim; it does not show that the claim has no proof.
 
 ## Mounting from another AnTT project
 
@@ -86,22 +87,55 @@ from distributed.Transition.IOA use Compatible, IOA, compose, compose_exec_pasti
 
 To move a project from 0.2, see [Upgrading from 0.2](#upgrading-from-02). To move one from 0.1, follow [Upgrading from 0.1](#upgrading-from-01) first, and then the 0.2 section.
 
+## The classical library
+
+`distributed_classical` holds the theorems that need excluded middle. It is the folder [`distributed-classical/`](distributed-classical/src/Lib.antt) of the same npm package, under the same version. It builds on `distributed` and accepts one axiom, `Prim.Axiom.lem`: every proposition is true or false. Nothing in `distributed` uses or assumes that axiom.
+
+To use it, mount it beside `distributed`, and accept the axiom in your own project file:
+
+```json
+{
+  "name": "my_protocol",
+  "mounts": {
+    "std": "node_modules/@zeroae/antt/lib",
+    "native": "node_modules/@zeroae/antt/lib/native",
+    "distributed": "node_modules/@zeroae/antt-distributed",
+    "distributed_classical": "node_modules/@zeroae/antt-distributed/distributed-classical"
+  },
+  "native-extensions": ["nat"],
+  "axioms": ["Prim.Axiom.lem"]
+}
+```
+
+With the portable mount, its path is `.antt/pkg/distributed_classical`. From a local checkout, it is `../antt-distributed/distributed-classical`.
+
+AnTT asks only the project that it checks which axioms it accepts, not the libraries that the project mounts. So it refuses a project that uses a classical theorem, with the error `AxiomNotAccepted`, until the file of that project has the line `"axioms"`. A project that uses only `distributed` needs no such line, also when it mounts both libraries.
+
+The index [`distributed-classical/src/Theorems.antt`](distributed-classical/src/Theorems.antt) gives the exact statement of each theorem and the name of its proof:
+
+- `unpaused_run` — Every run gives an unpaused run, with the same start and the same actions in order. An unpaused run has no pause before its last action, which is the form of run that the papers use. The proof is in `distributed_classical.UnpausedRun`.
+- `lem_gives_lpo` — The limited principle of omniscience: every sequence of marks has a mark somewhere, or has none. Give it to a theorem of `distributed` that assumes the principle (`LPO`). The proof is in `distributed_classical.Omniscience`.
+- `lem_compares` — The elements of any set can be compared: excluded middle decides equality in every set. The proof is in `distributed_classical.Comparable`.
+
+What this library still lacks is under [Not yet](#not-yet).
+
 ## Module inventory
 
-Modules are organized into six layers, in dependency order. A name says what is stated. Where a statement is only a part of a known result, [What the theorems say, and what they do not](#what-the-theorems-say-and-what-they-do-not) says what is missing.
+The modules of `distributed` are organized into six layers, in dependency order. A name says what is stated. Where a statement is only a part of a known result, [What the theorems say, and what they do not](#what-the-theorems-say-and-what-they-do-not) says what is missing.
 
 Values and theorems have names in snake case. Apart from the modules, a capitalized name is always a type, a record or a proposition. (A few relations are in snake case too: `le`, `vc_le`, `vc_lt`, and fields of some records.)
 
 ### `Theorems`
 
-The index of the headline theorems of all six layers. Each entry gives the exact statement and the name of its proof (mirroring `reals.Theorems` in `anthropics/rattle`).
+The index of the headline theorems of `distributed`, from all six layers. Each entry gives the exact statement and the name of its proof (mirroring `reals.Theorems` in `anthropics/rattle`). The classical library has [an index of its own](distributed-classical/src/Theorems.antt).
 
 ### Layer 1 — `Transition`: Operational Semantics, Composition & Refinement
 
 - `Transition.LTS` — Labeled transition systems (`LTS`), finite executions (`Exec`), reachability (`Reachable`), prefix closure of finite traces (`Trace`, `trace_prefix_closed`), inductive invariants (`InductiveInvariant`, `invariant_sound`), relative induction (`invariant_strengthen`), and Abadi–Lamport history-variable augmentation (`history_lts`, `history_invariant`). After Keller (1976), Lynch (1996), and Abadi & Lamport (1991).
 - `Transition.Simulation` — Forward simulations against an observation of each system's actions (`ForwardSim`, `observe`): each step of the first system is matched by an execution of the second that shows exactly what the step shows, which is nothing or one observation. A simulation gives execution lifting (`forward_sim_exec`), inclusion of observable traces (`ObsTrace`, `forward_sim_trace`), and transfer of reachability and of invariants (`forward_sim_reachable`, `forward_sim_invariant`). Simulations have an identity and compose (`sim_id`, `sim_comp`). There are two special cases. In a refinement map (`RefinementMap`, `refinement_to_sim`) every action is observed and no two actions are merged. In a stutter refinement (`StutterRefinement`, `stutter_to_sim`, `stutter_invariant_transfer`) the type names the projection that erases actions. After Lynch & Vaandrager (1995) and Abadi & Lamport (1991).
 - `Transition.IOA` — Input/output automata (`IOA`) with input-enabledness, signature compatibility (`Compatible`), and parallel composition (`compose`). A composition refines each of its components, where the actions that the component takes part in are observed (`project_left_refinement`, `project_right_refinement`), so an invariant of a component holds in the composition (`compose_invariant_left`, `compose_invariant_right`). **Execution pasting** (`compose_exec_pasting`, in the index as `ioa_exec_pasting`): executions of the two components over their parts of one full action sequence paste into an execution of the composition. After Lynch & Tuttle (1987, 1989).
-- `Transition.Temporal` — Infinite behaviors (`Behavior`) and the operators `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften` and `EventuallyAlways`; `Always` of a state predicate is the predicate at every step (`always_lift_iff`). Stuttering runs (`StutterRun`), stuttering invariance of safety (`stutter_run_invariant`), transitivity of leads-to (`leads_to_trans`), weak and strong fairness of state predicates (`StateWeakFairness`, `StateStrongFairness`, `sf_implies_wf`), a constructive, contrapositive form of WF1 (`wf_refutes_forever`), and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). After Lamport (1994) and Manna & Pnueli (1995).
+- `Transition.Temporal` — Infinite behaviors (`Behavior`) and the operators `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften` and `EventuallyAlways`; `Always` of a state predicate is the predicate at every step (`always_lift_iff`). Transitivity of leads-to (`leads_to_trans`), weak and strong fairness of state predicates (`StateWeakFairness`, `StateStrongFairness`, `sf_implies_wf`), a constructive, contrapositive form of WF1 (`wf_refutes_forever`), and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). A run (`Run`) is an infinite sequence of states that starts in an initial state, where each step is an action or a pause that keeps the state, and it records which (`StepOrPause`). A run from any state is a `Fragment`. A finite run only pauses from some position on (`EndsAt`), and a finite execution gives one (`exec_to_fragment`). Every beginning of a run is an `Exec` over the actions taken so far (`run_prefix`), and an inductive invariant holds at every position (`run_invariant`). A trace of a run (`RunTrace`) is the sequence (`Seq`) of what is observed of its actions. Two sequences are the same (`Same`) when they have the same finite beginnings (`items`), pauses left out, and a list is a trace of a run exactly when it is an `ObsTrace` (`finite_trace_iff`). After Lamport (1994), Manna & Pnueli (1995) and, for runs, Lynch & Tuttle (1989).
+- `Transition.Unpaused` — From our runs, which may pause, to those of Lynch & Tuttle (1989), which never do. A sequence is unpaused (`Unpaused`) when only pauses follow a pause, so an unpaused run has no pause before its last action. Every run gives an unpaused run, with the same start and the same actions in order (`lpo_gives_unpaused_run`). This is proved from the limited principle of omniscience (`LPO`): every sequence of marks has a mark somewhere, or has none. The theorem takes that principle as an assumption, which the paper does not have. The classical library proves the principle from excluded middle, and has the theorem with no assumption (`unpaused_run`). The module also has the next item of a sequence from a position on (`NextItem`): any item from there on gives one (`next_item`), at one position only (`next_item_unique`).
 
 ### Layer 2 — `Network`: Channels, Failures & Ambiguous RPCs
 
@@ -119,7 +153,7 @@ The index of the headline theorems of all six layers. Each entry gives the exact
 ### Layer 4 — `Consistency`: Histories, Linearizability & Axiomatic Isolation
 
 - `Consistency.History` — Operation intervals (`OpEvent`), strict real-time precedence (`RealTimeBefore`, `rt_irrefl`, `rt_trans`, `rt_asym`), program order read off the events (`ProgramBefore`: same process, and the first returned strictly before the second was invoked), sequential object specifications (`SeqSpec`), and prefix-closed sequential executions (`SeqExec`, `seq_exec_prefix`). After Herlihy & Wing (1990).
-- `Consistency.Linearizability` — Concurrent histories (`History`) and two consistency conditions on them. In a history a process has one operation at a time: two operations of one process are the same operation, or one returned strictly before the other was invoked (`History.one_at_a_time`). Herlihy and Wing (1990) call a history well-formed when each process's part of it is sequential; they order invocations and responses in one sequence, and here they have times, so a response and the next invocation of its process need different times. So two operations of one process whose intervals share an instant, if only an endpoint, are the same operation (`same_proc_same_instant_same_op`), and program order relates any two different operations of one process, one way or the other. Both conditions order the operations by an injective numbering with natural numbers, so each operation has finitely many before it. The operations on one object are valid under a numbering (`ObjOrderValid`) when each is a legal step from the initial state, if it is the first, or from the post-state of its immediate predecessor on the object. Sequential consistency (`SeqConsistent`) asks for a numbering that respects program order; linearizability (`Linearizable`) asks for one that respects linearization points inside the operations' intervals. A linearization respects real-time order (`linearizable_respects_rt`), and every linearizable history is sequentially consistent (`linearizable_implies_sc`). Under such a numbering, the operations on an object up to any one of them, taken in order, form a run of the object's specification from its initial state (`obj_order_valid_gives_run`). A **locality theorem** (`locality_with_distinct_points`): per-object witnesses with distinct linearization points (`ObjLinearizable`) compose into a linearization of the whole history, when the objects have distinct numbers below a bound. After Lamport (1979) and Herlihy & Wing (1990).
+- `Consistency.Linearizability` — Concurrent histories (`History`) and two consistency conditions on them. In a history a process has one operation at a time: two operations of one process are the same operation, or one returned strictly before the other was invoked (`History.one_at_a_time`). Herlihy and Wing (1990) call a history well-formed when each process's part of it is sequential; they order invocations and responses in one sequence, and here they have times, so a response and the next invocation of its process need different times. So two operations of one process whose intervals share an instant, if only an endpoint, are the same operation (`same_proc_same_instant_same_op`), and program order relates any two different operations of one process, one way or the other. Both conditions order the operations by an injective numbering with natural numbers, so each operation has finitely many before it. The operations on one object are valid under a numbering (`ObjOrderValid`) when each is a legal step from the initial state, if it is the first, or from the post-state of its immediate predecessor on the object. Sequential consistency (`SeqConsistent`) asks for a numbering that respects program order; linearizability (`Linearizable`) asks for one that respects linearization points inside the operations' intervals. A linearization respects real-time order (`linearizable_respects_rt`), and every linearizable history is sequentially consistent (`linearizable_implies_sc`). Under such a numbering, the operations on an object up to any one of them, taken in order, form a finite run of the object's specification from its initial state (`obj_order_valid_gives_run`). A **locality theorem** (`locality_with_distinct_points`): per-object witnesses with distinct linearization points (`ObjLinearizable`) compose into a linearization of the whole history, when the objects have distinct numbers below a bound. After Lamport (1979) and Herlihy & Wing (1990).
 - `Consistency.Axiomatic` — Abstract executions (`AbstractExec` with `so`, `vis`, `ar`, `rt`, `conflict`) and a machine-checked hierarchy of implications between constraints on those relations:
   `StrictSerializable ⇒ Serializable ⇒ SnapshotIsolation ⇒ Causal` (`strict_ser_implies_ser`, `ser_implies_si`, `si_implies_causal`), and from `Causal` each of `ReadYourWrites`, `MonotonicReads` and `VisWithinAr`, which says that visibility lies within arbitration (`causal_implies_ryw`, `causal_implies_mr`, `causal_implies_vis_within_ar`).
   After Burckhardt (2014) and Cerone, Bernardi & Gotsman (CONCUR 2015).
@@ -157,7 +191,16 @@ Two facts stand, and no issue changes them:
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 drops two hypotheses that the width bound does not need. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, and drops two hypotheses that the width bound does not need. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+
+### `Transition.Temporal`
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `StutterRun` | `Run` | A run holds its states, so it takes no sequence `σ`. For `s : StutterRun M σ`, give the pair of a `Fragment M` and `s.init`. In the fragment, `state` is `σ`, and `act n` and `next n` come from `s.step n`. For `inl e`, a pause, they are `none` and `sym e`: the equation now goes from the old state to the new one. For `inr (a, h)` they are `some a` and `h`. |
+| `StutterRun.init` | Removed | Write `r.1` for a run `r`. |
+| `StutterRun.step` | Removed | For a run `r`, `r.0.act n` is the action taken at position `n`, or `none` for a pause, and `r.0.next n` is the step or the equation. |
+| `stutter_run_invariant` | `run_invariant` | Give the invariant, the run `r` and a position `n`. It concludes `P (r.0.state n)`. For the old conclusion, `Always (LiftPred P) r.0.state`, write `(always_lift_iff P r.0.state).1 (run_invariant inv r)`. |
 
 ### `Time.BoundedClock`
 
@@ -165,6 +208,12 @@ The version after 0.2.0 drops two hypotheses that the width bound does not need.
 |---|---|---|
 | `certified_width_bound` | Changed | Delete the last two arguments, the proofs of `t_sub ≤ t_obs` and `radius cal₁ a₁ ≤ display cal₁ a₁`. The conclusion is the same. The entry in `Theorems` changed in the same way. |
 | `certified_width_bound_attained` | Changed | The component `radius … ≤ display …` is gone, so the two equations each move up one place: `.3` is now `.2`, and `.4` is now `.3`. |
+
+### `Theorems`
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `stutter_run_invariant` | `run_invariant` | See `Transition.Temporal`. |
 
 ### Examples
 
@@ -245,7 +294,7 @@ Version 0.2.0 changes names and definitions. The tables list, module by module, 
 | `CrashStopLTS` | `crash_stop_lts` | |
 | `RecoveryLTS` | `recovery_lts` | |
 | `FencedLTS` | `fenced_lts` | |
-| `FencedStep` | Changed | Token 0 is never granted, so a run from an initial state needs a `grant_token` before its first write or `install_fence`. |
+| `FencedStep` | Changed | Token 0 is never granted, so a finite run from an initial state needs a `grant_token` before its first write or `install_fence`. |
 | `f_enqueue` | Changed | Give `Granted s tok`, the pair of `1 ≤ tok` and `tok ≤ s.issued`, in place of the second alone. |
 | `f_commit` | Changed | Give `Granted s tok` as the second argument, before `s.fence ≤ tok`. |
 | `f_install` | Changed | Give `Granted s tok` in place of `tok ≤ s.issued`. |
@@ -402,7 +451,7 @@ These are in the repository, not in the npm package.
 ## Worked examples (`examples/`)
 
 - `examples/src/GCounter.antt` — Grow-only counter CvRDT: two lists with the same counter states have the same join, and "entry `p` is at least `k`" is a monotone predicate.
-- `examples/src/FencedDedup.antt` — A deduplicated run where a repeated debit changes nothing, a fenced run that starts with a grant and refuses the old owner's write after a takeover, and escrow conservation, as three separate parts (no single execution joins them).
+- `examples/src/FencedDedup.antt` — A finite deduplicated run where a repeated debit changes nothing, a finite fenced run that starts with a grant and refuses the old owner's write after a takeover, and escrow conservation, as three separate parts (no single execution joins them).
 - `examples/src/TrueTimeCert.antt` — A 200 ppm clock: the width bound on concrete numbers, the computed ends of a certified interval, a lease guard that passes, mutual exclusion of two leases that meet, and a rate-latency backlog bound.
 - `examples/src/RegisterCap.antt` — Two register histories that are linearizable; one with a stale read after a completed write, which is not, by the two-history lemma; a process that reads its own write under sequential consistency; and a write and a stale read of one process that no history holds together, since their intervals share an instant.
 
@@ -411,6 +460,6 @@ These are in the repository, not in the npm package.
 - Backward simulations and prophecy variables (Lynch & Vaandrager 1995; Abadi & Lamport 1991).
 - FLP impossibility for asynchronous consensus with one crash fault (Fischer, Lynch & Paterson 1985).
 - Consensus algorithms (Paxos / Raft / PBFT safety and quorum intersection theorems).
-- Classical liveness extension (`distributed-classical`, opt-in under `lem` for full temporal WF1/SF1 and König's lemma).
+- In the classical library: the full temporal rules WF1 and SF1 (Lamport 1994), and König's lemma.
 - Operation-based CRDTs (CmRDTs) over causal broadcast channels and delay bounds (`D(t) ≥ A(t - d)`) in Network Calculus.
-- Service-specific overlays (`antt-aws` / `smithy-antt`) built on top of this core.
+- Service-specific overlays (`antt-aws` / `smithy-antt`) built on top of the main library.

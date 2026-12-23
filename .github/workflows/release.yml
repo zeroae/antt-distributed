@@ -1,6 +1,7 @@
 name: release
 
-# Verifies the core library, examples, negative controls, and npm packaging,
+# Verifies the main library (zero axioms), the classical library (excluded middle and no other axiom),
+# examples, negative controls, and npm packaging of both libraries,
 # and publishes @zeroae/antt-distributed with npm provenance when a tag v<version> is pushed.
 on:
   pull_request:
@@ -21,9 +22,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check core library, examples, and negative controls
+      - name: Check main library, classical library, examples, and negative controls
         run: ./check.sh
-      - name: Stage and test npm package (read-only Mode 1 & Mode 2)
+      - name: Stage and test npm package with both libraries (read-only Mode 1 & Mode 2)
         run: npm run test:npm
       - name: Pack tarball
         run: |

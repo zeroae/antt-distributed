@@ -1,12 +1,18 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Linear-time temporal operators, stuttering runs, fairness conditions on state predicates, and
--- well-founded liveness.
--- Follows Lamport (1994), "The Temporal Logic of Actions", and Manna & Pnueli (1995).
+-- Linear-time temporal operators, fairness conditions on state predicates, well-founded liveness,
+-- and the runs of a transition system, finite or infinite, with their traces.
+-- Follows Lamport (1994), "The Temporal Logic of Actions", Manna & Pnueli (1995), and for runs also
+-- Lynch & Tuttle (1989).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from distributed.Transition.LTS use InductiveInvariant, LTS
+from distributed.Transition.LTS use
+    Exec, InductiveInvariant, LTS, exec_snoc, invariant_sound, nil, step
+from distributed.Transition.Simulation use ObsTrace, observe
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, filter_map, filter_map-append, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
-from std.Path use ap, subst, sym, ◌≡◌
+from std.Option use Option, Option-elim, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- An infinite behavior is an infinite sequence of states indexed by natural-number steps.
 abbrev pub Behavior {ℓ} : Type ℓ → Type ℓ
@@ -78,25 +84,6 @@ always_induction {S = S} {P = P} {σ = σ} h0 hstep = lift_always {S = S} {P = P
     go : (n : ℕ) → P (σ n)
     go zero = h0
     go (suc n) = hstep n (go n)
-
--- Stuttering-invariant infinite execution of an LTS (Lamport TLA `[Next]_v`).
-pub record StutterRun {ℓ κ} (M : LTS {ℓ, κ}) (σ : Behavior M.State) : Type (ℓ ⊔ κ) where
-  pub init : M.Init (σ 0)
-  pub step : (n : ℕ) → (σ (suc n) ≡ σ n) ⊎ ((a : M.Action) × M.Step (σ n) a (σ (suc n)))
-
--- Stuttering invariance of safety: every inductive invariant holds at every point of every stuttering run.
-pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
-    → InductiveInvariant M P
-    → {σ : Behavior M.State} → StutterRun M σ
-    → Always (LiftPred P) σ
-stutter_run_invariant {M = M} {P = P} inv {σ = σ} run =
-    always_induction {S = M.State} {P = P} {σ = σ} (inv.init_holds _ run.init) step_case
-  where
-    step_case : (n : ℕ) → P (σ n) → P (σ (suc n))
-    step_case n pn = elim (run.step n) [
-      | inl eq ↦ subst P (sym eq) pn
-      | inr st ↦ inv.step_preserves _ _ st.0 pn st.1
-    ]
 
 -- Reflexivity of `LeadsTo` for lifted state predicates.
 pub leads_to_refl {ℓ μ} :
@@ -181,3 +168,230 @@ leads_to_variant {P = P} {Q = Q} rank {σ = σ} progress n pn =
         | inr pd ↦ let rec = go k (suc m) pd.0 omega in (suc rec.0, subst Q (ap σ omega) rec.1)
       ]
     ]
+
+-- ---- Sequences with pauses ----
+
+-- A finite or infinite sequence of items. Each position holds an item or a pause (`none`). The
+-- sequence is finite when it only pauses from some position on.
+abbrev pub Seq {ℓ} : Type ℓ → Type ℓ
+Seq A = ℕ → Option A
+
+-- Put what one position holds at the end of a list: an item is added, a pause adds nothing.
+abbrev pub add_item {ℓ} : {A : Type ℓ} → List A → Option A → List A
+add_item xs none = xs
+add_item xs (some a) = xs ++ [ a ]
+
+-- A finite beginning of a sequence, with the pauses left out: the items before position `n`.
+abbrev pub items {ℓ} : {A : Type ℓ} → Seq A → ℕ → List A
+items α zero = []
+items α (suc n) = add_item (items α n) (α n)
+
+-- Two sequences are the same when each finite beginning of one, with the pauses left out, is a
+-- finite beginning of the other, and the other way round. Where a sequence pauses makes no
+-- difference.
+abbrev pub Same {ℓ} : {A : Type ℓ} → Seq A → Seq A → Type ℓ
+Same α β =
+    ((n : ℕ) → (m : ℕ) × (items β m ≡ items α n)) × ((m : ℕ) → (n : ℕ) × (items α n ≡ items β m))
+
+-- What an observer sees of one position: the observation of its item, if there is one.
+abbrev pub observe_item {κ ο} :
+    {A : Type κ} {Obs : Type ο} → (A → Option Obs) → Option A → Option Obs
+observe_item obs none = none
+observe_item obs (some a) = obs a
+
+-- What an observer sees of a sequence. An item that is not seen becomes a pause.
+abbrev pub observe_seq {κ ο} : {A : Type κ} {Obs : Type ο} → (A → Option Obs) → Seq A → Seq Obs
+observe_seq obs α n = observe_item obs (α n)
+
+-- A list as a finite sequence: its items, then pauses for ever.
+abbrev pub of_list {ℓ} : {A : Type ℓ} → List A → Seq A
+of_list [] n = none
+of_list (x ∷ xs) zero = some x
+of_list (x ∷ xs) (suc n) = of_list xs n
+
+mod _ {ℓ} {A : Type ℓ} where
+  -- `Same` is an equivalence relation.
+  pub same_refl : (α : Seq A) → Same α α
+  same_refl α = (λ n. (n, refl), λ n. (n, refl))
+
+  pub same_sym : {α β : Seq A} → Same α β → Same β α
+  same_sym h = (h.1, h.0)
+
+  pub same_trans : {α β γ : Seq A} → Same α β → Same β γ → Same α γ
+  same_trans h k = (λ n. let m = h.0 n in let l = k.0 m.0 in (l.0, l.1 ∙ m.1),
+      λ l. let m = k.1 l in let n = h.1 m.0 in (n.0, n.1 ∙ m.1))
+
+  -- The items of a sequence, with its first position taken off the front.
+  items_front :
+      (α : Seq A) (n : ℕ) → items α (suc n) ≡ add_item [] (α 0) ++ items (λ k. α (suc k)) n
+  items_front α zero = sym (append-nil (add_item [] (α 0)))
+  items_front α (suc n) =
+      ap (λ l. add_item l (α (suc n))) (items_front α n)
+      ∙ go (α (suc n)) (add_item [] (α 0)) (items (λ k. α (suc k)) n)
+    where
+      go : (o : Option A) (xs ys : List A) → add_item (xs ++ ys) o ≡ xs ++ add_item ys o
+      go none xs ys = refl
+      go (some a) xs ys = append_assoc xs ys [ a ]
+
+  -- Two sequences that hold the same at the first position and are the same after it are the same.
+  same_front : {α β : Seq A} → α 0 ≡ β 0 → Same (λ n. α (suc n)) (λ n. β (suc n)) → Same α β
+  same_front {α} {β} e h = (go α β e h.0, go β α (sym e) h.1)
+    where
+      go : (α β : Seq A)
+          → α 0 ≡ β 0
+          → ((n : ℕ) → (m : ℕ) × (items (λ k. β (suc k)) m ≡ items (λ k. α (suc k)) n))
+          → (n : ℕ) → (m : ℕ) × (items β m ≡ items α n)
+      go α β e h zero = (0, refl)
+      go α β e h (suc n) =
+          let m = h n in
+          (suc m.0,
+            items_front β m.0
+              ∙ ap (λ o. add_item [] o ++ items (λ k. β (suc k)) m.0) (sym e)
+              ∙ ap (λ l. add_item [] (α 0) ++ l) m.1
+              ∙ sym (items_front α n))
+
+  -- A pause at the first position makes no difference.
+  same_pause : {α : Seq A} → α 0 ≡ none → Same α λ n. α (suc n)
+  same_pause {α} e = (there, λ n. (suc n, drop n))
+    where
+      drop : (n : ℕ) → items α (suc n) ≡ items (λ k. α (suc k)) n
+      drop n = items_front α n ∙ ap (λ o. add_item [] o ++ items (λ k. α (suc k)) n) e
+
+      there : (n : ℕ) → (m : ℕ) × (items (λ k. α (suc k)) m ≡ items α n)
+      there zero = (0, refl)
+      there (suc n) = (n, sym (drop n))
+
+  -- Some beginning of `of_list xs` is all of `xs`.
+  of_list_whole : (xs : List A) → (n : ℕ) × (items (of_list xs) n ≡ xs)
+  of_list_whole [] = (0, refl)
+  of_list_whole (x ∷ xs) =
+      let ih = of_list_whole xs in
+      (suc ih.0, items_front (of_list (x ∷ xs)) ih.0 ∙ ap (λ l. x ∷ l) ih.1)
+
+mod _ {κ ο} {A : Type κ} {Obs : Type ο} (obs : A → Option Obs) where
+  -- What is seen of a finite beginning is that beginning of what is seen.
+  pub items_observe_seq :
+      (α : Seq A) (n : ℕ) → items (observe_seq obs α) n ≡ observe obs (items α n)
+  unfolding filter_map Option-elim
+  items_observe_seq α zero = refl
+  items_observe_seq α (suc n) =
+      ap (λ l. add_item l (observe_item obs (α n))) (items_observe_seq α n) ∙ go (items α n) (α n)
+    where
+      seen : (ys : List Obs) (o : Option Obs) → add_item ys o ≡ ys ++ Option-elim o [] λ b. [ b ]
+      seen ys none = sym (append-nil ys)
+      seen ys (some b) = refl
+
+      go : (xs : List A) (o : Option A)
+          → add_item (observe obs xs) (observe_item obs o) ≡ observe obs (add_item xs o)
+      go xs none = refl
+      go xs (some a) = seen (observe obs xs) (obs a) ∙ sym (filter_map-append obs xs [ a ])
+
+  -- What is seen of a list, taken as a sequence, is the same as what `observe` gives of it.
+  of_list_observe : (xs : List A) → Same (observe_seq obs (of_list xs)) (of_list (observe obs xs))
+  unfolding filter_map Option-elim
+  of_list_observe [] = same_refl (of_list [])
+  of_list_observe (x ∷ xs) = go (obs x) refl (of_list_observe xs)
+    where
+      go : (o : Option Obs)
+          → obs x ≡ o
+          → Same (observe_seq obs (of_list xs)) (of_list (observe obs xs))
+          → Same
+              (observe_seq obs (of_list (x ∷ xs)))
+              (of_list (Option-elim o (observe obs xs) λ b. b ∷ observe obs xs))
+      go none e ih = same_trans (same_pause e) ih
+      go (some b) e ih = same_front e ih
+
+-- ---- Runs ----
+
+-- What one position of a run asks of the states before and after it: an action is a step of `M`,
+-- and a pause keeps the state. An action that leaves the state unchanged is `some a`, not a pause.
+abbrev pub StepOrPause {ℓ κ} : (M : LTS {ℓ, κ}) → M.State → Option M.Action → M.State → Type ℓ
+StepOrPause M s none t = s ≡ t
+StepOrPause M s (some a) t = M.Step s a t
+
+-- A run from any state: an infinite sequence of states, and at each position the action taken or a
+-- pause. This is an execution fragment of Lynch & Tuttle (1989), finite or infinite, except that it
+-- may pause.
+pub record Fragment {ℓ κ} (M : LTS {ℓ, κ}) : Type (ℓ ⊔ κ) where
+  pub state : Behavior M.State
+  pub act : Seq M.Action
+  pub next : (n : ℕ) → StepOrPause M (state n) (act n) (state (suc n))
+
+-- A run starts in an initial state.
+abbrev pub Run {ℓ κ} : LTS {ℓ, κ} → Type (ℓ ⊔ κ)
+Run M = (r : Fragment M) × M.Init (r.state 0)
+
+-- The run only pauses from position `e` on. A run is finite when it ends at some position.
+abbrev pub EndsAt {ℓ κ} : {M : LTS {ℓ, κ}} → Fragment M → ℕ → Type κ
+EndsAt r e = (n : ℕ) → e ≤ n → r.act n ≡ none
+
+-- `β` is a trace of `M`: the same sequence as what `obs` shows of the actions of some run.
+abbrev pub RunTrace {ℓ κ ο} :
+    {Obs : Type ο} (M : LTS {ℓ, κ}) → (M.Action → Option Obs) → Seq Obs → Type (ℓ ⊔ κ ⊔ ο)
+RunTrace M obs β = (r : Run M) × Same (observe_seq obs r.0.act) β
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- Every beginning of a run is a finite execution over the actions taken so far.
+  pub run_prefix : (r : Fragment M) (n : ℕ) → Exec M (r.state 0) (items r.act n) (r.state n)
+  run_prefix r zero = nil
+  run_prefix r (suc n) = go (r.act n) (r.next n) (run_prefix r n)
+    where
+      go : (o : Option M.Action)
+          → StepOrPause M (r.state n) o (r.state (suc n))
+          → Exec M (r.state 0) (items r.act n) (r.state n)
+          → Exec M (r.state 0) (add_item (items r.act n) o) (r.state (suc n))
+      go none eq ex = subst (Exec M (r.state 0) (items r.act n)) eq ex
+      go (some a) st ex = exec_snoc ex st
+
+  -- An inductive invariant holds at every position of a run: the state there is reachable, by the
+  -- actions taken so far.
+  pub run_invariant {μ} :
+      {P : M.State → Type μ} → InductiveInvariant M P → (r : Run M) (n : ℕ) → P (r.0.state n)
+  run_invariant inv r n =
+      invariant_sound inv (r.0.state n) (r.0.state 0, items r.0.act n, r.1, run_prefix r.0 n)
+
+  -- The states along a finite execution. After its last action the state stays as it is.
+  unfoldable pub exec_states : {s t : M.State} {xs : List M.Action} → Exec M s xs t → ℕ → M.State
+  exec_states {s = s} ex zero = s
+  exec_states {s = s} nil (suc n) = s
+  exec_states (step {t = u} h rest) (suc n) = exec_states {s = u} rest n
+
+  -- A finite execution as a run from its first state: it takes the actions, then pauses for ever.
+  unfoldable pub exec_to_fragment :
+      {s t : M.State} {xs : List M.Action} → Exec M s xs t → Fragment M
+  unfolding exec_states
+  exec_to_fragment {xs = xs} ex = record { state = exec_states ex; act = of_list xs; next = go ex }
+    where
+      go : {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t) (n : ℕ)
+          → StepOrPause M (exec_states ex n) (of_list xs n) (exec_states ex (suc n))
+      go nil zero = refl
+      go nil (suc n) = refl
+      go (step h rest) zero = h
+      go (step h rest) (suc n) = go rest n
+
+  -- That run is finite: it ends after as many positions as the execution has actions.
+  pub exec_to_fragment_ends : {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+      → EndsAt (exec_to_fragment ex) (length xs)
+  unfolding exec_to_fragment
+  exec_to_fragment_ends {xs = xs} ex = go xs
+    where
+      go : (xs : List M.Action) (n : ℕ) → length xs ≤ n → of_list xs n ≡ none
+      go [] n le = refl
+      go (x ∷ xs) zero le = absurd omega
+      go (x ∷ xs) (suc n) le = go xs n omega
+
+  -- The finite traces of runs are the observable traces of `ObsTrace`. From left to right, the
+  -- execution becomes a run that pauses after its last action. From right to left, some beginning
+  -- of the run shows all of `os`, and it is an execution.
+  pub finite_trace_iff {ο} : {Obs : Type ο} (obs : M.Action → Option Obs) (os : List Obs)
+      → ObsTrace M obs os ↔ RunTrace M obs (of_list os)
+  unfolding exec_to_fragment exec_states
+  finite_trace_iff obs os =
+      (λ t. ((exec_to_fragment t.1.3, t.1.2),
+          subst (λ l. Same (observe_seq obs (of_list t.0)) (of_list l)) t.2
+            (of_list_observe obs t.0)),
+        λ t.
+          let whole = of_list_whole os in
+          let n = t.1.1 whole.0 in
+          (items t.0.0.act n.0, (t.0.0.state 0, t.0.0.state n.0, t.0.1, run_prefix t.0.0 n.0),
+            sym (items_observe_seq obs t.0.0.act n.0) ∙ n.1 ∙ whole.1))

@@ -1,4 +1,5 @@
 .antt/
+distributed-classical/.antt/
 examples/.antt/
 negative-control/.antt/
 dist/

@@ -30,8 +30,8 @@ pub debit_applied_at_most_once :
     → count_effects req_id (λ x. ℕ_discrete x req_id) ex ≤ 1
 debit_applied_at_most_once req_id ex = dedup_at_most_once req_id (λ x. ℕ_discrete x req_id) ex
 
--- A concrete run from balance 100: request 7 debits 30, a duplicate of it arrives, then request 8
--- debits 10. The duplicate changes nothing, so the balance ends at 60, not 30.
+-- A concrete finite run from balance 100: request 7 debits 30, a duplicate of it arrives, then
+-- request 8 debits 10. The duplicate changes nothing, so the balance ends at 60, not 30.
 abbrev debit : ℕ → ℕ → DedupAct ℕ ℕ
 debit id cost = record { req_id = id; op = cost }
 
@@ -61,8 +61,9 @@ pub old_leader_fenced_out : {s₁ s₂ s₃ : FencedState ℕ} {xs : List (Fence
     → ⊥
 old_leader_fenced_out le ex st = stale_token_excluded omega le ex st
 
--- A concrete run. Nothing can be written before a grant, so it starts with one: token 1 is granted
--- and its write of 7 commits; then token 2 is granted and its owner takes over by raising the fence.
+-- A concrete finite run. Nothing can be written before a grant, so it starts with one: token 1 is
+-- granted and its write of 7 commits; then token 2 is granted and its owner takes over by raising
+-- the fence.
 abbrev taken_over : FencedState ℕ
 taken_over = record { issued = 2; fence = 2; stored = 7; pool = [ (1, 7) ] }
 
