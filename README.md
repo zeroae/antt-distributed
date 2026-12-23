@@ -195,7 +195,7 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 
 ### Layer 6 — `Impossibility`: Impossibility & Separation Results
 
-- `Impossibility.Cap` — The sequential specification of a read/write register (`atomic_reg_spec`), and what a linearizable history of registers says of its reads. A value that was read is the initial one, or some process asked to write it on that register, even if the write never returned (`linearizable_read_returns_initial_or_written`; sequential consistency is enough, `sc_read_returns_initial_or_written`). A read that is invoked after another process's write returned, with no other invocation, returns what was written (`read_after_write`). The CAP theorem of Gilbert & Lynch (SIGACT News 2002) is about such a register. It is not here yet.
+- `Impossibility.Cap` — The sequential specification of a read/write register (`atomic_reg_spec`), which holds values of any set and has any initial value, and what a linearizable history of registers says of its reads. A value that was read is the initial one, or some process asked to write it on that register, even if the write never returned (`linearizable_read_returns_initial_or_written`; sequential consistency is enough, `sc_read_returns_initial_or_written`). Every read of a register that nobody asks to write returns the initial value (`read_alone`). A read that is invoked after another process's write returned, with no other invocation, returns what was written (`read_after_write`). The CAP theorem of Gilbert & Lynch (SIGACT News 2002) is about such a register. It is not here yet.
 - `Impossibility.Ambiguity` — A lagging read that returns `none` does not certify that the store holds nothing for the key (`lagging_read_cannot_certify_absence`).
 - `Impossibility.FiniteSet` — Finite sets as lists. Two lists stand for one set when they have the same elements (`SameElements`). Facts about the elements of a union, an image and a difference, and the list of all subsets, for the modules below.
 - `Impossibility.Query` — Relational databases and queries: schemas (`Schema`), facts (`Fact`) and finite instances (`Instance`), which are lists of facts. A query (`Query`) says on which instances it is defined, gives the same answer on two lists with the same facts, and treats all data values alike: on a permuted instance it is defined and has the permuted answer. It is monotone (`Monotone`) when its answer only grows as its input grows, between any two inputs on which it is defined. A union of conjunctive queries (`UCQ`) is a list of rules, and `Expresses` says that it expresses a query. A query language (`Language`) is a class of queries that contains each query that such a union expresses, and in which a query may read one relation as the union of several. The second condition is ours. The library's flooding transducer needs it, since its output query reads input, messages and memory in one step. The paper's reads the memory only, so the paper needs, without stating it, only that a query may read its relations under other names inside a larger schema. After Ameloot, Neven & Van den Bussche (J. ACM 2013), as are the modules below.
@@ -211,7 +211,7 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 
 Every theorem here is checked. What is listed is the distance that remains between a statement and the known result it comes from. Each item has an issue.
 
-- **CAP** ([#3](https://github.com/zeroae/antt-distributed/issues/3)). The library has no CAP theorem. It has the register that the theorem is about, and two theorems on its reads. Nodes, messages, partitions and availability are not modeled.
+- **CAP** ([#3](https://github.com/zeroae/antt-distributed/issues/3)). The library has no CAP theorem. It has the register that the theorem is about, and three theorems on its reads. Nodes, messages, partitions and availability are not modeled.
 
 Six facts stand, and no issue changes them:
 
@@ -224,7 +224,7 @@ Six facts stand, and no issue changes them:
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The conditions that were assumed of vector clocks give way to clocks that are computed, with Mattern's Theorems 10 and 11 proved for them. The composition of two automata gives way to that of a countable family, and the pasting of executions to the paper's theorem on traces, Proposition 7. The facts on monotone predicates move out of `Impossibility.Calm`, which now has the CALM theorem, with conditions that the paper lacks. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The read/write register takes a set of values and an initial one. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The conditions that were assumed of vector clocks give way to clocks that are computed, with Mattern's Theorems 10 and 11 proved for them. The composition of two automata gives way to that of a countable family, and the pasting of executions to the paper's theorem on traces, Proposition 7. The facts on monotone predicates move out of `Impossibility.Calm`, which now has the CALM theorem, with conditions that the paper lacks. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
 
 ### `Transition.IOA`
 
@@ -362,7 +362,7 @@ If you know only the external actions, use `external_traces_paste`, or `finite_e
 1. **Write the events in a list.** An operation of process `p` on object `x` gives two events, `inv p x op` at `inv_t` and `res p x resp` at `ret_t`. Sort all of them by time. Where events have the same time, put the invocations before the responses, since an operation that returned at the instant when another was invoked did not precede it. You no longer need an index type, a proof of `one_at_a_time`, or invented times.
 2. **Leave out what you invented.** If you gave an operation a response only because the old form asked for one, write its invocation alone.
 3. **Give the comparison of object names,** `same : Discrete Obj`. For the one register it is `one_object`.
-4. **Wrap each specification** that ignores the process in `any_process`. So `Linearizable H (λ _. atomic_reg_spec)` becomes `Linearizable one_object (λ _. any_process atomic_reg_spec) H`.
+4. **Wrap each specification** that ignores the process in `any_process`. So `Linearizable H (λ _. atomic_reg_spec)` becomes `Linearizable one_object (λ _. any_process (atomic_reg_spec 0)) H`.
 5. **Give the sequential history,** `order`, in place of a numbering or of points: the operations in the order of their numbers. Prove that the parts on each process agree (`equivalent`), that `order` is legal (`legal`), and for `Linearizable` that it keeps the order of the history (`l2`). `examples/src/RegisterCap.antt` has two such proofs. If nothing is pending, you can work without added responses: use `sc_with_nothing_pending` and `linearizable_with_nothing_pending`. If your proof gave a point for each operation, you can keep the points: write each into the list as a step, and use `linearizable_iff_points` of `Consistency.LinearizationPoints`. `examples/src/PendingWrite.antt` has such a proof.
 
 A history is finite now, so a family of infinitely many operations has no counterpart as one history. Write its events as a sequence, and use `RunLinearizable`.
@@ -386,11 +386,26 @@ A history is finite now, so a family of infinitely many operations has no counte
 | `ObjRunUpTo`, `obj_order_valid_gives_run`, `Increasing` (`inc_nil`, `inc_cons`), `op_resp` | Removed | `SeqConsistent.legal` is the execution itself, over all operations on the object (`calls_on`). For the part before one operation, use `place` and `split_exec` of `Consistency.HistoryParts`. |
 | `ObjLinearizable` | Removed | The part of `H` on `x` is `on same x H`, a history like any other. So write `Linearizable same specs (on same x H)`. |
 | `locality_with_distinct_points` | `locality` | It is in `Consistency.Locality`. Give `same`, the specifications, the history and a proof that it is well formed. The second part, `.1`, takes a proof for each object that its part is linearizable, and concludes that the history is. The first, `.0`, is the converse. No points, and no numbers for the objects, are asked for. `examples/src/TwoRegisters.antt` has such a proof. |
-| `linearizable_read_returns_initial_or_written` | Changed | Give the linearizable history and a proof that the response `res p x (read_val v)` is in it. It concludes that `v` is 0, or that some process invoked a write of `v` on `x`. That write may be pending, and the theorem no longer says that it is ordered before the read. |
+| `linearizable_read_returns_initial_or_written` | Changed | Give the linearizable history and a proof that the response `res p x (read_val v)` is in it. It concludes that `v` is the initial value `v₀`, which is 0 for `atomic_reg_spec 0`, or that some process invoked a write of `v` on `x`. That write may be pending, and the theorem no longer says that it is ordered before the read. |
 | `cap_two_history_lemma` | Removed | The CAP theorem itself is [#3](https://github.com/zeroae/antt-distributed/issues/3). For a read after a write, use `read_after_write`. |
 | `read_only_history`, `write_then_read_history`, `SoloIdx` (`ev_solo_read`), `TwoIdx` (`ev_write`, `ev_read`) | Removed | Write the list of events, as `read_of` and `write_one` in `examples/src/RegisterCap.antt` do. |
-| `linearizable_read_only_returns_zero` | Removed | Use `linearizable_read_returns_initial_or_written`: nothing is written, so the value is 0. |
-| `linearizable_write_then_read_returns_one` | Removed | Use `read_after_write`, which is for any value and any two processes. |
+| `linearizable_read_only_returns_zero` | Removed | Use `read_alone`: nobody asks to write, so the response is `read_val v₀`, and `read_val_inj` gives that the value is `v₀`, here 0. |
+| `linearizable_write_then_read_returns_one` | Removed | Use `read_after_write`, which is for any value, any initial value and any two processes. |
+
+### The register
+
+The register of `Impossibility.Cap` held natural numbers and started at 0. It now takes a set of values, in any universe, and an initial value. **To get the old register back,** write `RegOp ℕ`, `RegResp ℕ` and `atomic_reg_spec 0` for `RegOp`, `RegResp` and `atomic_reg_spec`. For a register of another type `V` that holds `v` at first, write `RegOp V`, `RegResp V` and `atomic_reg_spec v`.
+
+A numeral takes its type from its place. Where AnTT reports that the numeral in `reg_write 1` or `read_val 1` "takes its meaning from the type expected here", name the type, as in `Sequential {Op = RegOp ℕ} {Resp = RegResp ℕ}`.
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `RegOp`, `RegResp` | Changed | Give the set of values: `RegOp ℕ` and `RegResp ℕ`. The constructors `reg_read`, `reg_write`, `read_val` and `write_ok` are written as before. |
+| `RegStep` | Changed | Write it as before. The set of values is an implicit argument, which AnTT reads off the states. |
+| `atomic_reg_spec` | Changed | Give the initial value: `atomic_reg_spec 0`. The set of values is that of the initial value. |
+| `read_val_inj`, `read_result`, `write_result` | Changed | Call them as before. They hold for any set of values. |
+| `SingleObj` | Changed | Write it as before. It is now in every universe, since the objects of a history are in the same universe as its values. |
+| `linearizable_read_returns_initial_or_written` | Changed | It holds for any set of values and any initial value `v₀`, and says `v ≡ v₀` where it said `v ≡ 0`. See [Histories](#histories) for the rest. |
 
 ### Replicated data types
 
@@ -452,7 +467,7 @@ Four names moved from one module to another. Their names and statements are the 
 | `stutter_run_invariant` | `run_invariant` | See `Transition.Temporal`. |
 | `wf_refutes_forever` | `weak_fair_refutes_forever` | See `Transition.Temporal`. |
 | `ioa_exec_pasting` | `runs_paste` | See `Transition.IOA`. For external traces use `external_traces_paste`. |
-| `linearizable_implies_sc`, `linearizable_read_returns_initial_or_written` | Changed | See [Histories](#histories). |
+| `linearizable_implies_sc`, `linearizable_read_returns_initial_or_written` | Changed | See [Histories](#histories) and [The register](#the-register). |
 | `vc_sound`, `vc_rules_characterize_hb` | `mattern_theorem_10` | See `Time.VectorClock`. |
 | `locality_with_distinct_points` | `locality` | See [Histories](#histories). |
 | `obj_order_valid_gives_run`, `cap_two_history_lemma` | Removed | See [Histories](#histories). |
@@ -466,7 +481,7 @@ These are in the repository, not in the npm package.
 | `concrete_window_width` | Changed | Delete the third argument, the proof of `t_sub ≤ t_obs`. |
 | `write_then_read_one_is_linearizable`, `write_then_read_one_is_sc`, `read_only_zero_is_linearizable`, `stale_read_after_write_is_not_linearizable` | Changed | They are about histories that the example itself writes as lists: `write_one ++ read_of 1`, `read_of 0` and `write_one ++ read_of 0`. |
 | `own_write_then_read_history` | `own_write_then_read` | It is a list of four events of process 1. |
-| `own_write_then_read_returns_one` | Changed | It is about the list `own_write_then_read v`. Give a proof of `SeqConsistent one_object (λ _. any_process atomic_reg_spec) (own_write_then_read v)`. The conclusion is still `v ≡ 1`. |
+| `own_write_then_read_returns_one` | Changed | It is about the list `own_write_then_read v`. Give a proof of `SeqConsistent one_object (λ _. any_process (atomic_reg_spec 0)) (own_write_then_read v)`. The conclusion is still `v ≡ 1`. |
 | `own_write`, `touching_stale_read`, `no_history_has_own_write_and_touching_stale_read` | Removed | Histories have no times, so no two operations share an instant. |
 | `bad_cap` | Changed | The claim is the same, about a history that the control itself writes as a list. |
 | `gcounter_spec` | `gcounter`, `gcounter_semilattice` | The object and its proof of the monotonic semilattice property. A replica raises its own entry. For the counter whose caller names the entry, use `named_gcounter` and `named_gcounter_semilattice`. Its read adds only entries 0 and 1, so an update to any other entry is not counted. |

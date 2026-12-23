@@ -889,25 +889,40 @@ pub prefix_closed_histories_are_spec {ℓ} :
         → ((s : spec.State) × SeqExec spec spec.init xs s) ↔ P (history_on x xs))
 prefix_closed_histories_are_spec = Linearizability.prefix_closed_histories_are_spec
 
--- A linearizable register returns no invented value: in a linearizable history of registers with
--- initial value `0`, a value that was read is `0`, or some process asked to write it to the same
--- register. That write may be pending. The theorem does not say that it is the last write before the
--- read, nor that it was invoked before the read returned.
-pub linearizable_read_returns_initial_or_written :
-    {Obj : Type 0} {same : Discrete Obj} {H : History Obj RegOp RegResp}
-    → Linearizable same (λ _. any_process atomic_reg_spec) H
-    → {p : ℕ} {x : Obj} {v : ℕ} → InList (res p x (read_val v)) H
-    → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
+-- A linearizable register returns no invented value. The registers hold values of any set, and `v₀` at
+-- first. In a linearizable history of them, a value that was read is `v₀`, or some process asked to
+-- write it to the same register. That write may be pending. The theorem does not say that it is the last
+-- write before the read, nor that it was invoked before the read returned.
+pub linearizable_read_returns_initial_or_written {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)}
+    → Linearizable same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {x : Obj} {v : Value} → InList (res p x (read_val v)) H
+    → (v ≡ v₀) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
 linearizable_read_returns_initial_or_written = Cap.linearizable_read_returns_initial_or_written
 
--- A linearizable register returns no stale value. In `H₁` process `p` asks to write `w` and has a
--- response, and in `H₂`, which comes after it, another process `q` asks to read and has a response.
--- Nobody asks for anything else. Then `q` reads `w`.
-pub read_after_write : {w : ℕ} (H₁ H₂ : History SingleObj RegOp RegResp) {p q : ℕ} {r r' : RegResp}
+-- In a linearizable history of registers in which every request to the register `x` is a read, so that
+-- nobody asks to write to it, every response of `x` is the initial value `v₀`. Other registers in the
+-- history may be written.
+pub read_alone {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)} {x : Obj}
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n x o) H → o ≡ reg_read)
+    → Linearizable same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {r : RegResp Value} → InList (res p x r) H
+    → r ≡ read_val v₀
+read_alone = Cap.read_alone
+
+-- A linearizable register returns no stale value, whatever it held at first. In `H₁` process `p` asks to
+-- write `w` and has a response, and in `H₂`, which comes after it, another process `q` asks to read and
+-- has a response. Nobody asks for anything else. Then `q` reads `w`.
+pub read_after_write {ℓ} :
+    {Value : Type ℓ} {v₀ w : Value} (H₁ H₂ : History SingleObj (RegOp Value) (RegResp Value))
+    {p q : ℕ} {r r' : RegResp Value}
     → ¬ (p ≡ q)
-    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
-    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
-    → Linearizable one_object (λ _. any_process atomic_reg_spec) (H₁ ++ H₂)
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
+    → Linearizable one_object (λ _. any_process (atomic_reg_spec v₀)) (H₁ ++ H₂)
     → InList (res p reg0 r') H₁
     → InList (res q reg0 r) H₂
     → r ≡ read_val w

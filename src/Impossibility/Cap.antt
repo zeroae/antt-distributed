@@ -1,10 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The sequential specification of a read/write register, and what linearizability says of the reads
--- in a history of registers: a read returns the initial value or a value that some process asked to
--- write, and a read that is invoked after a write returned, with no other invocation, returns what
--- was written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. It is not
--- here: nodes, messages, partitions and availability are not modeled.
+-- in a history of registers. A register holds values of any set and has an initial one. A read returns
+-- the initial value or a value that some process asked to write. If nobody asks to write, it returns
+-- the initial value. A read that is invoked after a write returned, with no other invocation, returns
+-- what was written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. It is
+-- not here: nodes, messages, partitions and availability are not modeled.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Consistency.HistoryParts use
@@ -21,87 +22,110 @@ from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- Operations and responses of a single read/write register over `ℕ` (initial value `0`).
-pub data RegOp : Type 0 where
-  reg_read : RegOp
-  reg_write : ℕ → RegOp
+-- Operations and responses of a read/write register that holds values of the set `Value`.
+pub data RegOp {ℓ} (Value : Type ℓ) : Type ℓ where
+  reg_read : RegOp Value
+  reg_write : Value → RegOp Value
 
-pub data RegResp : Type 0 where
-  read_val : ℕ → RegResp
-  write_ok : RegResp
+pub data RegResp {ℓ} (Value : Type ℓ) : Type ℓ where
+  read_val : Value → RegResp Value
+  write_ok : RegResp Value
 
--- Sequential specification of an atomic read/write register initialized to `0`.
-pub data RegStep : ℕ → RegOp → RegResp → ℕ → Type 0 where
-  step_read : {v : ℕ} → RegStep v reg_read (read_val v) v
-  step_write : {v w : ℕ} → RegStep v (reg_write w) write_ok w
+-- Sequential specification of an atomic read/write register that holds `v₀` at first.
+pub data RegStep {ℓ} {Value : Type ℓ} : Value → RegOp Value → RegResp Value → Value → Type ℓ where
+  step_read : {v : Value} → RegStep v reg_read (read_val v) v
+  step_write : {v w : Value} → RegStep v (reg_write w) write_ok w
 
-abbrev pub atomic_reg_spec : SeqSpec RegOp RegResp
-atomic_reg_spec = record { State = ℕ; init = 0; step = RegStep }
+abbrev pub atomic_reg_spec {ℓ} : {Value : Type ℓ} → Value → SeqSpec (RegOp Value) (RegResp Value)
+atomic_reg_spec {Value} v₀ = record { State = Value; init = v₀; step = RegStep }
 
 -- Helper: `read_val` is injective.
-pub read_val_inj : {a b : ℕ} → read_val a ≡ read_val b → a ≡ b
-read_val_inj {a = a} {b = b} eq = subst (λ r. a ≡ unpack r) eq refl
+pub read_val_inj {ℓ} : {Value : Type ℓ} {a b : Value} → read_val a ≡ read_val b → a ≡ b
+read_val_inj {Value} {a = a} {b = b} eq = subst (λ r. a ≡ unpack r) eq refl
   where
-    unpack : RegResp → ℕ
+    unpack : RegResp Value → Value
     unpack (read_val n) = n
-    unpack write_ok = 0
+    unpack write_ok = a
 
 -- A read returns the state it starts from, and a write leaves the value it wrote.
-pub read_result : {s t v w : ℕ} → RegStep s reg_read (read_val v) t → s ≡ w → v ≡ w
+pub read_result {ℓ} :
+    {Value : Type ℓ} {s t v w : Value} → RegStep s reg_read (read_val v) t → s ≡ w → v ≡ w
 read_result step_read eq = eq
 
-pub write_result : {s t w : ℕ} → RegStep s (reg_write w) write_ok t → t ≡ w
+pub write_result {ℓ} : {Value : Type ℓ} {s t w : Value} → RegStep s (reg_write w) write_ok t → t ≡ w
 write_result step_write = refl
 
 -- The same for any operation and response of the kind: a read returns the state it starts from, and a
 -- response with a value is that of a read.
-read_gives_state :
-    {s t : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → o ≡ reg_read → r ≡ read_val s
+read_gives_state {ℓ} : {Value : Type ℓ} {s t : Value} {o : RegOp Value} {r : RegResp Value}
+    → RegStep s o r t
+    → o ≡ reg_read
+    → r ≡ read_val s
 read_gives_state step_read _ = refl
 read_gives_state step_write e = absurd (cc e)
 
-pub value_is_state :
-    {s t v : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → r ≡ read_val v → v ≡ s
+pub value_is_state {ℓ} : {Value : Type ℓ} {s t v : Value} {o : RegOp Value} {r : RegResp Value}
+    → RegStep s o r t
+    → r ≡ read_val v
+    → v ≡ s
 value_is_state step_read e = cc e
 value_is_state step_write e = absurd (cc e)
 
 -- A step keeps the state or writes the state it ends in, and a write leaves the value it wrote.
-step_keeps_or_writes :
-    {s t : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → (t ≡ s) ⊎ (o ≡ reg_write t)
+step_keeps_or_writes {ℓ} : {Value : Type ℓ} {s t : Value} {o : RegOp Value} {r : RegResp Value}
+    → RegStep s o r t
+    → (t ≡ s) ⊎ (o ≡ reg_write t)
 step_keeps_or_writes step_read = inl refl
 step_keeps_or_writes step_write = inr refl
 
-pub write_leaves : {s t w : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → o ≡ reg_write w → t ≡ w
+pub write_leaves {ℓ} : {Value : Type ℓ} {s t w : Value} {o : RegOp Value} {r : RegResp Value}
+    → RegStep s o r t
+    → o ≡ reg_write w
+    → t ≡ w
 write_leaves step_read e = absurd (cc e)
 write_leaves step_write e = cc e
 
--- An execution of the register `x` from state `s` to state `t`, over the operations on it in `A`.
-abbrev pub RegExec :
-    {Obj : Type 0} → Discrete Obj → Obj → ℕ → List (Call Obj RegOp RegResp) → ℕ → Type 0
-RegExec same x s A t = SeqExec (any_process atomic_reg_spec) s (calls_on same x A) t
+-- An execution of the register `x`, whose initial value is `v₀`, from state `s` to state `t`, over the
+-- operations on it in `A`.
+abbrev pub RegExec {ℓ} : {Value Obj : Type ℓ}
+    → Value
+    → Discrete Obj
+    → Obj
+    → Value
+    → List (Call Obj (RegOp Value) (RegResp Value))
+    → Value
+    → Type ℓ
+RegExec v₀ same x s A t = SeqExec (any_process (atomic_reg_spec v₀)) s (calls_on same x A) t
 
-mod _ {Obj : Type 0} (same : Discrete Obj) (x : Obj) where
+mod _ {ℓ} {Value Obj : Type ℓ} {v₀ : Value} (same : Discrete Obj) (x : Obj) where
   -- An execution of the register `x` ends in the state it starts from, or in a value that one of its
   -- operations wrote.
-  pub exec_keeps_or_writes : (A : List (Call Obj RegOp RegResp)) {s t : ℕ}
-      → RegExec same x s A t
-      → (t ≡ s) ⊎ ((d : Call Obj RegOp RegResp) × InList d A × (d.obj ≡ x) × (d.op ≡ reg_write t))
+  pub exec_keeps_or_writes : (A : List (Call Obj (RegOp Value) (RegResp Value))) {s t : Value}
+      → RegExec v₀ same x s A t
+      → (t ≡ s)
+        ⊎ ((d : Call Obj (RegOp Value) (RegResp Value)) × InList d A
+            × (d.obj ≡ x)
+            × (d.op ≡ reg_write t))
   exec_keeps_or_writes [] seq_nil = inl refl
   exec_keeps_or_writes (c ∷ A) {s} {t} run =
       go (same c.obj x) (λ s' r. exec_keeps_or_writes A {s = s'} r) run
     where
       go : (e : Dec (c.obj ≡ x))
-          → ((s' : ℕ)
-              → RegExec same x s' A t
+          → ((s' : Value)
+              → RegExec v₀ same x s' A t
               → (t ≡ s')
-                ⊎ ((d : Call Obj RegOp RegResp) × InList d A × (d.obj ≡ x) × (d.op ≡ reg_write t)))
+                ⊎ ((d : Call Obj (RegOp Value) (RegResp Value)) × InList d A
+                    × (d.obj ≡ x)
+                    × (d.op ≡ reg_write t)))
           → SeqExec
-              (any_process atomic_reg_spec)
+              (any_process (atomic_reg_spec v₀))
               s
               (keep_if e ((c.proc, c.op), c.resp) (calls_on same x A))
               t
           → (t ≡ s)
-            ⊎ ((d : Call Obj RegOp RegResp) × InList d (c ∷ A) × (d.obj ≡ x) × (d.op ≡ reg_write t))
+            ⊎ ((d : Call Obj (RegOp Value) (RegResp Value)) × InList d (c ∷ A)
+                × (d.obj ≡ x)
+                × (d.op ≡ reg_write t))
       go (no _) rec r = elim (rec s r) [
         | inl kept ↦ inl kept
         | inr (d, m, o, w) ↦ inr (d, there m, o, w)
@@ -115,31 +139,48 @@ mod _ {Obj : Type 0} (same : Discrete Obj) (x : Obj) where
       ]
 
   -- The first operation of an execution, when it is on `x`, is a step from the state at the start.
-  pub first_step : (c : Call Obj RegOp RegResp) (B : List (Call Obj RegOp RegResp)) {s t : ℕ}
+  pub first_step :
+      (c : Call Obj (RegOp Value) (RegResp Value))
+      (B : List (Call Obj (RegOp Value) (RegResp Value))) {s t : Value}
       → c.obj ≡ x
-      → RegExec same x s (c ∷ B) t
-      → (u : ℕ) × RegStep s c.op c.resp u × RegExec same x u B t
+      → RegExec v₀ same x s (c ∷ B) t
+      → (u : Value) × RegStep s c.op c.resp u × RegExec v₀ same x u B t
   first_step c B {s} {t} on_x run = go (same c.obj x) run
     where
       go : (e : Dec (c.obj ≡ x))
           → SeqExec
-              (any_process atomic_reg_spec)
+              (any_process (atomic_reg_spec v₀))
               s
               (keep_if e ((c.proc, c.op), c.resp) (calls_on same x B))
               t
-          → (u : ℕ) × RegStep s c.op c.resp u × RegExec same x u B t
+          → (u : Value) × RegStep s c.op c.resp u × RegExec v₀ same x u B t
       go (yes _) (seq_step h rest) = (_, h, rest)
       go (no f) _ = absurd (f on_x)
 
--- In a sequentially consistent history of registers, a value that was read is the initial value `0`,
+  -- In a sequentially consistent history, an operation on `x` is a step of that register, from the
+  -- state in which the operations before it leave it.
+  step_at :
+      {H : History Obj (RegOp Value) (RegResp Value)}
+      (L : SeqConsistent same (λ _. any_process (atomic_reg_spec v₀)) H)
+      {c : Call Obj (RegOp Value) (RegResp Value)} (w : Place L.order c)
+      → c.obj ≡ x
+      → (s u : Value) × RegExec v₀ same x v₀ w.before s × RegStep s c.op c.resp u
+  step_at L {c} w on_x =
+      let parts =
+        split_exec same x w.before (c ∷ w.after)
+          (subst (λ S. RegExec v₀ same x v₀ S (L.legal x).0) w.split (L.legal x).1) in
+      let step = first_step c w.after on_x parts.2 in (parts.0, step.0, parts.1, step.1)
+
+-- In a sequentially consistent history of registers, a value that was read is the initial value `v₀`,
 -- or some process asked to write it to the same register, whether or not that write returned.
-pub sc_read_returns_initial_or_written :
-    {Obj : Type 0} {same : Discrete Obj} {H : History Obj RegOp RegResp}
-    → SeqConsistent same (λ _. any_process atomic_reg_spec) H
-    → {p : ℕ} {x : Obj} {v : ℕ} → InList (res p x (read_val v)) H
-    → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
-sc_read_returns_initial_or_written {Obj} {same} {H} L {p} {x} {v} m =
-    elim (exec_keeps_or_writes same x w.before parts.1) [
+pub sc_read_returns_initial_or_written {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)}
+    → SeqConsistent same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {x : Obj} {v : Value} → InList (res p x (read_val v)) H
+    → (v ≡ v₀) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
+sc_read_returns_initial_or_written {Value} {Obj} {same} {v₀} {H} L {p} {x} {v} m =
+    elim (exec_keeps_or_writes same x w.before parts.2) [
       | inl kept ↦ inl (is_state ∙ kept)
       | inr (d, in_A, on_x, writes) ↦ inr (d.proc,
           subst (λ y. InList (inv d.proc y (reg_write v)) H) on_x
@@ -148,7 +189,7 @@ sc_read_returns_initial_or_written {Obj} {same} {H} L {p} {x} {v} m =
     ]
   where
     c :
-        (c : Call Obj RegOp RegResp) × InList c L.order
+        (c : Call Obj (RegOp Value) (RegResp Value)) × InList c L.order
         × (c.proc ≡ p)
         × (c.obj ≡ x)
         × (c.resp ≡ read_val v)
@@ -157,65 +198,109 @@ sc_read_returns_initial_or_written {Obj} {same} {H} L {p} {x} {v} m =
     w : Place L.order c.0
     w = place L.order c.1
 
-    -- The execution on `x`, up to the read and from the read on.
-    parts : (s : ℕ) × RegExec same x 0 w.before s × RegExec same x s (c.0 ∷ w.after) (L.legal x).0
-    parts =
-        split_exec same x w.before (c.0 ∷ w.after)
-          (subst (λ S. RegExec same x 0 S (L.legal x).0) w.split (L.legal x).1)
+    -- The execution on `x` up to the read, and the step of the read.
+    parts : (s u : Value) × RegExec v₀ same x v₀ w.before s × RegStep s c.0.op c.0.resp u
+    parts = step_at same x L w c.3
 
     is_state : v ≡ parts.0
-    is_state = value_is_state (first_step same x c.0 w.after c.3 parts.2).1 c.4
+    is_state = value_is_state parts.3 c.4
 
 -- A linearizable register returns no invented value: in a linearizable history of registers, a value
--- that was read is the initial value `0`, or some process asked to write it to the same register.
+-- that was read is the initial value `v₀`, or some process asked to write it to the same register.
 -- That write may be pending. `Obj` may hold any number of registers.
-pub linearizable_read_returns_initial_or_written :
-    {Obj : Type 0} {same : Discrete Obj} {H : History Obj RegOp RegResp}
-    → Linearizable same (λ _. any_process atomic_reg_spec) H
-    → {p : ℕ} {x : Obj} {v : ℕ} → InList (res p x (read_val v)) H
-    → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
+pub linearizable_read_returns_initial_or_written {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)}
+    → Linearizable same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {x : Obj} {v : Value} → InList (res p x (read_val v)) H
+    → (v ≡ v₀) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
 linearizable_read_returns_initial_or_written L m =
     sc_read_returns_initial_or_written (linearizable_implies_sc L) m
 
+-- In a linearizable history of registers in which every request to the register `x` is a read, so that
+-- nobody asks to write to it, every response of `x` is the initial value `v₀`. Other registers in the
+-- history may be written.
+pub read_alone {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)} {x : Obj}
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n x o) H → o ≡ reg_read)
+    → Linearizable same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {r : RegResp Value} → InList (res p x r) H
+    → r ≡ read_val v₀
+read_alone {Value} {Obj} {same} {v₀} {H} {x} only_read L {p} {r} m =
+    has_value
+    ∙ ap read_val
+        (elim (linearizable_read_returns_initial_or_written L
+          (subst (λ r. InList (res p x r) H) has_value m)) [
+            | inl initial ↦ initial
+            | inr (q, asked) ↦ absurd (cc (only_read q _ asked))
+          ])
+  where
+    c :
+        (c : Call Obj (RegOp Value) (RegResp Value)) × InList c L.l1.order
+        × (c.proc ≡ p)
+        × (c.obj ≡ x)
+        × (c.resp ≡ r)
+    c = responded_in L.l1 m
+
+    is_read : c.0.op ≡ reg_read
+    is_read =
+        only_read c.0.proc c.0.op
+          (subst (λ y. InList (inv c.0.proc y c.0.op) H) c.3 (invoked_in L.l1 c.1))
+
+    at_c :
+        (s u : Value) × RegExec v₀ same x v₀ (place L.l1.order c.1).before s
+        × RegStep s c.0.op c.0.resp u
+    at_c = step_at same x L.l1 (place L.l1.order c.1) c.3
+
+    -- The response of a read has a value.
+    has_value : r ≡ read_val at_c.0
+    has_value = sym c.4 ∙ read_gives_state at_c.3 is_read
+
 -- The name of the one register, where there is only one.
-pub data SingleObj : Type 0 where
+pub data SingleObj {ℓ} : Type ℓ where
   reg0 : SingleObj
 
-abbrev all_reg0 : (x y : SingleObj) → x ≡ y
+abbrev all_reg0 {ℓ} : (x y : SingleObj {ℓ}) → x ≡ y
 all_reg0 reg0 reg0 = refl
 
 -- The comparison of names that the definitions ask for. There is one name, so it is always equal.
-abbrev pub one_object : Discrete SingleObj
+abbrev pub one_object {ℓ} : Discrete (SingleObj {ℓ})
 one_object x y = yes (all_reg0 x y)
 
 -- A stale read is refused. The history is `H₁` and then `H₂`. In `H₁` process `p` asks to write `w`,
 -- with no other invocation, and has a response. In `H₂` another process `q` asks to read, with no other
 -- invocation. Then in a linearizable history the response of `q` is `w`.
-pub read_after_write : {w : ℕ} (H₁ H₂ : History SingleObj RegOp RegResp) {p q : ℕ} {r r' : RegResp}
+pub read_after_write {ℓ} :
+    {Value : Type ℓ} {v₀ w : Value} (H₁ H₂ : History SingleObj (RegOp Value) (RegResp Value))
+    {p q : ℕ} {r r' : RegResp Value}
     → ¬ (p ≡ q)
-    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
-    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
-    → Linearizable one_object (λ _. any_process atomic_reg_spec) (H₁ ++ H₂)
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
+    → Linearizable one_object (λ _. any_process (atomic_reg_spec v₀)) (H₁ ++ H₂)
     → InList (res p reg0 r') H₁
     → InList (res q reg0 r) H₂
     → r ≡ read_val w
-read_after_write {w} H₁ H₂ {p} {q} {r} differ only_write only_read L returned_p returned_q =
+read_after_write {Value} {v₀} {w} H₁ H₂ {p} {q} {r} differ only_write only_read L returned_p
+      returned_q =
     sym c.4 ∙ read_gives_state at_read.1 read_op ∙ ap read_val holds_w
   where
-    C : Type 0
-    C = Call SingleObj RegOp RegResp
+    C : Type ℓ
+    C = Call SingleObj (RegOp Value) (RegResp Value)
 
     S : List C
     S = L.l1.order
 
-    R : History SingleObj RegOp RegResp
+    R : History SingleObj (RegOp Value) (RegResp Value)
     R = map reply L.l1.replies
 
     -- At the end of `H₁`, `p` has returned and `q` was not called.
     at_H₁ : take (length H₁) ((H₁ ++ H₂) ++ R) ≡ H₁
     at_H₁ = ap (take (length H₁)) (append_assoc H₁ H₂ R) ∙ take_first H₁ (H₂ ++ R)
 
-    on_reg0 : {n : ℕ} {o : RegOp} {K : History SingleObj RegOp RegResp} (x : SingleObj)
+    on_reg0 :
+        {n : ℕ} {o : RegOp Value} {K : History SingleObj (RegOp Value) (RegResp Value)}
+        (x : SingleObj)
         → InList (inv n x o) K
         → InList (inv n reg0 o) K
     on_reg0 reg0 m = m
@@ -275,26 +360,27 @@ read_after_write {w} H₁ H₂ {p} {q} {r} differ only_write only_read L returne
 
     -- The execution of the register: up to the read, up to the write, and from the write to the read.
     to_read :
-        (s : ℕ) × RegExec one_object reg0 0 at_c.before s
-        × RegExec one_object reg0 s (c.0 ∷ at_c.after) (L.l1.legal reg0).0
+        (s : Value) × RegExec v₀ one_object reg0 v₀ at_c.before s
+        × RegExec v₀ one_object reg0 s (c.0 ∷ at_c.after) (L.l1.legal reg0).0
     to_read = split_exec one_object reg0 at_c.before (c.0 ∷ at_c.after) (
-        subst (λ S. RegExec one_object reg0 0 S (L.l1.legal reg0).0) at_c.split (L.l1.legal reg0).1)
+        subst (λ S. RegExec v₀ one_object reg0 v₀ S (L.l1.legal reg0).0) at_c.split
+          (L.l1.legal reg0).1)
 
     at_read :
-        (u : ℕ) × RegStep to_read.0 c.0.op c.0.resp u
-        × RegExec one_object reg0 u at_c.after (L.l1.legal reg0).0
+        (u : Value) × RegStep to_read.0 c.0.op c.0.resp u
+        × RegExec v₀ one_object reg0 u at_c.after (L.l1.legal reg0).0
     at_read = first_step one_object reg0 c.0 at_c.after c.3 to_read.2
 
     to_write :
-        (s : ℕ) × RegExec one_object reg0 0 at_d.before s
-        × RegExec one_object reg0 s (d.0 ∷ at_d.after) to_read.0
+        (s : Value) × RegExec v₀ one_object reg0 v₀ at_d.before s
+        × RegExec v₀ one_object reg0 s (d.0 ∷ at_d.after) to_read.0
     to_write =
         split_exec one_object reg0 at_d.before (d.0 ∷ at_d.after)
-          (subst (λ S. RegExec one_object reg0 0 S to_read.0) at_d.split to_read.1)
+          (subst (λ S. RegExec v₀ one_object reg0 v₀ S to_read.0) at_d.split to_read.1)
 
     at_write :
-        (u : ℕ) × RegStep to_write.0 d.0.op d.0.resp u
-        × RegExec one_object reg0 u at_d.after to_read.0
+        (u : Value) × RegStep to_write.0 d.0.op d.0.resp u
+        × RegExec v₀ one_object reg0 u at_d.after to_read.0
     at_write = first_step one_object reg0 d.0 at_d.after (all_reg0 d.0.obj reg0) to_write.2
 
     -- Between the two, only `w` is written.

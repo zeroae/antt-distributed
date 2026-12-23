@@ -151,8 +151,8 @@ from distributed.Impossibility.Cap use RegOp, RegResp, SingleObj, atomic_reg_spe
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
-pub no_invented_value : {H : History SingleObj RegOp RegResp}
-    → Linearizable one_object (λ _. any_process atomic_reg_spec) H
+pub no_invented_value : {H : History SingleObj (RegOp ℕ) (RegResp ℕ)}
+    → Linearizable one_object (λ _. any_process (atomic_reg_spec 0)) H
     → {p : ℕ} {x : SingleObj} {v : ℕ} → InList (res p x (read_val v)) H
     → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
 no_invented_value = linearizable_read_returns_initial_or_written
