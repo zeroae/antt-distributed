@@ -7,7 +7,12 @@
 -- says what is missing, and the README section "What the theorems say, and what they do not" gives
 -- the detail.
 from Prim.Axiom use Lem
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use max, min, suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use distributed.Algebra.Cut
+from distributed.Algebra.Cut use
+    Consistent, ConsistentCut, Cut, Keeps, Possible, PossibleTime, Shown, Within, as_cut,
+    consistent_cut_lattice, cut_lattice, last, last_clock, possible_lattice, sup_below, time,
+    vector_lattice
 use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
@@ -18,7 +23,7 @@ use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
     Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
 use distributed.Algebra.Semilattice
-from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
+from distributed.Algebra.Semilattice use JoinSemilattice, MeetLatticeIso, fold_join, le
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
@@ -52,13 +57,18 @@ from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, Serv
 use distributed.Time.BoundedClock
 from distributed.Time.BoundedClock use
     Calibration, Contains, Interval, StrictlyBefore, ValidSample, lower, radius, upper
+from distributed.Time.Computation use
+    Acyclic, Computation, FinitePast, Independent, Processes, causal, processes_finite_past
+use distributed.Time.FromRun
+from distributed.Time.FromRun use channel_clock, channel_computation
 use distributed.Time.HappensBefore
 from distributed.Time.HappensBefore use
     ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
 use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
-from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
+from distributed.Time.VectorClock use
+    AdvanceFirstRule, AdvanceRule, VC, advance_clock, clock_or_zero, vc_incomparable, vc_lt
 use distributed.Transition.DependentChoice
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 use distributed.Transition.FairExtension
@@ -499,21 +509,71 @@ pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
     → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
 lamport_total_is_total = HappensBefore.lamport_total_is_total
 
--- Vector clock soundness (Fidge 1988; Mattern 1989): `a ≺ b` implies `V(a) < V(b)`, for any `V`
--- that satisfies `VectorClockRules`. The proof uses the local and message rules only.
-pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → HappensBefore S a b
-    → vc_lt (V a) (V b)
-vc_sound = VectorClock.vc_sound
+-- Mattern's rule (1989) has one solution, the clock that is computed from the computation. By the rule
+-- an event joins the clock of the event before it in its process with that of its sender, and
+-- advances its own entry by a whole number `d e`, which may be zero here: the theorems below ask that
+-- it is above zero, as the paper does. The paper also allows other real numbers.
+pub advance_rule_iff_clock :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (V : C.Event → VC)
+    → AdvanceRule C d V ↔ ((e : C.Event) → V e ≡ advance_clock C acyclic past d e)
+advance_rule_iff_clock = VectorClock.advance_rule_iff_clock
 
--- The vector clock rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that
--- satisfies `VectorClockRules`. The converse of soundness rests on the assumed rule
--- `vc_past_complete`; it is not shown that ticking and joining give clocks that satisfy it.
-pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-vc_rules_characterize_hb = VectorClock.vc_rules_characterize_hb
+-- Advancing first and merging afterwards, as the paper's text has it, gives the same clocks.
+pub advance_first_iff :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC)
+    → AdvanceFirstRule C d V ↔ AdvanceRule C d V
+advance_first_iff = VectorClock.advance_first_iff
+
+-- Theorem 10 of Mattern (1989), for any number of processes: an event happens before another exactly
+-- when its clock is smaller, and two events are independent exactly when neither clock is smaller. It
+-- is about any clocks that follow the rule. No event is before itself, and each has a finite causal
+-- past. There may be infinitely many events. `u < v` is `u ≤ v` and `u ≠ v`.
+pub mattern_theorem_10 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → (HappensBefore (causal C) a b ↔ vc_lt (V a) (V b))
+      × (Independent C a b ↔ vc_incomparable (V a) (V b))
+mattern_theorem_10 = VectorClock.mattern_theorem_10
+
+-- Theorem 10 in the paper's own terms: `n` processes, and no event before itself.
+pub mattern_theorem_10_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → (HappensBefore (causal C) a b ↔ vc_lt (V a) (V b))
+      × (Independent C a b ↔ vc_incomparable (V a) (V b))
+mattern_theorem_10_n_processes = VectorClock.mattern_theorem_10_n_processes
+
+-- Theorem 11 of Mattern (1989), for any number of processes: of two different events, the first
+-- happens before the second exactly when its own entry is at most the second's entry for that process.
+pub mattern_theorem_11 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → b ≢ a
+    → HappensBefore (causal C) a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
+mattern_theorem_11 = VectorClock.mattern_theorem_11
+
+-- Theorem 11 in the paper's own terms: `n` processes, and no event before itself.
+pub mattern_theorem_11_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → b ≢ a
+    → HappensBefore (causal C) a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
+mattern_theorem_11_n_processes = VectorClock.mattern_theorem_11_n_processes
+
+-- Theorem 10 on the library's own network, for every run of `async_channel`, finite or infinite, with
+-- any number of processes. `from_p` and `to_p` give the sender and the receiver of each message. The
+-- events are the sends and the deliveries: a lost message is no event, and one that is delivered twice
+-- gives two. The clocks advance by 1. The sender of a delivery is an earlier send of the same message
+-- (`FromRun.delivery_sender`). If there are several, the definition `FromRun.origin` takes the one that
+-- put the message at the place in the pool that the step of the run names. No theorem states that.
+pub channel_run_clocks {ℓ} :
+    {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M))
+    (a b : (channel_computation from_p to_p r).Event)
+    → HappensBefore (causal (channel_computation from_p to_p r)) a b
+      ↔ vc_lt (channel_clock from_p to_p r a) (channel_clock from_p to_p r b)
+channel_run_clocks = FromRun.channel_run_clocks
 
 -- TrueTime interval ordering (after Corbett et al. 2012): instants in two disjoint intervals are
 -- ordered as the intervals are. This is the clock step of external consistency only: transactions,
@@ -739,7 +799,7 @@ pub monotone_answer_spreads {π σ ο χ ν μ} :
     → (m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → P ((r.0.state k).replica j).state)
 monotone_answer_spreads = Replicas.monotone_answer_spreads
 
--- ---- Layer 5: Algebraic Foundations (Semilattices, PCMs, Deduplication, Network Calculus) ----
+-- ---- Layer 5: Algebraic Foundations (Semilattices, Cuts, PCMs, Deduplication, Network Calculus) ----
 
 -- Two lists with the same elements, in any order and with any duplication, have the same join: a
 -- fact about folds. The theorem on replicas is `delivery_gives_strong_eventual_consistency`.
@@ -748,6 +808,127 @@ pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.
     → ListSubset ys xs
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
 fold_join_same_elements = Semilattice.fold_join_same_elements
+
+-- Theorem 1 of Mattern (1989): the cuts of a computation form a lattice with union and intersection.
+-- A cut is a finite set of events that has, with each event, all earlier ones of its process, and it
+-- may have no event of some process. `cut_lattice` is the lattice, a `MeetLattice`, so its join and
+-- meet are the least upper and the greatest lower bound in its order `le`. The three parts say what
+-- the order, the join and the meet are: inclusion, union and intersection.
+pub mattern_theorem_1 : (C : Computation) (X Y : Cut C)
+    → (le {L = (cut_lattice C).joins} X Y ↔ Within X Y)
+      × ((e : C.Event)
+          → (((cut_lattice C).joins.join X Y).has e ≡ true) ↔ ((X.has e ≡ true) ⊎ (Y.has e ≡ true)))
+      × ((e : C.Event)
+          → (((cut_lattice C).meet X Y).has e ≡ true) ↔ ((X.has e ≡ true) × (Y.has e ≡ true)))
+mattern_theorem_1 = Cut.mattern_theorem_1
+
+-- Theorem 2 of Mattern (1989): the consistent cuts form a sublattice of the cuts. A consistent cut
+-- has, with each event, everything that happened before it. `consistent_cut_lattice` is the lattice,
+-- and its order, join and meet are those of the cuts.
+pub mattern_theorem_2 : (C : Computation) (X Y : ConsistentCut C)
+    → (le {L = (consistent_cut_lattice C).joins} X Y
+        ↔ le {L = (cut_lattice C).joins} (as_cut C X) (as_cut C Y))
+      × (as_cut C ((consistent_cut_lattice C).joins.join X Y)
+          ≡ (cut_lattice C).joins.join (as_cut C X) (as_cut C Y))
+      × (as_cut C ((consistent_cut_lattice C).meet X Y)
+          ≡ (cut_lattice C).meet (as_cut C X) (as_cut C Y))
+mattern_theorem_2 = Cut.mattern_theorem_2
+
+-- Definition 5 of Mattern (1989), with `n` processes: the time of a cut is the least upper bound of
+-- the clocks of the last events of the processes, `sup(C(c_1), …, C(c_n))`. A process with no event
+-- in the cut counts as zero. The library defines `time` for any number of processes, as the least
+-- upper bound of the clocks of all events of the cut (`Cut.time_is_sup`), and `last C X p` is the last
+-- event of process `p` in `X`, if there is one (`Cut.last_is`).
+pub mattern_definition_5 :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (X : Cut C)
+    → time V X ≡ sup_below n (last_clock C V X)
+mattern_definition_5 = Cut.mattern_definition_5
+
+-- Theorem 6 of Mattern (1989), for any number of processes: a cut is consistent exactly when, for each
+-- process, the entry of its time is the own entry of the last event of that process in the cut, or
+-- zero if there is none. The conditions are those of Theorem 10.
+pub mattern_theorem_6 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (X : Cut C)
+    → Consistent C X ↔ ((p : ℕ) → time V X p ≡ clock_or_zero V (last C X p) p)
+mattern_theorem_6 = Cut.mattern_theorem_6
+
+-- Theorem 6 in the paper's own terms: `n` processes, no event before itself, and only the first `n`
+-- entries are checked, `t_X = (C(c_1)[1], …, C(c_n)[n])`.
+pub mattern_theorem_6_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (X : Cut C)
+    → Consistent C X ↔ ((p : ℕ) → p < n → time V X p ≡ clock_or_zero V (last C X p) p)
+mattern_theorem_6_n_processes = Cut.mattern_theorem_6_n_processes
+
+-- Theorem 7 of Mattern (1989): the vectors form a lattice. `vector_lattice` is the lattice, and the
+-- three parts say what its order, join and meet are: entry by entry, the larger and the smaller of
+-- each entry. The paper's vectors have length `n`. Here there is an entry for each number.
+pub mattern_theorem_7 : (u v : VC)
+    → (le {L = vector_lattice.joins} u v ↔ ((p : ℕ) → u p ≤ v p))
+      × ((p : ℕ) → vector_lattice.joins.join u v p ≡ max (u p) (v p))
+      × ((p : ℕ) → vector_lattice.meet u v p ≡ min (u p) (v p))
+mattern_theorem_7 = Cut.mattern_theorem_7
+
+-- Theorem 8 of Mattern (1989): the possible time vectors form a sublattice of all vectors. The paper
+-- does not define "possible". Here (`Possible`) it says that each entry is a value that the process's
+-- own clock shows at some moment, or zero, that no message is received before it is sent, and that
+-- only finitely many entries are above zero. It says nothing of cuts. `possible_lattice` is the
+-- lattice, and its order, join and meet are those of all vectors.
+pub mattern_theorem_8 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V)
+    (v w : PossibleTime C V)
+    → (le {L = (possible_lattice C acyclic past d above V rule).joins} v w
+        ↔ le {L = vector_lattice.joins} v.0 w.0)
+      × (((possible_lattice C acyclic past d above V rule).joins.join v w).0
+          ≡ vector_lattice.joins.join v.0 w.0)
+      × (((possible_lattice C acyclic past d above V rule).meet v w).0
+          ≡ vector_lattice.meet v.0 w.0)
+mattern_theorem_8 = Cut.mattern_theorem_8
+
+-- With `n` processes, that finitely many entries are above zero follows from the other two conditions
+-- of `Possible`: `Shown`, that each entry is a value that its process shows, and `Keeps`, that no
+-- message is received before it is sent.
+pub possible_n_processes : (C : Computation) (V : C.Event → VC) (n : ℕ)
+    → Processes C n
+    → (v : VC) → ((p : ℕ) → Shown C V p (v p))
+    → ((s r : C.Event) → C.sender r ≡ some s → Keeps C V v s r)
+    → Possible C V v
+possible_n_processes = Cut.possible_n_processes
+
+-- A vector is possible exactly when it is the time of a consistent cut. The conditions are those of
+-- Theorem 10.
+pub possible_iff_time :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (v : VC)
+    → Possible C V v ↔ ((X : ConsistentCut C) × (time V X ≡ v))
+possible_iff_time = Cut.possible_iff_time
+
+-- Theorem 9 of Mattern (1989), for any number of processes: the lattice of consistent cuts and that of
+-- possible time vectors are isomorphic, and the isomorphism takes a cut to its time. It is one-to-one,
+-- onto, and keeps join, meet and the least element (`MeetLatticeIso`). There may be infinitely many
+-- events, and the clocks may advance by any whole numbers above zero.
+pub mattern_theorem_9 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V)
+    → (I : MeetLatticeIso
+        (consistent_cut_lattice C)
+        (possible_lattice C acyclic past d above V rule))
+      × ((X : ConsistentCut C) → (I.map.fun X).0 ≡ time V X)
+mattern_theorem_9 = Cut.mattern_theorem_9
+
+-- Theorem 9 in the paper's own terms: `n` processes, no event before itself, and the time of a cut is
+-- the bound of the clocks of the last events of the processes, `sup(C(c_1), …, C(c_n))`.
+pub mattern_theorem_9_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V)
+    → (I : MeetLatticeIso
+        (consistent_cut_lattice C)
+        (possible_lattice C acyclic (processes_finite_past C n within acyclic) d above V rule))
+      × ((X : ConsistentCut C) → (I.map.fun X).0 ≡ sup_below n (last_clock C V X))
+mattern_theorem_9_n_processes = Cut.mattern_theorem_9_n_processes
 
 -- Mutual exclusion of exclusive ownership in `excl_pcm` (Calcagno-O'Hearn-Yang 2007).
 pub excl_no_double_ownership {ℓ} :

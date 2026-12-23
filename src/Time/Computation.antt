@@ -1,0 +1,248 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The computations of a message-passing system: the events of each process in their order, and for
+-- each event that receives a message the event that sent it. Events of different processes are in no
+-- order but happens-before.
+-- Follows Mattern (1989), "Virtual Time and Global States of Distributed Systems", section 2.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from distributed.Network.Channel use
+    InList, here, in_append_left, in_append_right, in_cons_inv, there
+from distributed.Time.HappensBefore use EventSystem, HappensBefore, hb_local, hb_msg, hb_trans
+from native.Decide use dec_lt, ℕ_discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.WellFounded use Acc, WellFounded, intro
+
+-- Each process has a finite or infinite sequence of events, and there may be any number of
+-- processes. An event may receive one message, and names the event that sent it. Any event may send,
+-- also one that receives, and any number of messages: several events may name the same sender.
+pub record Computation : Type 1 where
+  pub Event : Type 0
+  pub proc : Event → ℕ
+  -- How many events of its process come before it.
+  pub nth : Event → ℕ
+  pub same_event : (a b : Event) → proc a ≡ proc b → nth a ≡ nth b → a ≡ b
+  pub prev : (e : Event) (k : ℕ) → nth e ≡ suc k → (d : Event) × (proc d ≡ proc e) × (nth d ≡ k)
+  pub sender : Event → Option Event
+
+-- The order within each process, and from a send to its receives. So happens-before and Lamport's
+-- clock theorem apply to a computation as they are.
+abbrev pub causal : Computation → EventSystem {0}
+causal C = record {
+  Event = C.Event;
+  local_ord = λ a b. (C.proc a ≡ C.proc b) × (C.nth a < C.nth b);
+  msg_ord = λ a b. C.sender b ≡ some a;
+}
+
+-- Happens-before in a computation, the paper's causality relation.
+abbrev pub Before : (C : Computation) → C.Event → C.Event → Type 0
+Before C = HappensBefore (causal C)
+
+-- Mattern's `a ∥ b`: neither event happens before the other. It holds between an event and itself.
+-- Lamport's relation, `Concurrent`, is for two different events.
+abbrev pub Independent : (C : Computation) → C.Event → C.Event → Type 0
+Independent C a b = ¬ Before C a b × ¬ Before C b a
+
+-- ---- What the theorems on clocks ask for ----
+
+-- No event happens before itself. The paper asks for this.
+abbrev pub Acyclic : Computation → Type 0
+Acyclic C = (e : C.Event) → ¬ Before C e e
+
+-- There are `n` processes, numbered from 0, as in the paper.
+abbrev pub Processes : Computation → ℕ → Type 0
+Processes C n = (e : C.Event) → C.proc e < n
+
+-- Each event has a finite causal past: a list has all the events that happen before it, and
+-- maybe others. With `n` processes and no event before itself, each event has one
+-- (`processes_finite_past`). With infinitely many processes it can fail: each may wait for a message
+-- of the next one, for ever, and then more than one assignment of clocks follows the clock rule.
+abbrev pub FinitePast : Computation → Type 0
+FinitePast C = (e : C.Event) → (l : List C.Event) × ((d : C.Event) → Before C d e → InList d l)
+
+-- ---- The event before an event ----
+
+abbrev pub previous_at : (C : Computation) (e : C.Event) (k : ℕ) → C.nth e ≡ k → Option C.Event
+previous_at C e zero eq = none
+previous_at C e (suc k) eq = some (C.prev e k eq).0
+
+-- The event just before `e` in its process, if there is one.
+abbrev pub previous : (C : Computation) → C.Event → Option C.Event
+previous C e = previous_at C e (C.nth e) refl
+
+-- `d` is the event just before `e` in its process, or sent the message that `e` receives.
+abbrev pub Direct : (C : Computation) → C.Event → C.Event → Type 0
+Direct C d e = (previous C e ≡ some d) ⊎ (C.sender e ≡ some d)
+
+-- `d` is `x` or happens before it.
+abbrev pub UpTo : (C : Computation) → C.Event → C.Event → Type 0
+UpTo C x d = (d ≡ x) ⊎ Before C d x
+
+-- A step of the proofs: there is no endless way back. It is the two conditions `Acyclic` and
+-- `FinitePast` in one (`past_grounded`, `grounded_acyclic`, `grounded_past`), and what recursion on
+-- happens-before needs.
+abbrev pub Grounded : Computation → Type 0
+Grounded C = WellFounded (Before C)
+
+mod _ (C : Computation) where
+  previous_cases : (e : C.Event) (k : ℕ) (eq : C.nth e ≡ k)
+      → ((k ≡ 0) × (previous_at C e k eq ≡ none))
+        ⊎ ((d : C.Event) × (previous_at C e k eq ≡ some d)
+            × (C.proc d ≡ C.proc e)
+            × (suc (C.nth d) ≡ k))
+  previous_cases e zero eq = inl (refl, refl)
+  previous_cases e (suc k) eq = let p = C.prev e k eq in inr (p.0, refl, p.1, omega p.2)
+
+  -- An event is the first of its process, or there is one just before it.
+  pub previous_spec : (e : C.Event)
+      → ((C.nth e ≡ 0) × (previous C e ≡ none))
+        ⊎ ((d : C.Event) × (previous C e ≡ some d)
+            × (C.proc d ≡ C.proc e)
+            × (suc (C.nth d) ≡ C.nth e))
+  previous_spec e = previous_cases e (C.nth e) refl
+
+  pub previous_before : {d e : C.Event} → previous C e ≡ some d → Before C d e
+  previous_before {d} {e} h = elim (previous_spec e) [
+    | inl n ↦ absurd (cc (h, n.1))
+    | inr p ↦
+        let eq : p.0 ≡ d = cc (h, p.1) in subst (λ z. Before C z e) eq (hb_local (p.2, omega p.3))
+  ]
+
+  pub direct_before : {d e : C.Event} → Direct C d e → Before C d e
+  direct_before (inl h) = previous_before h
+  direct_before (inr h) = hb_msg h
+
+  -- Every way to `e` ends in a direct step.
+  pub last_step :
+      {d e : C.Event} → Before C d e → (x : C.Event) × Direct C x e × ((d ≡ x) ⊎ Before C d x)
+  last_step {d} {e} (hb_local h) = elim (previous_spec e) [
+    | inl n ↦ absurd (omega (h.1, n.0))
+    | inr p ↦ (p.0, inl p.1,
+        elim (ℕ_discrete (C.nth d) (C.nth p.0)) [
+          | yes y ↦ inl (C.same_event d p.0 (h.0 ∙ sym p.2) y)
+          | no ne ↦ inr (hb_local (h.0 ∙ sym p.2, omega (h.1, ne, p.3)))
+        ])
+  ]
+  last_step {d} (hb_msg h) = (d, inr h, inl refl)
+  last_step {d} {e} (hb_trans h k) =
+      let s = last_step k in
+      (s.0, s.1, inr (elim s.2 [ inl eq ↦ subst (Before C d) eq h | inr b ↦ hb_trans h b ]))
+
+  -- Within a process, happens-before is the order of its sequence.
+  pub before_nth :
+      Acyclic C → {a b : C.Event} → C.proc a ≡ C.proc b → Before C a b → C.nth a < C.nth b
+  before_nth ac {a} {b} same h = elim (dec_lt (C.nth a) (C.nth b)) [
+    | yes lt ↦ lt
+    | no nlt ↦ elim (ℕ_discrete (C.nth a) (C.nth b)) [
+      | yes eq ↦ absurd (ac b (subst (λ x. Before C x b) (C.same_event a b same eq) h))
+      | no ne ↦ absurd (ac b (hb_trans (hb_local (sym same, omega (nlt, ne))) h))
+    ]
+  ]
+
+  -- ---- With `n` processes there is no endless way back ----
+
+  abbrev A : C.Event → Type 0
+  A = Acc (Before C)
+
+  -- `e` is accessible once everything before it in the processes from `k` on is.
+  abbrev DownTo : ℕ → Type 0
+  DownTo k = (e : C.Event) → ((d : C.Event) → Before C d e → k ≤ C.proc d → A d) → A e
+
+  -- The events of process `k` before `e`, by their place in the sequence.
+  line :
+      Acyclic C
+      → (k : ℕ) → DownTo k
+      → (e : C.Event) → ((d : C.Event) → Before C d e → suc k ≤ C.proc d → A d)
+      → (m : ℕ) (x : C.Event) → C.nth x < m
+      → C.proc x ≡ k
+      → Before C x e
+      → A x
+  line ac k ih e h zero x lt eq b = absurd omega
+  line ac k ih e h (suc m) x lt eq b = ih x λ y c ge. elim (ℕ_discrete (C.proc y) k) [
+    | yes yk ↦ line ac k ih e h m y (omega (lt, before_nth ac (yk ∙ sym eq) c)) yk (hb_trans c b)
+    | no nk ↦ h y (hb_trans c b) (omega (ge, nk))
+  ]
+
+  down : Acyclic C → (k : ℕ) → DownTo k
+  down ac zero e h = Acc.intro e λ d b. h d b omega
+  down ac (suc k) e h = down ac k e λ d b ge. elim (ℕ_discrete (C.proc d) k) [
+    | yes dk ↦ line ac k (down ac k) e h (suc (C.nth d)) d omega dk b
+    | no nk ↦ h d b (omega (ge, nk))
+  ]
+
+  processes_grounded : (n : ℕ) → Processes C n → Acyclic C → Grounded C
+  processes_grounded n within ac = intro λ e. down ac n e λ d h ge. absurd (omega (within d, ge))
+
+  -- ---- No endless way back means no cycle and finite pasts ----
+
+  pub grounded_acyclic : Grounded C → Acyclic C
+  grounded_acyclic g e h = go (g.apply e) h
+    where
+      go : {x : C.Event} → Acc (Before C) x → Before C x x → ⊥
+      go (Acc.intro x k) h = go (k x h) h
+
+  abbrev Past : C.Event → Type 0
+  Past e = (l : List C.Event) × ((d : C.Event) → Before C d e → InList d l)
+
+  -- The past of `e` is the event before it, the sender of its message, and their pasts.
+  past_step : (e : C.Event) → ((y : C.Event) → Before C y e → Past y) → Past e
+  past_step e ih =
+      let p = part (previous C e) λ y h. ih y (previous_before h) in
+      let q = part (C.sender e) λ y h. ih y (hb_msg h) in
+      (p.0 ++ q.0,
+        λ d b.
+          let s = last_step b in
+          elim s.1 [
+            | inl h ↦ in_append_left p.0 q.0 (p.1 s.0 d h s.2)
+            | inr h ↦ in_append_right p.0 q.0 (q.1 s.0 d h s.2)
+          ])
+    where
+      part : (o : Option C.Event)
+          → ((y : C.Event) → o ≡ some y → Past y)
+          → (l : List C.Event) × ((x d : C.Event) → o ≡ some x → UpTo C x d → InList d l)
+      part none k = ([], λ x d h u. absurd (cc h))
+      part (some y) k =
+          let p = k y refl in
+          (y ∷ p.0,
+            λ x d h u.
+              let xy : x ≡ y = cc h in
+              elim u [
+                | inl eq ↦ subst (λ z. InList z (y ∷ p.0)) (sym (eq ∙ xy)) here
+                | inr b ↦ there (p.1 d (subst (Before C d) xy b))
+              ])
+
+  past_of : (e : C.Event) → Acc (Before C) e → Past e
+  past_of e (Acc.intro e' k) = past_step e λ y b. past_of y (k y b)
+
+  pub grounded_past : Grounded C → FinitePast C
+  grounded_past g e = past_of e (g.apply e)
+
+  -- The list of the past of `e` gets shorter: what is before one of its events is not that event.
+  pub past_grounded : Acyclic C → FinitePast C → Grounded C
+  past_grounded ac past = intro λ e. go (past e).0 e λ d b. inl ((past e).1 d b)
+    where
+      go : (l : List C.Event) (e : C.Event)
+          → ((d : C.Event) → Before C d e → InList d l ⊎ Acc (Before C) d)
+          → Acc (Before C) e
+      go [] e h = Acc.intro e λ d b. elim (h d b) [ inl i ↦ elim i [ ] | inr a ↦ a ]
+      go (x ∷ l) e h = go l e λ d b. elim (h d b) [
+        | inr a ↦ inr a
+        | inl i ↦ elim (in_cons_inv i) [
+          | inr j ↦ inl j
+          | inl dx ↦ inr (
+              go l d λ c cb. elim (h c (hb_trans cb b)) [
+                | inr a ↦ inr a
+                | inl i' ↦ elim (in_cons_inv i') [
+                  | inr j ↦ inl j
+                  | inl cx ↦ absurd (ac d (subst (λ z. Before C z d) (cx ∙ sym dx) cb))
+                ]
+              ])
+        ]
+      ]
+
+  -- The paper's own conditions are enough, also for infinitely many events: with `n` processes and
+  -- no event before itself, each event has a finite causal past.
+  pub processes_finite_past : (n : ℕ) → Processes C n → Acyclic C → FinitePast C
+  processes_finite_past n within ac = grounded_past (processes_grounded n within ac)
