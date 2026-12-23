@@ -12,7 +12,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use
     Begins, Countable, Offers, OnlyFrom, lpo_gives_lynch_tuttle_after,
-    lpo_gives_strong_fair_extension
+    lpo_gives_strong_fair_extension, named
 from distributed.Transition.LTS use Exec, LTS
 from distributed.Transition.Temporal use
     ByClass, Enabled, Fragment, LynchTuttleFair, StepOrPause, StrongFair, Takes, WeakFair
@@ -20,7 +20,7 @@ from distributed.Transition.Unpaused use Unpaused
 from distributed_classical.Omniscience use lem_gives_lpo
 from std.HLevel use prop→set, Σ_set
 from std.List use List
-from std.Logic use Empty, Empty-prop, inl, inr, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
+from std.Logic use Empty-prop, inl, inr, ∥∥₁_map, ∥∥₁_prop, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 from std.Sum use ⊎_set
@@ -82,11 +82,6 @@ mod _ (at : ℕ → ℕ × ℕ) (turns : (n : ℕ) → at (suc n) ≡ turn (at n
 
 mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
     (K : Class → M.State → M.Action → M.State → Type α) where
-  -- The set that the list names at one place, or the empty set at a gap.
-  abbrev named : Option Class → M.State → M.Action → M.State → Type α
-  named none s a t = Empty
-  named (some c) s a t = K c s a t
-
   -- From each state there is a run that takes only transitions of the sets and is weakly fair to
   -- each. The sets have their turns in the order of the schedule. The set whose turn it is takes one
   -- of its transitions, and if it has none the run pauses. Excluded middle says which, and dependent
@@ -112,7 +107,7 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
       Round = M.State × (ℕ × ℕ) × Unit {κ ⊔ α}
 
       Moves : Option Class → M.State → M.State → Type (ℓ ⊔ κ ⊔ α)
-      Moves o s t = ((a : M.Action) × named o s a t) ⊎ ((s ≡ t) × (Enabled (named o) s → ⊥))
+      Moves o s t = ((a : M.Action) × named K o s a t) ⊎ ((s ≡ t) × (Enabled (named K o) s → ⊥))
 
       Next : Round → Round → Type (ℓ ⊔ κ ⊔ α)
       Next p q = (q.1 ≡ turn p.1) × Moves (list p.1.0) p.0 q.0
@@ -120,7 +115,7 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
       set_round : IsSet Round
       set_round = hlevel setS
 
-      set_named : (o : Option Class) (s t : M.State) (a : M.Action) → IsSet (named o s a t)
+      set_named : (o : Option Class) (s t : M.State) (a : M.Action) → IsSet (named K o s a t)
       set_named none s t a = prop→set Empty-prop
       set_named (some c) s t a = setK c s t a
 
@@ -133,7 +128,7 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
           set_pair = hlevel
 
       next : (p : Round) → ∥ ((q : Round) × Next p q) ∥₁
-      next p = elim (lem ∥ Enabled (named (list p.1.0)) p.0 ∥₁ ∥∥₁_prop) [
+      next p = elim (lem ∥ Enabled (named K (list p.1.0)) p.0 ∥₁ ∥∥₁_prop) [
         | yes some_enabled ↦
             ∥∥₁_map some_enabled λ (a, t, k). ((t, turn p.1, tt), (refl, inl (a, k)))
         | no none_enabled ↦
@@ -153,7 +148,7 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
           label (inr pause) = none
 
           step_named :
-              (o : Option Class) {s t : M.State} {a : M.Action} → named o s a t → M.Step s a t
+              (o : Option Class) {s t : M.State} {a : M.Action} → named K o s a t → M.Step s a t
           step_named none k = elim k [ ]
           step_named (some c) k = steps c _ _ _ k
 
@@ -178,8 +173,8 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
 
           -- The set whose turn it is moves, or it is not enabled.
           served : (o : Option Class) {s t : M.State} (m : Moves o s t)
-              → ((a : M.Action) × (label {o = o} m ≡ some a) × named o s a t)
-                ⊎ (Enabled (named o) s → ⊥)
+              → ((a : M.Action) × (label {o = o} m ≡ some a) × named K o s a t)
+                ⊎ (Enabled (named K o) s → ⊥)
           served o (inl (a, k)) = inl (a, refl, k)
           served o (inr (_, none_enabled)) = inr none_enabled
 
@@ -188,7 +183,7 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
               let (i, listed) = place c in
               let (m, le, its_turn) = comes_back (λ n. (f n).1) (λ n. (moves n).0) i n in
               (m, le,
-                subst (λ o. Takes r (named o) m ⊎ (Enabled (named o) (f m).0 → ⊥))
+                subst (λ o. Takes r (named K o) m ⊎ (Enabled (named K o) (f m).0 → ⊥))
                   (ap list its_turn ∙ listed) (served (list (f m).1.0) (moves m).1))
 
 -- ---- Lemma 18 ----

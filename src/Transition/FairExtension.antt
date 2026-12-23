@@ -15,7 +15,7 @@ from distributed.Transition.Unpaused use
     LPO, Unpaused, lpo_gives_unpaused_run, mark, marked, unmarked
 from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use Empty, inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -319,52 +319,20 @@ mod _ {ℓ κ α β} {M : LTS {ℓ, κ}} (K : ℕ → M.State → M.Action → M
 
 -- ---- From a state ----
 
--- Fairness to a set is fairness to a set with the same transitions.
-mod _ {ℓ κ α α'} {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
-    (K' : M.State → M.Action → M.State → Type α')
-    (into : (s t : M.State) (a : M.Action) → K s a t → K' s a t)
-    (back : (s t : M.State) (a : M.Action) → K' s a t → K s a t) where
-  weak_same : WeakFair r K' → WeakFair r K
-  weak_same fair n =
-      let f = fair n in
-      (f.0, f.1,
-        elim f.2 [
-          | inl t ↦ inl (t.0, t.1, back _ _ _ t.2)
-          | inr d ↦ inr λ e. d (e.0, e.1, into _ _ _ e.2)
-        ])
+mod _ {ℓ κ α ι} {S : Type ℓ} {A : Type κ} {Class : Type ι} (K : Class → S → A → S → Type α) where
+  -- The set that the list of a family names at one place, or the empty set at a gap.
+  abbrev pub named : Option Class → S → A → S → Type α
+  named none s a t = Empty
+  named (some c) s a t = K c s a t
 
-  strong_same : StrongIf r K' → StrongIf r K
-  strong_same fair often n =
-      let l = fair (λ n. let o = often n in (o.0, o.1, (o.2.0, o.2.1, into _ _ _ o.2.2))) n in
-      (l.0, l.1, (l.2.0, l.2.1, back _ _ _ l.2.2))
+  -- What is in the set at one place is in some set of the family.
+  in_family : (o : Option Class) {s t : S} {a : A} → named o s a t → (c : Class) × K c s a t
+  in_family none k = elim k [ ]
+  in_family (some c) k = (c, k)
 
 mod _ {ℓ κ α β ι} {M : LTS {ℓ, κ}} {Class : Type ι}
     (K : Class → M.State → M.Action → M.State → Type α)
     (G : M.State → M.Action → M.State → Type β) where
-  -- The set that the list names at one place, or the empty set at a gap.
-  abbrev named : Option Class → M.State → M.Action → M.State → Type (ι ⊔ α)
-  named o s a t = (c : Class) × (o ≡ some c) × K c s a t
-
-  pick : {o : Option Class} {c : Class} {s t : M.State} {a : M.Action}
-      → o ≡ some c
-      → named o s a t
-      → K c s a t
-  pick {s} {t} {a} e k = subst (λ d. K d s a t) (same (sym k.1 ∙ e)) k.2
-    where
-      same : {c d : Class} → some c ≡ some d → c ≡ d
-      same e = cc e
-
-  offered : (offers : (c : Class) (s : M.State) → Offers (K c) G s) (o : Option Class) (s : M.State)
-      → Offers (named o) G s
-  offered offers none s = inr λ e. absurd (nothing e.2.1)
-    where
-      nothing : {c : Class} → none ≡ some c → ⊥
-      nothing e = cc e
-  offered offers (some c) s = elim (offers c s) [
-    | inl e ↦ inl (e.0, e.1, ((c, refl, e.2.0), e.2.1))
-    | inr d ↦ inr λ e. d (e.0, e.1, pick refl e.2)
-  ]
-
   -- The fair extension of a single state. When each set offers one of its transitions that `G`
   -- allows, or has none, every state starts a run that is weakly fair to every set, that takes again
   -- and again each set that is enabled again and again, and that takes only transitions of the sets
@@ -377,20 +345,24 @@ mod _ {ℓ κ α β ι} {M : LTS {ℓ, κ}} {Class : Type ι}
       → (r : Fragment M) × (r.state 0 ≡ s)
         × OnlyFrom r 0 (λ s a t. G s a t × ((c : Class) × K c s a t))
         × ((c : Class) → WeakFair r (K c) × StrongIf r (K c))
-  fair_from listed steps offers s = (r, refl,
-      λ n a le e. let o = run_only {M = M} K' G steps offers' s n a e in (o.0, (o.1.1.0, o.1.1.2)),
+  fair_from (list, place) steps offers s = (r, refl,
+      λ n a le e.
+        let (g, (i, k)) = run_only {M = M} K' G steps offers' s n a e in
+        (g, in_family K (list i) k),
       λ c.
-        let n = listed.1 c in
-        (weak_same {M = M} r (K c) (K' n.0) (λ s t a k. (c, n.1, k)) (λ s t a k. pick n.1 k)
-            (run_weak {M = M} K' G steps offers' s n.0),
-          strong_same {M = M} r (K c) (K' n.0) (λ s t a k. (c, n.1, k)) (λ s t a k. pick n.1 k)
-            (run_strong {M = M} K' G steps offers' s n.0)))
+        let (i, listed) = place c in
+        (subst (λ o. WeakFair r (named K o)) listed (run_weak {M = M} K' G steps offers' s i),
+          subst (λ o. StrongIf r (named K o)) listed (run_strong {M = M} K' G steps offers' s i)))
     where
-      K' : ℕ → M.State → M.Action → M.State → Type (ι ⊔ α)
-      K' n = named (listed.0 n)
+      K' : ℕ → M.State → M.Action → M.State → Type α
+      K' i = named K (list i)
 
-      offers' : (n : ℕ) (s : M.State) → Offers (K' n) G s
-      offers' n = offered offers (listed.0 n)
+      offered : (o : Option Class) (s : M.State) → Offers (named K o) G s
+      offered none s = inr λ (a, t, k). elim k [ ]
+      offered (some c) s = offers c s
+
+      offers' : (i : ℕ) (s : M.State) → Offers (K' i) G s
+      offers' i = offered (list i)
 
       r : Fragment M
       r = run {M = M} K' G steps offers' s

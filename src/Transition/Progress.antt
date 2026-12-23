@@ -220,7 +220,7 @@ mod _ {ℓ} {S V : Type ℓ} where
   }
 
   -- A step of a behavior, with its two positions written in another way.
-  pub step_at : (B : S → S → Type ℓ) (σ : Behavior S) {i j k l : ℕ}
+  abbrev step_at : (B : S → S → Type ℓ) (σ : Behavior S) {i j k l : ℕ}
       → i ≡ k
       → j ≡ l
       → B (σ i) (σ j)
