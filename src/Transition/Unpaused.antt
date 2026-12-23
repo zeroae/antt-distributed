@@ -8,8 +8,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Temporal use
-    Enabled, Fragment, Same, Seq, StepOrPause, StrongFair, TakenOften, Takes, WeakFair, add_item,
-    items
+    Enabled, EndsAt, Fragment, Same, Seq, StepOrPause, StrongFair, TakenOften, Takes, WeakFair,
+    add_item, items
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -64,6 +64,9 @@ item_not_pause e e' = cc (e, e')
 at_or_after : (p n : ℕ) → p ≤ n → (p ≡ n) ⊎ (suc p ≤ n)
 at_or_after p n le = grind
 
+before_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+before_or_not a b = grind
+
 mod _ {ℓ} {A : Type ℓ} where
   -- A position holds an item or a pause.
   pub item_or_pause : (o : Option A) → ((a : A) × (o ≡ some a)) ⊎ (o ≡ none)
@@ -109,7 +112,8 @@ mod _ {ℓ} {A : Type ℓ} where
       | inr lt ↦ kept f keep p q omega (λ n lo hi. quiet n lo omega) ∙ keep q (quiet q omega omega)
     ]
 
-    items_kept : (p q : ℕ) → p ≤ q → PausesBetween α p q → items α p ≡ items α q
+    -- A stretch of pauses adds no item.
+    pub items_kept : (p q : ℕ) → p ≤ q → PausesBetween α p q → items α p ≡ items α q
     items_kept = kept (items α) λ n e. sym (ap (add_item (items α n)) e)
 
     -- The position just after what lies ahead of `p`. With no item ahead it is `p` itself.
@@ -238,6 +242,24 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
               (subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) here (r.next n))
         step_ahead (inr quiet) = refl
 
+    -- The new run has no pause before its last action.
+    pub unpaused_unpaused : Unpaused unpaused.act
+    unpaused_unpaused = packed_unpaused look
+
+    -- When the old run is finite, so is the new one.
+    pub unpaused_ends : {e : ℕ} → EndsAt r e → (e' : ℕ) × EndsAt unpaused e'
+    unpaused_ends {e} ends =
+        let (k, _, le, quiet) = reached look e 0 omega in
+        (k,
+          λ n from. go (look (pos look n)) λ m lo. elim (before_or_not m e) [
+            | inl before ↦ quiet m (omega (pos_grows look k n from, lo)) before
+            | inr after_end ↦ ends m after_end
+          ])
+      where
+        go : {p : ℕ} (h : Ahead r.act p) → ((m : ℕ) → p ≤ m → r.act m ≡ none) → item_ahead h ≡ none
+        go (inl (m, (a, le, here, _))) quiet = absurd (item_not_pause here (quiet m le))
+        go (inr _) quiet = refl
+
     mod _ {α} (K : M.State → M.Action → M.State → Type α) where
       -- A transition of `K` that the run takes at position `m` is taken by the move that starts at
       -- `pos look k`, when there are only pauses from there to `m`.
@@ -260,7 +282,7 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
 
       -- Taking the pauses out keeps weak fairness. What the run does from `pos look k₀` on, the new
       -- run does from `k₀` on.
-      unpaused_weak_fair : WeakFair r K → WeakFair unpaused K
+      pub unpaused_weak_fair : WeakFair r K → WeakFair unpaused K
       unpaused_weak_fair fair k₀ =
           let (m, le₀, c) = fair (pos look k₀) in
           let (k, late, le, quiet) = reached look m k₀ le₀ in
@@ -269,6 +291,41 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
               | inl t ↦ inl (unpaused_takes k m le quiet t)
               | inr dis ↦ inr λ en. dis (subst (Enabled K) (state_kept (pos look k) m le quiet) en)
             ])
+
+      -- What the new run takes at `k`, the old run takes at a position from `pos look k` on.
+      paused_takes : (k : ℕ) → Takes unpaused K k → (m : ℕ) × (pos look k ≤ m) × Takes r K m
+      paused_takes k (a, here, t) = go (look (pos look k)) here t
+        where
+          go : (h : Ahead r.act (pos look k))
+              → item_ahead h ≡ some a
+              → K (r.state (pos look k)) a (r.state (after h))
+              → (m : ℕ) × (pos look k ≤ m) × Takes r K m
+          go (inl (m, (b, le, there, quiet))) e t = (m, le, (a, there ∙ e,
+              subst (λ s. K s a (r.state (suc m))) (state_kept (pos look k) m le quiet) t))
+          go (inr none_ahead) e t = absurd (cc e)
+
+      -- The other way round: the old run is weakly fair when the new one is.
+      pub paused_weak_fair : WeakFair unpaused K → WeakFair r K
+      paused_weak_fair fair n =
+          let (k₀, _, le₀, quiet) = reached look n 0 omega in
+          let (k, late, c) = fair k₀ in
+          let up = pos_grows look k₀ k late in
+          elim c [
+            | inl t ↦
+                let (m, le, (a, here, h)) = paused_takes k t in
+                elim (before_or_not m n) [
+                  | inl before ↦ absurd (item_not_pause here (quiet m (omega (up, le)) before))
+                  | inr from ↦ (m, from, inl (a, here, h))
+                ]
+            | inr dis ↦ elim (before_or_not (pos look k) n) [
+              | inl before ↦ (n, omega,
+                  inr λ en. dis (
+                    subst (Enabled K)
+                      (sym (state_kept (pos look k) n omega λ m lo hi. quiet m (omega (up, lo)) hi))
+                      en))
+              | inr from ↦ (pos look k, from, inr dis)
+            ]
+          ]
 
       -- It also keeps strong fairness.
       unpaused_strong_fair : StrongFair r K → StrongFair unpaused K
@@ -288,9 +345,6 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
                 | inr later ↦ dis (pos look j) later en
               ])
       ]
-        where
-          before_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
-          before_or_not a b = grind
 
       -- What the old run takes again and again, the new run takes again and again.
       pub unpaused_taken_often : TakenOften r K → TakenOften unpaused K

@@ -4,7 +4,7 @@
 -- composition exactly when its share for each component is a trace of that component. It holds for
 -- finite and infinite sequences, for fair traces, and for schedules, which have the internal actions
 -- too. From a run of each component there is a run of the composition whose projections are those
--- runs, up to pauses.
+-- runs, up to pauses. `Transition.PrintedPasting` has the propositions over runs that never pause.
 -- Follows Lynch & Tuttle (1989), "An Introduction to Input/Output Automata", CWI Quarterly 2(3),
 -- Propositions 1 to 7 (pp. 228-233).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
@@ -447,7 +447,8 @@ mod _ {ℓ} {A : Type ℓ} (α : Seq A) where
   extends_to m n le =
       let e = extends m (n - m) in (e.0, ap (items α) (let q : n ≡ m + (n - m) = omega in q) ∙ e.1)
 
-  length_grows : (m n : ℕ) → m ≤ n → length (items α m) ≤ length (items α n)
+  -- A longer beginning has at least as many items.
+  pub length_grows : (m n : ℕ) → m ≤ n → length (items α m) ≤ length (items α n)
   length_grows m n le =
       let e = extends_to m n le in omega (ap length e.1, length-append (items α m) e.0)
 
@@ -479,7 +480,7 @@ same_last (a ∷ (c ∷ xs)) [] x y e = absurd (cc e)
 same_last (a ∷ xs) (b ∷ ys) x y e = same_last xs ys x y (cc e)
 
 -- Two sequences that are the same, read up to the same items, have the same next item.
-same_next {ℓ} : {A : Type ℓ} {α β : Seq A}
+pub same_next {ℓ} : {A : Type ℓ} {α β : Seq A}
     → Same α β
     → (p m : ℕ) → items α p ≡ items β m
     → (x y : A) → α p ≡ some x

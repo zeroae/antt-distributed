@@ -11,15 +11,15 @@ from distributed.Impossibility.Query use Infinite, Query, Schema, every_query
 from distributed.Network.Algorithm use Algorithm, Available, NothingLost, PrintedFair, network
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
-from distributed.Transition.IOA use IOA, is_external, participates
+from distributed.Transition.IOA use ActRole, IOA, is_external, participates, to_lts
 from distributed.Transition.LTS use Exec, LTS
-from distributed.Transition.Pasting use FairnessClasses, Only, share
+from distributed.Transition.Pasting use FairnessClasses, Only, SameRun, SeesExternal, seen, share
 from distributed.Transition.PrintedPasting use
-    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace
+    EqualRun, LynchTuttleCompatible, LynchTuttleFairRun, UnpausedFairTrace, UnpausedTrace
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
 from distributed.Transition.Temporal use
-    Always, Behavior, ByClass, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo,
-    LiftPred, LynchTuttleFair, Run, Same, Seq, StrongFair, WeakFair
+    Always, Behavior, ByClass, EndsAt, Eventually, Fragment, LamportStrongFair, LamportWeakFair,
+    LeadsTo, LiftPred, LynchTuttleFair, Run, Same, Seq, StrongFair, WeakFair, observe_seq
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Calm
 use distributed_classical.Cap
@@ -29,10 +29,12 @@ use distributed_classical.LinearizationPoints
 from distributed_classical.LinearizationPoints use Linearizable, Pointed
 use distributed_classical.Omniscience
 use distributed_classical.Pasting
-from distributed_classical.Pasting use composition, composition_classes
+from distributed_classical.Pasting use
+    composition, composition_classes, pausing_projection, projection
 use distributed_classical.PrintedFairness
 use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
+from std.Bool use Bool
 from std.HLevel use Discrete
 from std.List use List
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -148,6 +150,82 @@ choice_gives_lynch_tuttle_extension = FairExtension.choice_gives_lynch_tuttle_ex
 -- dependent choice (`fair_runs_give_choice`).
 pub choice_gives_fair_runs {ℓ} : DependentChoice {ℓ} → FairRunsExist {ℓ}
 choice_gives_fair_runs = FairExtension.choice_gives_fair_runs
+
+-- Proposition 1 of Lynch & Tuttle (1989, p. 228) over the paper's runs. The projection of a run of
+-- the composition on a component (`projection`) is an unpaused run of the component. It is
+-- `pausing_projection` with its pauses left out (`SameRun`): it has the steps in which the
+-- component takes part, in order, and no other. It is finite when the run is, and it shows the
+-- component's share of what the run shows. With `participates` for `vis` that is the proposition
+-- for schedules, and with `is_external` for external traces, finite ones included. It holds of any
+-- run, so of each unpaused one. Nothing is assumed but what the paper assumes: `place` and `C` are
+-- as in `proposition7` below.
+pub proposition1 {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
+    (A : I → IOA {ℓ, κ} Act) (C : LynchTuttleCompatible place A)
+    → let S = composition place apart A C in
+      (r : Run (to_lts S)) (i : I)
+      → let p = projection place apart A C r.0 i in
+        (A i).Init (p.state 0)
+        × Unpaused p.act
+        × SameRun p (pausing_projection place apart A C r.0 i)
+        × ((e : ℕ) → EndsAt r.0 e → (e' : ℕ) × EndsAt p e')
+        × ((vis : ActRole → Bool)
+            → SeesExternal vis
+            → (β : Seq Act) → Same (observe_seq (seen vis S) r.0.act) β
+            → Same (observe_seq (seen vis (A i)) p.act) (share (A i) β))
+proposition1 = Pasting.proposition1
+
+-- Proposition 2 of Lynch & Tuttle (1989, p. 229) over the paper's runs. Given are an unpaused run of
+-- each component, and a sequence `β` of actions of the composition whose share for each component is
+-- what its run shows. Then an unpaused run of the composition shows `β`, and its projection on each
+-- component is the run given: at each position the same state, and the same action or a pause
+-- (`EqualRun`). With `participates` for `vis` (`all_seen`) it is the paper's form for all actions, and
+-- with `is_external` (`external_seen`) its form for external actions.
+pub proposition2 {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
+    (A : I → IOA {ℓ, κ} Act) (C : LynchTuttleCompatible place A)
+    → let S = composition place apart A C in
+      (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only S vis β
+      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts S)) × Unpaused R.0.act
+        × Same (observe_seq (seen vis S) R.0.act) β
+        × ((i : I) → EqualRun (projection place apart A C R.0 i) (r i).0)
+proposition2 = Pasting.proposition2
+
+-- Proposition 4 of Lynch & Tuttle (1989, p. 231) over the paper's runs, and its converse: a run of the
+-- composition is fair exactly when its projection on each component is. Fair is the paper's definition
+-- (p. 230) for each class (`LynchTuttleFairRun`). It holds of any run, so of each unpaused one. For
+-- fair schedules and fair external traces, the proposition is one direction of the last two parts of
+-- `proposition7`.
+pub proposition4 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
+    (A : I → IOA {ℓ, κ} Act) (C : LynchTuttleCompatible place A)
+    → let S = composition place apart A C in
+      (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts S))
+      → LynchTuttleFairRun S (composition_classes place apart A C F) r
+        ↔ ((i : I) → LynchTuttleFairRun (A i) (F i) (projection place apart A C r i))
+proposition4 = Pasting.proposition4
+
+-- Proposition 5 of Lynch & Tuttle (1989, p. 231) over the paper's runs: Proposition 2 with fair runs,
+-- as the paper defines them (`LynchTuttleFairRun`).
+pub proposition5 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
+    (A : I → IOA {ℓ, κ} Act) (C : LynchTuttleCompatible place A)
+    → let S = composition place apart A C in
+      (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only S vis β
+      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
+      → ((i : I) → LynchTuttleFairRun (A i) (F i) (r i).0)
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts S)) × Unpaused R.0.act
+        × LynchTuttleFairRun S (composition_classes place apart A C F) R.0
+        × Same (observe_seq (seen vis S) R.0.act) β
+        × ((i : I) → EqualRun (projection place apart A C R.0 i) (r i).0)
+proposition5 = Pasting.proposition5
 
 -- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed. `S` is the composition of the family
 -- `A` (`composition`). A sequence of external actions of `S` is an external trace of it exactly when
