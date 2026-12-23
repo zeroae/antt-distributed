@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Bounded join-semilattices, joins of lists of their elements, lattices, and isomorphisms of lattices.
+-- Bounded join-semilattices, joins of lists of their elements, monotone predicates on them, lattices,
+-- and isomorphisms of lattices.
 -- The monotonic semilattice property of Shapiro, Preguiça, Baquero & Zawirski (SSS 2011) asks for
 -- less than a `JoinSemilattice`: it is `MonotonicSemilattice` in `Consistency.Replicas`.
 from distributed.Network.Channel use InList, ListSubset, here, there
@@ -92,6 +93,43 @@ mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
       (xs ys : List L.A) → ListSubset xs ys → ListSubset ys xs → fold_join xs ≡ fold_join ys
   fold_join_same_elements xs ys sub1 sub2 =
       le_antisymm (fold_join_list_subset xs ys sub1) (fold_join_list_subset ys xs sub2)
+
+-- ---- Monotone predicates ----
+
+-- A predicate `P` on a join-semilattice `L` is monotone if growing state preserves `P`.
+abbrev pub MonotonePred {ℓ μ} : (L : JoinSemilattice {ℓ}) → (L.A → Type μ) → Type (ℓ ⊔ μ)
+MonotonePred L P = (x y : L.A) → le {L = L} x y → P x → P y
+
+-- A monotone predicate holds of a larger fold.
+-- If `P` is monotone on `L`, every element of `xs` is an element of `global`
+-- (`ListSubset xs global`), and `P` holds of the join of `xs`, then `P` holds of the join of
+-- `global`.
+pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+    → MonotonePred L P
+    → (xs global : List L.A) → ListSubset xs global
+    → P (fold_join {L = L} xs)
+    → P (fold_join {L = L} global)
+monotone_pred_holds_of_larger_fold L P mono xs global sub px =
+    mono _ _ (fold_join_list_subset {L = L} xs global sub) px
+
+-- A non-monotone safety invariant witness: two local replica states `x` and `y` each satisfy
+-- the guard `P` independently, yet their merged state `L.join x y` violates `P`.
+pub record NonMonotoneConflict {ℓ μ} (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+    : Type (ℓ ⊔ μ) where
+  pub left_local : L.A
+  pub right_local : L.A
+  pub left_safe : P left_local
+  pub right_safe : P right_local
+  pub merged_unsafe : ¬ P (L.join left_local right_local)
+
+-- A predicate with a `NonMonotoneConflict` on `L` is not monotone on `L`.
+pub conflict_refutes_monotonicity {ℓ μ} :
+    {L : JoinSemilattice {ℓ}} {P : L.A → Type μ} → NonMonotoneConflict L P → ¬ MonotonePred L P
+conflict_refutes_monotonicity {L = L} c mono = c.merged_unsafe (
+    mono c.left_local (L.join c.left_local c.right_local)
+      (le_join_left {L = L} c.left_local c.right_local) c.left_safe)
+
+-- ---- Lattices ----
 
 -- A lattice: a join-semilattice in which any two elements also have a greatest lower bound. The order
 -- is `le`, the one that the join gives, so there is no second order. It has a least element, and it

@@ -1,7 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Impossibility and separation results: what a linearizable register may return, absence in lagging
--- reads, and monotone and non-monotone predicates over joins.
+-- reads, and which queries a network of transducers computes without coordination, with the queries
+-- and the networks that this is about.
 pub mod Cap
 pub mod Ambiguity
+pub mod FiniteSet
+pub mod Query
+pub mod TransducerRun
+pub mod TransducerNetwork
+pub mod Heartbeats
 pub mod Calm

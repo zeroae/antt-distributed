@@ -1,0 +1,258 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Relational transducers, networks of them, and what it is for a transducer to compute a query, to be
+-- coordination-free and to be oblivious, after sections 2.2, 3, 4 and 5.1 of Ameloot, Neven & Van den
+-- Bussche (J. ACM 60(2), 2013). Every node of a transducer network runs the same transducer, sends to
+-- all its neighbours, and loses no message. This is not the network of the CAP theorem, whose nodes
+-- run different code and whose messages can be lost.
+--
+-- Two things differ from the paper. Runs may pause, as everywhere in this library. And the definitions
+-- take `same : Discrete V`, a comparison of the data values, which the paper does not mention: what a
+-- node forgets is a difference of two sets of facts, and a message is sent once, so facts have to be
+-- compared.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from distributed.Impossibility.FiniteSet use SameElements, difference, without_repeats
+from distributed.Impossibility.Query use Both, Instance, Query, Schema, Total, beside, same_fact
+from distributed.Impossibility.TransducerRun use Fair, fair_extension, start, transducer_lts
+from distributed.Network.Channel use InList, here, there
+from distributed.Transition.FairExtension use Begins
+from distributed.Transition.LTS use Exec
+from distributed.Transition.Temporal use Run
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], flat_map, map, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+-- ---- Transducers ----
+
+pub data SystemRel : Type 0 where
+  id_rel : SystemRel
+  all_rel : SystemRel
+
+unfoldable pub same_system : Discrete SystemRel
+same_system id_rel id_rel = yes refl
+same_system id_rel all_rel = no λ e. cc e
+same_system all_rel id_rel = no λ e. cc e
+same_system all_rel all_rel = yes refl
+
+pub system_listed : (R : SystemRel) → InList R [ id_rel, all_rel ]
+system_listed id_rel = here
+system_listed all_rel = there here
+
+-- "We fix Υsys to always contain two unary relations Id and All" (p. 4). `Id` holds the name of the
+-- node, and `All` the names of all nodes.
+abbrev pub System : Schema
+System = record {
+  Rel = SystemRel;
+  arity = λ R. 1;
+  same_rel = same_system;
+  rels = [ id_rel, all_rel ];
+  listed = system_listed;
+}
+
+-- What each query of a transducer reads: the input, output, message, memory and system relations.
+abbrev pub Reads : Schema → Schema → Schema → Schema → Schema
+Reads In Out Msg Mem = Both In (Both Out (Both Msg (Both Mem System)))
+
+-- A transducer "is a collection of queries" (p. 4) that say what a node outputs, stores, forgets and
+-- sends. The paper has one query for each relation, and here one query gives all output relations
+-- together, and so on.
+--
+-- The four queries are defined everywhere. The paper says that "every transducer network has a fair run
+-- for every input because heartbeat transitions are still possible even when the message buffers have
+-- become empty" (p. 7). A node whose queries are undefined on what it reads could make no transition,
+-- and that would be false.
+pub record Transducer (V : Type 0) (In Out : Schema) : Type 1 where
+  pub Msg : Schema
+  pub Mem : Schema
+  pub output : Query V (Reads In Out Msg Mem) Out
+  pub insert : Query V (Reads In Out Msg Mem) Mem
+  pub delete : Query V (Reads In Out Msg Mem) Mem
+  pub send : Query V (Reads In Out Msg Mem) Msg
+  pub output_total : Total output
+  pub insert_total : Total insert
+  pub delete_total : Total delete
+  pub send_total : Total send
+
+-- ---- Networks ----
+
+-- A path from one node to another along links.
+pub data Joined {Node : Type 0} (linked : Node → Node → Bool) : Node → Node → Type 0 where
+  arrived : {x : Node} → Joined linked x x
+  hop : {x y z : Node} → linked x y ≡ true → Joined linked y z → Joined linked x z
+
+-- "A network N is a finite, connected, and undirected graph whose nodes are all in dom" (p. 5). So a
+-- node has a data value as its name, and no two nodes have the same one. No node is linked to itself:
+-- "The node does not send messages to itself" (p. 7).
+--
+-- There is at least one node, `some_node`. The paper does not say this. A network without nodes has no
+-- transitions, so it has no run in the paper's sense, and then no transducer would be coordination-free.
+pub record Network (V : Type 0) : Type 1 where
+  pub Node : Type 0
+  pub same_node : Discrete Node
+  pub nodes : List Node
+  pub every : (x : Node) → InList x nodes
+  pub some_node : Node
+  pub name : Node → V
+  pub name_apart : (x y : Node) → name x ≡ name y → x ≡ y
+  pub linked : Node → Node → Bool
+  pub linked_back : (x y : Node) → linked x y ≡ true → linked y x ≡ true
+  pub not_self : (x : Node) → linked x x ≡ false
+  pub connected : (x y : Node) → Joined linked x y
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) where
+  -- ---- What one node does ----
+
+  -- The output and the memory relations of a node, which are what a transition changes.
+  abbrev pub Local : Type 0
+  Local = Instance V E × Instance V Π.Mem
+
+  -- At the start a node has output nothing and stored nothing.
+  abbrev pub blank : Local
+  blank = ([], [])
+
+  -- All that a node reads: its input, what it has output, the messages delivered now, its memory, and
+  -- the system relations.
+  abbrev pub reads :
+      Instance V D
+      → Local
+      → Instance V Π.Msg
+      → Instance V System
+      → Instance V (Reads D E Π.Msg Π.Mem)
+  reads I s m sys = beside D (Both E (Both Π.Msg (Both Π.Mem System))) I (
+      beside E (Both Π.Msg (Both Π.Mem System)) s.0
+        (beside Π.Msg (Both Π.Mem System) m (beside Π.Mem System s.1 sys)))
+
+  -- The new memory: `(M ∪ R⁺) \ R⁻`, where R⁺ is what is inserted and not deleted, and R⁻ is what is
+  -- deleted and not inserted: "there is no-op semantics in case a fact is both added and removed at the
+  -- same time" (p. 5).
+  abbrev pub update : Instance V Π.Mem → Instance V Π.Mem → Instance V Π.Mem → Instance V Π.Mem
+  update M ins del =
+      let fact = same_fact {D = Π.Mem} same in
+      difference fact (M ++ difference fact ins del) (difference fact del ins)
+
+  -- A node adds the answer of its output query to its output, and updates its memory. "Output facts can
+  -- not be removed" (p. 5).
+  abbrev pub local_step : Instance V D → Instance V System → Local → Instance V Π.Msg → Local
+  local_step I sys s m =
+      let K = reads I s m sys in
+      (s.0 ++ Π.output.answer K (Π.output_total K),
+        update s.1 (Π.insert.answer K (Π.insert_total K)) (Π.delete.answer K (Π.delete_total K)))
+
+  -- "We call a transducer oblivious if it does not read the relations Id and All in its queries"
+  -- (p. 9). A query here is a function and not a text, so "does not read" says that its answer stays the
+  -- same when the facts of these two relations change.
+  abbrev pub Ignores : {F : Schema} → Query V (Reads D E Π.Msg Π.Mem) F → Type 0
+  Ignores Q =
+      (I : Instance V D) (s : Local) (m : Instance V Π.Msg) (sys sys' : Instance V System)
+      (d : Q.Defined (reads I s m sys)) (e : Q.Defined (reads I s m sys'))
+      → SameElements (Q.answer (reads I s m sys) d) (Q.answer (reads I s m sys') e)
+
+  abbrev pub Oblivious : Type 0
+  Oblivious = Ignores Π.output × Ignores Π.insert × Ignores Π.delete × Ignores Π.send
+
+  -- ---- What a network does ----
+
+  mod _ (N : Network V) where
+    -- The system relations of node `x`: `{Id(x)} ∪ {All(y) | y ∈ nodes(N)}` (p. 6).
+    abbrev pub system : N.Node → Instance V System
+    system x = (id_rel, [ N.name x ], refl) ∷ map (λ y. (all_rel, [ N.name y ], refl)) N.nodes
+
+    -- The input of each node. "A distributed database instance over a network N and a database schema D
+    -- is a total function that assigns to each node of N an ordinary database instance over D" (p. 6).
+    abbrev pub Inputs : Type 0
+    Inputs = N.Node → Instance V D
+
+    -- The inputs `H` are a spread of the instance `I`: together the nodes have the facts of `I`, and no
+    -- others. A fact may be at several nodes. The paper calls this "a horizontal partition of I", with
+    -- `I = ⋃ H(x)`, "where the same fact can be given to multiple nodes" (p. 9).
+    abbrev pub Spread : Instance V D → Inputs → Type 0
+    Spread I H = SameElements (flat_map H N.nodes) I
+
+    -- A transition of node `x` that has the messages `m` delivered to it: its new output and memory, and
+    -- what goes into the buffer of each node `y`. Each neighbour gets each fact that is sent, once.
+    abbrev pub act_at :
+        Inputs → N.Node → Local → Instance V Π.Msg → Local × (N.Node → Instance V Π.Msg)
+    act_at H x s m =
+        let K = reads (H x) s m (system x) in
+        (local_step (H x) (system x) s m,
+          λ y.
+            cond (N.linked x y)
+              (without_repeats (same_fact {D = Π.Msg} same) (Π.send.answer K (Π.send_total K))) [])
+
+    -- A fair run of the network on the inputs `H`, from blank memories and empty buffers. "We consider
+    -- only fair runs" (p. 7).
+    abbrev pub FairRun : Inputs → Type 0
+    FairRun H =
+        (r : Run (transducer_lts N.same_node (act_at H) λ x. blank)) × Fair N.same_node (act_at H)
+          (λ x. blank) r.0
+
+    -- Every finite execution of the network goes on as a fair run. Nothing is assumed: the one thing
+    -- that `fair_extension` asks for is a list of the nodes, and a network has it.
+    pub every_finite_execution_goes_on :
+        (H : Inputs) {t : (N.Node → Local) × (N.Node → Instance V Π.Msg)}
+        {xs : List (N.Node × Instance V Π.Msg)}
+        (ex : Exec
+          (transducer_lts N.same_node (act_at H) λ x. blank)
+          (start N.same_node (act_at H) λ x. blank)
+          xs t)
+        → (r : FairRun H) × (e : ℕ) × Begins r.0.0 ex e
+    every_finite_execution_goes_on H ex =
+        let (r, e, begins, fair) =
+          fair_extension N.same_node (act_at H) (λ x. blank) N.nodes N.every ex in
+        (((r, begins.0), fair), e, begins)
+
+    -- What all nodes together have output at position `n` of a run: `out(ρ)` (p. 9).
+    abbrev pub out_at : {H : Inputs} → FairRun H → ℕ → Instance V E
+    out_at r n = flat_map (λ x. ((r.0.0.state n).0 x).0) N.nodes
+
+    -- The output of a run is `O`: from some position on, the nodes together have output `O` and nothing
+    -- changes any more. "The output of run R is now defined as out(ρᵢ) where ρᵢ is a quiescence
+    -- configuration of R" (p. 9), and that is one after which `out` stays the same.
+    abbrev pub Outputs : {H : Inputs} → FairRun H → Instance V E → Type 0
+    Outputs r O = (i : ℕ) × ((j : ℕ) → i ≤ j → SameElements (out_at r j) O)
+
+    -- The network is "consistent if for all database instances I over Υin, on all horizontal partitions
+    -- of I over N, all fair runs of T have the same output" (p. 9).
+    abbrev pub Consistent : Type 0
+    Consistent =
+        (I : Instance V D)
+        → (O : Instance V E) × ((H : Inputs) → Spread I H → (r : FairRun H) → Outputs r O)
+
+    -- The network is said "to compute a query Q […] if T is consistent and T(I) = Q(I) for every
+    -- database instance I over Υin on which Q is defined" (p. 10).
+    abbrev pub Computes : Query V D E → Type 0
+    Computes Q =
+        Consistent
+        × ((I : Instance V D) (d : Q.Defined I) (H : Inputs)
+            → Spread I H
+            → (r : FairRun H) → Outputs r (Q.answer I d))
+
+    -- The network is "coordination-free if for every database instance I over Υin, there exists a
+    -- horizontal partition H of I and a run of T on H in which a quiescence configuration is already
+    -- reached by performing only heartbeat transitions (zero or more)" (p. 15). Before position `i` of
+    -- the run no message is delivered, and from `i` on the output stays the same. The run is fair, as
+    -- all runs in the paper are. If other runs counted, one with heartbeats only would do, since each
+    -- run comes to a constant output (Proposition 4.1), and every transducer would be coordination-free.
+    abbrev pub HeartbeatsSuffice : Type 0
+    HeartbeatsSuffice =
+        (I : Instance V D)
+        → (H : Inputs) × Spread I H
+          × (r : FairRun H) × (i : ℕ) × ((j : ℕ) (a : N.Node × Instance V Π.Msg)
+              → j < i
+              → r.0.0.act j ≡ some a
+              → a.1 ≡ [])
+          × ((j : ℕ) → i ≤ j → SameElements (out_at r j) (out_at r i))
+
+  -- ---- On every network ----
+
+  -- The transducer computes the query on every network, every spread and every fair run. It is
+  -- "network-independent if for all networks N, the transducer networks ⟨N, Υ, Π⟩ are consistent and
+  -- compute the same query Q. We say that Q is the query distributedly computed by Π" (pp. 11-12).
+  abbrev pub DistributedlyComputes : Query V D E → Type 1
+  DistributedlyComputes Q = (N : Network V) → Computes N Q
+
+  -- "We call transducer Π coordination-free if for every network its corresponding transducer network is
+  -- coordination-free" (p. 15).
+  abbrev pub CoordinationFree : Type 1
+  CoordinationFree = (N : Network V) → HeartbeatsSuffice N

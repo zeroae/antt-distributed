@@ -1,0 +1,172 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Finite sets as lists. Order and repetition do not count: two lists stand for the same set when each
+-- element of one is an element of the other (`SameElements`). Union, image and difference, as facts
+-- about the elements. A database instance is such a list of facts, and a message buffer a list in
+-- which repetition does count.
+from distributed.Network.Channel use
+    InList, ListSubset, here, in_append_inv, in_append_left, in_append_right, in_cons_inv, there
+from std.List use List, [], flat_map, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- The two lists have the same elements, so they stand for one set.
+abbrev pub SameElements : {A : Type 0} → List A → List A → Type 0
+SameElements xs ys = ListSubset xs ys × ListSubset ys xs
+
+pub same_elements_refl : {A : Type 0} (xs : List A) → SameElements xs xs
+same_elements_refl xs = (λ x h. h, λ x h. h)
+
+pub same_elements_sym : {A : Type 0} {xs ys : List A} → SameElements xs ys → SameElements ys xs
+same_elements_sym e = (e.1, e.0)
+
+pub same_elements_trans :
+    {A : Type 0} {xs ys zs : List A} → SameElements xs ys → SameElements ys zs → SameElements xs zs
+same_elements_trans d e = (λ x h. e.0 x (d.0 x h), λ x h. d.1 x (e.1 x h))
+
+-- ---- Union ----
+
+pub append_subset : {A : Type 0} {xs ys zs : List A}
+    → ListSubset xs zs
+    → ListSubset ys zs
+    → ListSubset (xs ++ ys) zs
+append_subset {xs} {ys} a b x h = elim (in_append_inv xs ys h) [ inl l ↦ a x l | inr r ↦ b x r ]
+
+append_mono : {A : Type 0} {xs xs' ys ys' : List A}
+    → ListSubset xs xs'
+    → ListSubset ys ys'
+    → ListSubset (xs ++ ys) (xs' ++ ys')
+append_mono {xs' = xs'} {ys' = ys'} a b =
+    append_subset (λ x h. in_append_left xs' ys' (a x h)) λ x h. in_append_right xs' ys' (b x h)
+
+pub append_same : {A : Type 0} {xs xs' ys ys' : List A}
+    → SameElements xs xs'
+    → SameElements ys ys'
+    → SameElements (xs ++ ys) (xs' ++ ys')
+append_same a b = (append_mono a.0 b.0, append_mono a.1 b.1)
+
+-- ---- Images ----
+
+pub in_map :
+    {A B : Type 0} (g : A → B) {x : A} {xs : List A} → InList x xs → InList (g x) (map g xs)
+in_map g here = here
+in_map g (there h) = there (in_map g h)
+
+pub in_map_inv : {A B : Type 0} (g : A → B) {y : B} (xs : List A)
+    → InList y (map g xs)
+    → (x : A) × InList x xs × (g x ≡ y)
+in_map_inv g [] h = elim h [ ]
+in_map_inv g (x ∷ xs) here = (x, here, refl)
+in_map_inv g (x ∷ xs) (there h) = let (z, i, e) = in_map_inv g xs h in (z, there i, e)
+
+map_mono : {A B : Type 0} (g : A → B) {xs ys : List A}
+    → ListSubset xs ys
+    → ListSubset (map g xs) (map g ys)
+map_mono g {xs} {ys} s y h =
+    let (x, i, e) = in_map_inv g xs h in subst (λ z. InList z (map g ys)) e (in_map g (s x i))
+
+pub map_same : {A B : Type 0} (g : A → B) {xs ys : List A}
+    → SameElements xs ys
+    → SameElements (map g xs) (map g ys)
+map_same g e = (map_mono g e.0, map_mono g e.1)
+
+-- ---- The union of a family, `flat_map g is`, over the indices in a list ----
+
+pub in_flat_map : {I A : Type 0} (g : I → List A) {x : A} {i : I} {is : List I}
+    → InList i is
+    → InList x (g i)
+    → InList x (flat_map g is)
+unfolding flat_map
+in_flat_map g {i = i} (here {xs = is}) h = in_append_left (g i) (flat_map g is) h
+in_flat_map g (there {y = j} {xs = is} i) h =
+    in_append_right (g j) (flat_map g is) (in_flat_map g i h)
+
+pub in_flat_map_inv : {I A : Type 0} (g : I → List A) {x : A} (is : List I)
+    → InList x (flat_map g is)
+    → (i : I) × InList i is × InList x (g i)
+unfolding flat_map
+in_flat_map_inv g [] h = elim h [ ]
+in_flat_map_inv g (j ∷ is) h = elim (in_append_inv (g j) (flat_map g is) h) [
+  | inl l ↦ (j, here, l)
+  | inr r ↦ let (i, at_i, k) = in_flat_map_inv g is r in (i, there at_i, k)
+]
+
+-- ---- Difference, which needs elements that can be compared ----
+
+mod _ {A : Type 0} (same : Discrete A) where
+  abbrev pub dec_in_list : (x : A) (xs : List A) → Dec (InList x xs)
+  dec_in_list x [] = no λ h. elim h [ ]
+  dec_in_list x (y ∷ ys) = first (same x y) (dec_in_list x ys)
+    where
+      first : Dec (x ≡ y) → Dec (InList x ys) → Dec (InList x (y ∷ ys))
+      first (yes e) d = yes (subst (λ z. InList x (z ∷ ys)) e here)
+      first (no n) (yes h) = yes (there h)
+      first (no n) (no m) = no λ h. elim (in_cons_inv h) [ inl e ↦ n e | inr i ↦ m i ]
+
+  -- The elements of `xs` that are not in `ys`.
+  abbrev pub difference : List A → List A → List A
+  difference [] ys = []
+  difference (x ∷ xs) ys = elim (dec_in_list x ys) [
+    | yes _ ↦ difference xs ys
+    | no _ ↦ x ∷ difference xs ys
+  ]
+
+  pub in_difference : {x : A} (xs : List A) {ys : List A}
+      → InList x xs
+      → (InList x ys → ⊥)
+      → InList x (difference xs ys)
+  in_difference [] h n = elim h [ ]
+  in_difference {x} (z ∷ xs) {ys} h n = go n (dec_in_list z ys) h λ i. in_difference xs i n
+    where
+      go : {x : A}
+          → (InList x ys → ⊥)
+          → (d : Dec (InList z ys)) → InList x (z ∷ xs)
+          → (InList x xs → InList x (difference xs ys))
+          → InList x (elim d [ yes _ ↦ difference xs ys | no _ ↦ z ∷ difference xs ys ])
+      go n (yes i) here ih = absurd (n i)
+      go n (yes i) (there h) ih = ih h
+      go n (no i) here ih = here
+      go n (no i) (there h) ih = there (ih h)
+
+  pub in_difference_inv : {x : A} (xs : List A) {ys : List A}
+      → InList x (difference xs ys)
+      → InList x xs × (InList x ys → ⊥)
+  in_difference_inv [] h = elim h [ ]
+  in_difference_inv {x} (z ∷ xs) {ys} h = go (dec_in_list z ys) h λ i. in_difference_inv xs i
+    where
+      go : {x : A} (d : Dec (InList z ys))
+          → InList x (elim d [ yes _ ↦ difference xs ys | no _ ↦ z ∷ difference xs ys ])
+          → (InList x (difference xs ys) → InList x xs × (InList x ys → ⊥))
+          → InList x (z ∷ xs) × (InList x ys → ⊥)
+      go (yes i) h ih = let r = ih h in (there r.0, r.1)
+      go (no i) here ih = (here, i)
+      go (no i) (there h) ih = let r = ih h in (there r.0, r.1)
+
+  pub difference_same : {xs xs' ys ys' : List A}
+      → SameElements xs xs'
+      → SameElements ys ys'
+      → SameElements (difference xs ys) (difference xs' ys')
+  difference_same {xs} {xs'} a b =
+      (λ x h. let r = in_difference_inv xs h in in_difference xs' (a.0 x r.0) λ i. r.1 (b.1 x i),
+        λ x h. let r = in_difference_inv xs' h in in_difference xs (a.1 x r.0) λ i. r.1 (b.0 x i))
+
+  -- Each element of the list once.
+  abbrev pub without_repeats : List A → List A
+  without_repeats [] = []
+  without_repeats (x ∷ xs) =
+      let rest = without_repeats xs in elim (dec_in_list x rest) [ yes _ ↦ rest | no _ ↦ x ∷ rest ]
+
+  pub without_repeats_same : (xs : List A) → SameElements (without_repeats xs) xs
+  without_repeats_same [] = same_elements_refl []
+  without_repeats_same (x ∷ xs) =
+      let rest = without_repeats xs in go (dec_in_list x rest) (without_repeats_same xs)
+    where
+      go : {rest : List A} (d : Dec (InList x rest))
+          → SameElements rest xs
+          → SameElements (elim d [ yes _ ↦ rest | no _ ↦ x ∷ rest ]) (x ∷ xs)
+      go {rest} (yes i) ih = (λ y h. there (ih.0 y h),
+          λ y h. elim (in_cons_inv h) [
+            | inl e ↦ subst (λ z. InList z rest) (sym e) i
+            | inr j ↦ ih.1 y j
+          ])
+      go (no i) ih = append_same {xs = [ x ]} {xs' = [ x ]} (same_elements_refl [ x ]) ih
