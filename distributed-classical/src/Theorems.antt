@@ -4,10 +4,12 @@
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
 from distributed.Transition.Temporal use
-    Always, Behavior, Eventually, Fragment, LeadsTo, LiftPred, Same
+    Always, Behavior, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo, LiftPred,
+    LynchTuttleFair, Same, StrongFair, WeakFair
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Comparable
 use distributed_classical.Omniscience
+use distributed_classical.PrintedFairness
 use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
 from std.HLevel use Discrete
@@ -15,10 +17,39 @@ from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- Every run gives an unpaused run, which is a run of Lynch & Tuttle (1989), with the same start and
--- the same actions in order. It holds from any start state.
-pub unpaused_run {ℓ κ} : {M : LTS {ℓ, κ}} (r : Fragment M)
-    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+-- the same actions in order. The new run is weakly fair, and strongly fair, to every set of
+-- transitions to which the old one is. It holds from any start state.
+pub unpaused_run {ℓ κ α} : {M : LTS {ℓ, κ}} (r : Fragment M)
+    → (u : Fragment M) × Unpaused u.act
+      × (u.state 0 ≡ r.state 0)
+      × Same r.act u.act
+      × ((K : M.State → M.Action → M.State → Type α)
+          → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
 unpaused_run = UnpausedRun.unpaused_run
+
+-- Weak fairness implies Lamport's formula 17 (1994, p. 13): transitions of `K` are taken again and
+-- again, or `K` is again and again not enabled. For his `WF_f(A)`, the set is `Changing f K`.
+pub weak_fair_implies_lamport_weak {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → WeakFair r K
+    → LamportWeakFair r K
+weak_fair_implies_lamport_weak = PrintedFairness.weak_fair_implies_lamport_weak
+
+-- Strong fairness implies Lamport's formula 18 (1994, p. 13): transitions of `K` are taken again and
+-- again, or `K` is not enabled from some position on. For his `SF_f(A)`, the set is `Changing f K`.
+pub strong_fair_implies_lamport_strong {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → StrongFair r K
+    → LamportStrongFair r K
+strong_fair_implies_lamport_strong = PrintedFairness.strong_fair_implies_lamport_strong
+
+-- Weak fairness implies what a fair execution of Lynch & Tuttle (1989, p. 230) owes a class. For a
+-- class `C` of actions, the set is `ByClass C`.
+pub weak_fair_implies_lynch_tuttle {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → WeakFair r K
+    → LynchTuttleFair r K
+weak_fair_implies_lynch_tuttle = PrintedFairness.weak_fair_implies_lynch_tuttle
 
 -- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included, with no assumption that he
 -- does not make. `N` and `A` are his actions, relations between two states, and `f` is a state

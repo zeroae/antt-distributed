@@ -8,3 +8,4 @@ pub mod IOA
 pub mod Temporal
 pub mod Progress
 pub mod Unpaused
+pub mod PrintedFairness

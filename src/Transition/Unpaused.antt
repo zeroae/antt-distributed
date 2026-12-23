@@ -3,11 +3,12 @@
 -- Runs without pauses. The runs of Lynch & Tuttle (1989) are finite or infinite and never pause. A
 -- `Run` may pause, and here its pauses are taken out: from each action, go to the next one. That
 -- there is a next action or none is proved from the limited principle of omniscience (`LPO`), which
--- the theorem takes as an assumption.
+-- the theorem takes as an assumption. The new run stays fair to each set of transitions to which the
+-- old one is.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Temporal use
-    Fragment, Same, Seq, StepOrPause, add_item, items, observe_item
+    Enabled, Fragment, Same, Seq, StepOrPause, StrongFair, Takes, WeakFair, add_item, items
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -52,7 +53,7 @@ abbrev pub NextItem {ℓ} : {A : Type ℓ} → Seq A → ℕ → Type ℓ
 NextItem α p = (n : ℕ) × IsNext α p n
 
 -- What lies ahead of position `p`: a next item, or only pauses.
-abbrev Ahead {ℓ} : {A : Type ℓ} → Seq A → ℕ → Type ℓ
+abbrev pub Ahead {ℓ} : {A : Type ℓ} → Seq A → ℕ → Type ℓ
 Ahead α p = NextItem α p ⊎ ((n : ℕ) → p ≤ n → α n ≡ none)
 
 -- A position does not hold both an item and a pause.
@@ -122,20 +123,12 @@ mod _ {ℓ} {A : Type ℓ} where
 
   -- `LPO` tells what lies ahead of each position: look at the sequence from there on, with every
   -- item as a mark.
-  ahead : LPO → (α : Seq A) (p : ℕ) → Ahead α p
-  ahead lpo α p = elim (lpo λ d. item_mark (α (p + d))) [
-    | inl (d, hit) ↦ elim (item_or_pause (α (p + d))) [
-      | inl (a, here) ↦ inl (next_item d p here)
-      | inr here ↦ absurd (item_not_pause hit (ap item_mark here))
-    ]
-    | inr no_mark ↦ inr λ n le. elim (item_or_pause (α n)) [
-      | inl (a, here) ↦ absurd (item_not_pause (ap item_mark (ap α omega ∙ here)) (no_mark (n - p)))
-      | inr here ↦ here
-    ]
+  pub ahead : LPO → (α : Seq A) (p : ℕ) → Ahead α p
+  ahead lpo α p = elim (lpo λ d. mark (item_or_pause (α (p + d)))) [
+    | inl (d, e) ↦ inl (next_item d p (marked (item_or_pause (α (p + d))) e).1)
+    | inr none_marked ↦
+        inr λ n le. ap α omega ∙ unmarked (item_or_pause (α (p + (n - p)))) (none_marked (n - p))
   ]
-    where
-      item_mark : Option A → Option (Unit {0})
-      item_mark = observe_item λ a. some tt
 
   -- ---- A sequence without its pauses ----
 
@@ -172,62 +165,145 @@ mod _ {ℓ} {A : Type ℓ} where
             ∙ ap (add_item (items α n)) (sym here)
         go (inr quiet) ih = ih
 
+    -- A later move goes to the same position or a later one.
+    pos_grows : (k j : ℕ) → k ≤ j → pos k ≤ pos j
+    pos_grows k zero le = omega (ap pos let e : k ≡ 0 = omega in e)
+    pos_grows k (suc j) le = elim (at_or_after k (suc j) le) [
+      | inl eq ↦ omega (ap pos eq)
+      | inr lt ↦ omega (pos_grows k j omega, onward (look (pos j)))
+    ]
+      where
+        onward : {p : ℕ} (h : Ahead α p) → p ≤ after h
+        onward (inl (n, (a, le, _, _))) = omega le
+        onward (inr quiet) = omega
+
     -- No item is left out: after some number of moves, only pauses are left before position `n`.
-    reached : (n : ℕ) → (k : ℕ) × (pos k ≤ n) × PausesBetween α (pos k) n
-    reached zero = (0, omega, λ m lo hi. absurd omega)
-    reached (suc n) =
-        let (k, le, quiet) = reached n in
-        elim (item_or_pause (α n)) [
-          | inl (a, here) ↦ move k (a, le, here, quiet) (look (pos k)) refl
-          | inr here ↦ (k, omega,
-              λ m lo hi. elim (at_or_after m n omega) [
-                | inl eq ↦ ap α eq ∙ here
-                | inr lt ↦ quiet m lo lt
-              ])
-        ]
+    -- When the first `k₀` moves do not go past `n`, that number is at least `k₀`.
+    reached : (n k₀ : ℕ) → pos k₀ ≤ n → (k : ℕ) × (k₀ ≤ k) × (pos k ≤ n) × PausesBetween α (pos k) n
+    reached zero k₀ le₀ = (k₀, omega, le₀, λ m lo hi. absurd omega)
+    reached (suc n) k₀ le₀ = elim (at_or_after (pos k₀) (suc n) le₀) [
+      | inl eq ↦ (k₀, omega, le₀, λ m lo hi. absurd omega)
+      | inr lt₀ ↦
+          let (k, late, le, quiet) = reached n k₀ omega in
+          elim (item_or_pause (α n)) [
+            | inl (a, here) ↦ move k late (a, le, here, quiet) (look (pos k)) refl
+            | inr here ↦ (k, late, omega,
+                λ m lo hi. elim (at_or_after m n omega) [
+                  | inl eq ↦ ap α eq ∙ here
+                  | inr lt ↦ quiet m lo lt
+                ])
+          ]
+    ]
       where
         move : (k : ℕ)
+            → k₀ ≤ k
             → IsNext α (pos k) n
             → (h : Ahead α (pos k)) → look (pos k) ≡ h
-            → (k : ℕ) × (pos k ≤ suc n) × PausesBetween α (pos k) (suc n)
-        move k j (inl (m, i)) eh =
+            → (k : ℕ) × (k₀ ≤ k) × (pos k ≤ suc n) × PausesBetween α (pos k) (suc n)
+        move k late j (inl (m, i)) eh =
             let there : pos (suc k) ≡ suc n = ap after eh ∙ ap suc (next_item_unique i j) in
-            (suc k, omega there, λ m lo hi. absurd (omega (there, lo, hi)))
-        move k (a, le, here, _) (inr quiet) eh = absurd (item_not_pause here (quiet n le))
+            (suc k, omega, omega there, λ m lo hi. absurd (omega (there, lo, hi)))
+        move k late (a, le, here, _) (inr quiet) eh = absurd (item_not_pause here (quiet n le))
 
     packed_same : Same α packed
     packed_same =
-        (λ n. let (k, le, quiet) = reached n in (k, items_packed k ∙ items_kept (pos k) n le quiet),
+        (λ n.
+            let (k, _, le, quiet) = reached n 0 omega in
+            (k, items_packed k ∙ items_kept (pos k) n le quiet),
           λ k. (pos k, sym (items_packed k)))
 
 -- ---- Runs ----
 
-mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
-  -- Every run gives an unpaused run, with the same start and the same actions in order. It holds
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
+  -- The state is the same at both ends of a stretch of pauses.
+  state_kept : (p q : ℕ) → p ≤ q → PausesBetween r.act p q → r.state p ≡ r.state q
+  state_kept =
+      kept r.state λ n e. subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) e (r.next n)
+
+  mod _ (look : (p : ℕ) → Ahead r.act p) where
+    -- The run with its pauses taken out.
+    abbrev unpaused : Fragment M
+    unpaused = record {
+      state = λ k. r.state (pos look k);
+      act = packed look;
+      next = λ k. step_ahead (look (pos look k));
+    }
+      where
+        step_ahead : {p : ℕ} (h : Ahead r.act p)
+            → StepOrPause M (r.state p) (item_ahead h) (r.state (after h))
+        step_ahead {p} (inl (n, (a, le, here, quiet))) =
+            subst (λ s. M.Step s a (r.state (suc n))) (sym (state_kept p n le quiet))
+              (subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) here (r.next n))
+        step_ahead (inr quiet) = refl
+
+    mod _ {α} (K : M.State → M.Action → M.State → Type α) where
+      -- A transition of `K` that the run takes at position `m` is taken by the move that starts at
+      -- `pos look k`, when there are only pauses from there to `m`.
+      unpaused_takes : (k m : ℕ)
+          → pos look k ≤ m
+          → PausesBetween r.act (pos look k) m
+          → Takes r K m
+          → Takes unpaused K k
+      unpaused_takes k m le quiet (a, here, t) = go (look (pos look k))
+        where
+          go : (h : Ahead r.act (pos look k))
+              → (b : M.Action) × (item_ahead h ≡ some b)
+                × K (r.state (pos look k)) b (r.state (after h))
+          go (inl (n, i)) =
+              let eq : m ≡ n = next_item_unique (a, le, here, quiet) i in
+              (a, sym i.2 ∙ ap r.act (sym eq) ∙ here,
+                subst (λ s. K s a (r.state (suc n))) (sym (state_kept (pos look k) m le quiet))
+                  (subst (λ j. K (r.state m) a (r.state (suc j))) eq t))
+          go (inr none_ahead) = absurd (item_not_pause here (none_ahead m le))
+
+      -- Taking the pauses out keeps weak fairness. What the run does from `pos look k₀` on, the new
+      -- run does from `k₀` on.
+      unpaused_weak_fair : WeakFair r K → WeakFair unpaused K
+      unpaused_weak_fair fair k₀ =
+          let (m, le₀, c) = fair (pos look k₀) in
+          let (k, late, le, quiet) = reached look m k₀ le₀ in
+          (k, late,
+            elim c [
+              | inl t ↦ inl (unpaused_takes k m le quiet t)
+              | inr dis ↦ inr λ en. dis (subst (Enabled K) (state_kept (pos look k) m le quiet) en)
+            ])
+
+      -- It also keeps strong fairness.
+      unpaused_strong_fair : StrongFair r K → StrongFair unpaused K
+      unpaused_strong_fair fair k₀ = elim (fair (pos look k₀)) [
+        | inl (m, le₀, t) ↦
+            let (k, late, le, quiet) = reached look m k₀ le₀ in
+            inl (k, late, unpaused_takes k m le quiet t)
+        | inr (m, le₀, dis) ↦
+            let (k, late, le, quiet) = reached look m k₀ le₀ in
+            inr (k, late,
+              λ j from en. elim (before_or_not (pos look j) m) [
+                | inl before ↦ dis m omega (
+                    subst (Enabled K)
+                      (state_kept (pos look j) m omega
+                        λ n lo hi. quiet n (omega (pos_grows look k j from, lo)) hi)
+                      en)
+                | inr later ↦ dis (pos look j) later en
+              ])
+      ]
+        where
+          before_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+          before_or_not a b = grind
+
+mod _ {ℓ κ α} {M : LTS {ℓ, κ}} where
+  -- Every run gives an unpaused run, with the same start and the same actions in order. The new run
+  -- is weakly fair, and strongly fair, to every set of transitions to which the old one is. It holds
   -- from any start state. It is proved from the limited principle of omniscience (`LPO`), an
   -- assumption that the papers do not have: their runs never pause.
   pub lpo_gives_unpaused_run :
       LPO
       → (r : Fragment M)
-      → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
-  lpo_gives_unpaused_run lpo r = (unpaused, packed_unpaused look, refl, packed_same look)
-    where
-      look : (p : ℕ) → Ahead r.act p
-      look = ahead lpo r.act
-
-      pause_keeps : (n : ℕ) → r.act n ≡ none → r.state n ≡ r.state (suc n)
-      pause_keeps n e = subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) e (r.next n)
-
-      step_ahead :
-          {p : ℕ} (h : Ahead r.act p) → StepOrPause M (r.state p) (item_ahead h) (r.state (after h))
-      step_ahead {p} (inl (n, (a, le, here, quiet))) =
-          subst (λ s. M.Step s a (r.state (suc n))) (sym (kept r.state pause_keeps p n le quiet))
-            (subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) here (r.next n))
-      step_ahead (inr quiet) = refl
-
-      unpaused : Fragment M
-      unpaused = record {
-        state = λ k. r.state (pos look k);
-        act = packed look;
-        next = λ k. step_ahead (look (pos look k));
-      }
+      → (u : Fragment M) × Unpaused u.act
+        × (u.state 0 ≡ r.state 0)
+        × Same r.act u.act
+        × ((K : M.State → M.Action → M.State → Type α)
+            → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
+  lpo_gives_unpaused_run lpo r =
+      let look : (p : ℕ) → Ahead r.act p = ahead lpo r.act in
+      (unpaused r look, packed_unpaused look, refl, packed_same look,
+        λ K. (unpaused_weak_fair r look K, unpaused_strong_fair r look K))
