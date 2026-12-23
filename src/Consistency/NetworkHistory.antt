@@ -1,0 +1,33 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the clients of a network see: the history of its requests and responses. With it, when a run of
+-- the network is linearizable.
+-- Gilbert & Lynch (SIGACT News 2002) call it "atomic, or linearizable, consistency", and do not say what
+-- it means when a request has no response yet. Here such a request is a pending invocation, as in
+-- Herlihy & Wing (1990).
+from distributed.Consistency.History use SeqSpec
+from distributed.Consistency.Linearizability use
+    Event, RunLinearizable, SingleObj, any_process, inv, one_object, reg0, res
+from distributed.Network.Algorithm use Act, Algorithm, ask, deliver, lose, network, own
+from distributed.Transition.FairExtension use Countable, name
+from distributed.Transition.Temporal use Fragment, observe_seq
+from std.Option use Option, none, some
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) where
+  -- What the clients see of an action: a request is an invocation, and a response is a response. The
+  -- network is one object. A client is the process of its node, and the place of the node in the list
+  -- of nodes names it.
+  abbrev pub seen : Act listed alg → Option (Event (SingleObj {υ}) Op Ans)
+  seen (ask n q) = some (inv (name listed n) reg0 q)
+  seen (own n k none) = none
+  seen (own n k (some r)) = some (res (name listed n) reg0 r)
+  seen (deliver a b) = none
+  seen (lose a b) = none
+
+  -- A linearizable run, for an object with the specification `spec`: in each finite beginning of the
+  -- run, the history that the clients see is linearizable. For a register it is the paper's "atomic
+  -- consistency".
+  abbrev pub LinearizableRun : SeqSpec Op Ans → Fragment (network listed alg) → Type υ
+  LinearizableRun spec r =
+      RunLinearizable one_object (λ _. any_process spec) (observe_seq seen r.act)

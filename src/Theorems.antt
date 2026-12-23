@@ -37,6 +37,8 @@ use distributed.Consistency.LinearizationPoints
 from distributed.Consistency.LinearizationPoints use Pointed
 use distributed.Consistency.Locality
 from distributed.Consistency.Locality use event_on
+use distributed.Consistency.NetworkHistory
+from distributed.Consistency.NetworkHistory use LinearizableRun
 use distributed.Consistency.ReplicaRounds
 use distributed.Consistency.Replicas
 from distributed.Consistency.Replicas use
@@ -58,12 +60,17 @@ from distributed.Impossibility.Query use
     Infinite, Instance, Language, Monotone, Query, Schema, Total, every_query
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
+use distributed.Network.Algorithm
+from distributed.Network.Algorithm use
+    Algorithm, Available, Fair, NothingLost, Quiet, ask, network, own
 use distributed.Network.Channel
 from distributed.Network.Channel use
     InList, ListSubset, async_channel, fifo_channel, valid_async_channel
 use distributed.Network.Crash
 from distributed.Network.Crash use
     FencedAct, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write, fenced_lts
+use distributed.Network.Delivery
+from distributed.Network.Delivery use Delivers, Queued
 use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
@@ -115,7 +122,7 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 -- ---- Layer 1: Operational Semantics, Refinement, I/O Automata, Temporal Logic ----
 
@@ -600,7 +607,7 @@ fair_runs_give_lem = DependentChoice.fair_runs_give_lem
 pub fair_runs_give_choice {ℓ} : FairRunsExist {ℓ} → DependentChoice {ℓ}
 fair_runs_give_choice = DependentChoice.fair_runs_give_choice
 
--- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
+-- ---- Layer 2: Network Channels, Networks of Nodes, Crash-Recovery / Fencing, Ambiguous RPCs ----
 
 -- Verdi / Lynch network hierarchy: a forward simulation from FIFO to adversarial async (loss +
 -- duplication + reordering) where both sides observe every action, so every trace of sends,
@@ -667,6 +674,65 @@ pub no_client_commit_oracle {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op 
         → (DidCommit eff → classify obs ≡ true) × (¬ DidCommit eff → classify obs ≡ false))
     → ⊥
 no_client_commit_oracle = Rpc.no_client_commit_oracle
+
+-- In the asynchronous network every node runs an algorithm, and from each node to each node there is a
+-- queue of messages, which may lose its first message as a step of its own. The next two entries state
+-- the two properties that Gilbert & Lynch (2002) ask of an algorithm. A run is available when each
+-- request `q` to a node `n` is later followed by a response of `n`. An algorithm is available when each
+-- of its fair runs is.
+pub available_is {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))
+    → Available listed alg r ≡ (
+        (i : ℕ) (n : Node) (q : Op)
+        → r.act i ≡ some (ask n q)
+        → (j : ℕ) × (i < j) × (k : alg.Task) × (ans : Ans) × (r.act j ≡ some (own n k (some ans))))
+available_is listed alg r = refl
+
+-- A run is linearizable, which the paper calls atomic, when what its clients see is: the requests as
+-- invocations and the responses as responses (`NetworkHistory.seen`), in every finite beginning of the
+-- run. The network is one object, with the specification `spec`, and the place of a node in the list
+-- of nodes names its process.
+pub linearizable_run_is {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (spec : SeqSpec Op Ans)
+    (r : Fragment (network listed alg))
+    → LinearizableRun listed alg spec r ≡ (
+        (n : ℕ)
+        → Linearizable one_object
+            (λ _. any_process spec)
+            (items (observe_seq (NetworkHistory.seen listed alg) r.act) n))
+linearizable_run_is listed alg spec r = refl
+
+-- Every finite run of an algorithm goes on as a fair run with no new request, in which from then on
+-- exactly the messages of the queues that `lost` picks are lost (`Quiet`). The run begins with the
+-- given execution `ex` itself, whose last state is at position `e` (`Begins`). Fair is weakly fair to
+-- each task of each node and to each queue (`Fair`). The nodes are any countable set. In each state,
+-- each task names a step that it can take or shows that it has none (`does` in `Algorithm`): that
+-- condition is ours.
+pub goes_on_fairly {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (lost : Node → Node → Bool)
+    {s t : (network listed alg).State} {xs : List (network listed alg).Action}
+    (ex : Exec (network listed alg) s xs t)
+    → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
+      × OnlyFrom r e (Quiet listed alg lost)
+      × Fair listed alg r
+goes_on_fairly = Algorithm.goes_on_fairly
+
+-- In a fair run in which no message is lost (`NothingLost`), every message is delivered: if at position
+-- `n` the queue from `a` to `b` holds `m`, behind the messages of `before` (`Queued`), then `m` is
+-- delivered at that position or later (`Delivers`). So "no messages are lost" in Corollary 1.1 of
+-- Gilbert & Lynch (2002) means what the paper means.
+pub all_delivered {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))
+    → Fair listed alg r
+    → NothingLost listed alg r
+    → (a b : Node) (before : List alg.Msg) (m : alg.Msg) (n : ℕ)
+    → Queued listed alg r a b before m n
+    → (j : ℕ) × (n ≤ j) × Delivers listed alg r a b m j
+all_delivered = Delivery.all_delivered
 
 -- ---- Layer 3: Logical Clocks, Vector Clocks, Bounded Physical Clocks, Leases ----
 

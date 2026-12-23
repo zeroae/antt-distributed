@@ -13,7 +13,9 @@ from distributed.Transition.Temporal use
     exec_states, items, items_front
 from distributed.Transition.Unpaused use
     LPO, Unpaused, lpo_gives_unpaused_run, mark, marked, unmarked
+from native.Decide use ℕ_discrete
 from native.List use length
+from std.HLevel use Discrete
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Empty, inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -23,6 +25,81 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 -- list has it.
 abbrev pub Countable {ι} : Type ι → Type ι
 Countable Class = (list : ℕ → Option Class) × ((c : Class) → (n : ℕ) × (list n ≡ some c))
+
+-- The place of a member in the list. It names the member: no other has it.
+abbrev pub name {ι} : {A : Type ι} → Countable A → A → ℕ
+name listed c = (listed.1 c).0
+
+-- Two members with the same place are the same.
+pub name_inj {ι} :
+    {A : Type ι} (listed : Countable A) {c d : A} → name listed c ≡ name listed d → c ≡ d
+name_inj {A = A} listed {c} {d} e = same (sym (listed.1 c).1 ∙ ap listed.0 e ∙ (listed.1 d).1)
+  where
+    same : {x y : A} → some x ≡ some y → x ≡ y
+    same e = cc e
+
+-- So the members of a countable family can be compared.
+abbrev pub same_member {ι} : {A : Type ι} → Countable A → Discrete A
+same_member listed c d = elim (ℕ_discrete (name listed c) (name listed d)) [
+  | yes e ↦ yes (name_inj listed e)
+  | no n ↦ no λ e. n (ap (name listed) e)
+]
+
+-- All pairs of numbers, one after the other: (0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2), …
+next_pair : ℕ × ℕ → ℕ × ℕ
+next_pair (zero, b) = (suc b, 0)
+next_pair (suc a, b) = (a, suc b)
+
+pair_at : ℕ → ℕ × ℕ
+pair_at zero = (0, 0)
+pair_at (suc n) = next_pair (pair_at n)
+
+-- Each pair stands somewhere in that list.
+find_pair : (d b a : ℕ) → a + b ≡ d → (n : ℕ) × (pair_at n ≡ (a, b))
+unfolding next_pair pair_at
+find_pair d (suc b) a e = let r = find_pair d b (suc a) (omega e) in (suc r.0, ap next_pair r.1)
+find_pair d zero zero e = (0, refl)
+find_pair zero zero (suc a) e = absurd (omega e)
+find_pair (suc d) zero (suc a) e =
+    let r = find_pair d a zero (omega e) in (suc r.0, ap next_pair r.1)
+
+mod _ {α β} {A : Type α} {B : Type β} (listA : Countable A) (listB : Countable B) where
+  both : Option A → Option B → Option (A × B)
+  both (some a) (some b) = some (a, b)
+  both (some a) none = none
+  both none _ = none
+
+  -- The pairs of a member of each of two countable families are a countable family.
+  pub pairs : Countable (A × B)
+  unfolding both
+  pairs = (λ n. both (listA.0 (pair_at n).0) (listB.0 (pair_at n).1),
+      λ c.
+        let i = listA.1 c.0 in
+        let j = listB.1 c.1 in
+        let n = find_pair (i.0 + j.0) j.0 i.0 refl in
+        (n.0,
+          ap (λ p. both (listA.0 p.0) (listB.0 p.1)) n.1
+            ∙ ap (λ o. both o (listB.0 j.0)) i.1
+            ∙ ap (both (some c.0)) j.1))
+
+  either : ℕ × ℕ → Option (A ⊎ B)
+  either (zero, n) = elim (listA.0 n) [ some a ↦ some (inl a) | none ↦ none ]
+  either (suc _, n) = elim (listB.0 n) [ some b ↦ some (inr b) | none ↦ none ]
+
+  -- The members of two countable families, taken together, are a countable family.
+  pub sums : Countable (A ⊎ B)
+  unfolding either
+  sums = (λ n. either (pair_at n), at)
+    where
+      at : (c : A ⊎ B) → (n : ℕ) × (either (pair_at n) ≡ some c)
+      at (inl a) =
+          let i = listA.1 a in
+          let n = find_pair (0 + i.0) i.0 0 refl in
+          (n.0, ap either n.1 ∙ ap (λ o. elim o [ some a ↦ some (inl a) | none ↦ none ]) i.1)
+      at (inr b) =
+          let i = listB.1 b in
+          let n = find_pair (1 + i.0) i.0 1 refl in
+          (n.0, ap either n.1 ∙ ap (λ o. elim o [ some b ↦ some (inr b) | none ↦ none ]) i.1)
 
 -- The transitions of `K` that are also in `G`, the transitions that the added part may take.
 abbrev pub Within {ℓ κ α β} : {S : Type ℓ} {A : Type κ}

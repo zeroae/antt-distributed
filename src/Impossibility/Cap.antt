@@ -4,16 +4,18 @@
 -- in a history of registers. A register holds values of any set and has an initial one. A read returns
 -- the initial value or a value that some process asked to write. If nobody asks to write, it returns
 -- the initial value. A read that is invoked after a write returned, with no other invocation, returns
--- what was written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. It is
--- not here: nodes, messages, partitions and availability are not modeled.
+-- what was written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. The
+-- theorem is not here yet. The network that it speaks of, and what "available" means, are in
+-- `Network.Algorithm`, and what a linearizable run is, in `Consistency.NetworkHistory`.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Consistency.HistoryParts use
     Place, call_of_res, invoked_in, not_called, place, res_of_returned, responded_in,
     returned_before_call, returned_of_res, split_exec, take_first
 from distributed.Consistency.Linearizability use
-    Before, Call, History, Linearizable, SeqConsistent, any_process, called, calls_on, events, inv,
-    keep_if, linearizable_implies_sc, reply, res, returned
+    Before, Call, History, Linearizable, SeqConsistent, all_reg0, any_process, called, calls_on,
+    events, inv, keep_if, linearizable_implies_sc, reply, res, returned
+pub from distributed.Consistency.Linearizability use SingleObj, one_object, reg0
 from distributed.Network.Channel use
     InList, here, in_append_inv, in_append_left, in_append_right, there
 from native.List use length, take
@@ -256,17 +258,6 @@ read_alone {Value} {Obj} {same} {v₀} {H} {x} only_read L {p} {r} m =
     -- The response of a read has a value.
     has_value : r ≡ read_val at_c.0
     has_value = sym c.4 ∙ read_gives_state at_c.3 is_read
-
--- The name of the one register, where there is only one.
-pub data SingleObj {ℓ} : Type ℓ where
-  reg0 : SingleObj
-
-abbrev all_reg0 {ℓ} : (x y : SingleObj {ℓ}) → x ≡ y
-all_reg0 reg0 reg0 = refl
-
--- The comparison of names that the definitions ask for. There is one name, so it is always equal.
-abbrev pub one_object {ℓ} : Discrete (SingleObj {ℓ})
-one_object x y = yes (all_reg0 x y)
 
 -- A stale read is refused. The history is `H₁` and then `H₂`. In `H₁` process `p` asks to write `w`,
 -- with no other invocation, and has a response. In `H₂` another process `q` asks to read, with no other

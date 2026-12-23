@@ -1,0 +1,195 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- In a fair run in which no message is lost, every message is delivered. Gilbert and Lynch (2002) say
+-- "no messages are lost" in Corollary 1.1 and "all messages are delivered" in its proof, for one
+-- thing. In `Network.Algorithm` the first is the definition (`NothingLost`), and this is the second.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Network.Algorithm use
+    Act, Algorithm, Fair, NetworkStep, NothingLost, State, TurnOf, ask, deliver, drop_first,
+    if_same, lose, mail, network, own, put
+from distributed.Transition.FairExtension use Countable, same_member
+from distributed.Transition.Temporal use ByClass, Enabled, Fragment, StepOrPause, Takes
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))
+    (a b : Node) where
+  -- At position `n` the queue from `a` to `b` holds `m`, behind the messages of `before`. A message
+  -- is at the end of its queue in the state after the step that sent it.
+  abbrev pub Queued : List alg.Msg → alg.Msg → ℕ → Type μ
+  Queued before m n = (after : List alg.Msg) × ((r.state n).queue a b ≡ before ++ (m ∷ after))
+
+  -- The action at position `n` delivers `m`, the first message of the queue from `a` to `b`.
+  abbrev pub Delivers : alg.Msg → ℕ → Type (ν ⊔ υ ⊔ μ ⊔ τ)
+  Delivers m n =
+      (r.act n ≡ some (deliver a b)) × ((rest : List alg.Msg) × ((r.state n).queue a b ≡ m ∷ rest))
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))
+    (fair : Fair listed alg r) (kept : NothingLost listed alg r) (a b : Node) where
+  abbrev Holds : List alg.Msg → alg.Msg → ℕ → Type μ
+  Holds = Queued listed alg r a b
+
+  -- One step: this queue delivers, or it only grows.
+  abbrev Moves : ℕ → List alg.Msg → List alg.Msg → Type (ν ⊔ υ ⊔ μ ⊔ τ)
+  Moves n q q' = (r.act n ≡ some (deliver a b)) ⊎ ((more : List alg.Msg) × (q' ≡ q ++ more))
+
+  moves : (n : ℕ) → Moves n ((r.state n).queue a b) ((r.state (suc n)).queue a b)
+  moves n = go (r.act n) refl (r.next n)
+    where
+      s : State listed alg
+      s = r.state n
+
+      t : State listed alg
+      t = r.state (suc n)
+
+      same : {q : List alg.Msg}
+          → t.queue a b ≡ q
+          → q ≡ s.queue a b
+          → (more : List alg.Msg) × (t.queue a b ≡ s.queue a b ++ more)
+      same e f = ([], e ∙ f ∙ sym (append-nil (s.queue a b)))
+
+      sent : {m : Node} (d : Dec (m ≡ a)) (new : List alg.Msg)
+          → t.queue a b ≡ if_same listed alg d (s.queue a b ++ new) (s.queue a b)
+          → (more : List alg.Msg) × (t.queue a b ≡ s.queue a b ++ more)
+      sent (yes _) new e = (new, e)
+      sent (no _) new e = same e refl
+
+      dropped : {c d : Node} (e : Dec (c ≡ a)) (f : Dec (d ≡ b)) (rest : List alg.Msg)
+          → r.act n ≡ some (deliver c d)
+          → t.queue a b
+            ≡ if_same listed alg e (if_same listed alg f rest (s.queue a b)) (s.queue a b)
+          → (r.act n ≡ some (deliver a b))
+            ⊎ ((more : List alg.Msg) × (t.queue a b ≡ s.queue a b ++ more))
+      dropped (yes e) (yes f) rest h q =
+          inl (h ∙ ap (λ c. some (deliver c _)) e ∙ ap (λ d. some (deliver a d)) f)
+      dropped (yes _) (no _) rest h q = inr (same q refl)
+      dropped (no _) _ rest h q = inr (same q refl)
+
+      go : (o : Option (Act listed alg))
+          → r.act n ≡ o
+          → StepOrPause (network listed alg) s o t
+          → (r.act n ≡ some (deliver a b))
+            ⊎ ((more : List alg.Msg) × (t.queue a b ≡ s.queue a b ++ more))
+      go none h st = inr (same (ap (λ s. s.queue a b) (sym st)) refl)
+      go (some (ask m q)) h st = inr (same (ap (λ s. s.queue a b) st.3) refl)
+      go (some (own m k ans)) h st =
+          inr (sent (same_member listed m a) (mail listed alg b st.0) (ap (λ s. s.queue a b) st.3))
+      go (some (deliver c d)) h st =
+          dropped (same_member listed c a) (same_member listed d b) st.1 h
+            (ap (λ s. s.queue a b) st.5)
+      go (some (lose c d)) h st = absurd (kept n c d h)
+
+  -- A delivery takes the first message off.
+  pops : (n : ℕ)
+      → r.act n ≡ some (deliver a b)
+      → (m : alg.Msg) × ((r.state n).queue a b ≡ m ∷ (r.state (suc n)).queue a b)
+  pops n h =
+      let st : NetworkStep listed alg (r.state n) (deliver a b) (r.state (suc n)) =
+        subst (λ o. StepOrPause (network listed alg) (r.state n) o (r.state (suc n))) h
+          (r.next n) in
+      (st.0,
+        st.2
+          ∙ ap (λ q. st.0 ∷ q)
+              (sym (
+                ap (λ s. s.queue a b) st.5
+                ∙ both (same_member listed a a) (same_member listed b b))))
+    where
+      both : (d : Dec (a ≡ a)) (e : Dec (b ≡ b)) {rest old : List alg.Msg}
+          → if_same listed alg d (if_same listed alg e rest old) old ≡ rest
+      both (yes _) (yes _) = refl
+      both (yes _) (no f) = absurd (f refl)
+      both (no f) _ = absurd (f refl)
+
+  -- Until the queue delivers, `m` keeps its place.
+  waits : (before : List alg.Msg) (m : alg.Msg) (n d : ℕ)
+      → Holds before m n
+      → ((j : ℕ) × (n ≤ j) × Holds before m j × (r.act j ≡ some (deliver a b)))
+        ⊎ Holds before m (n + d)
+  waits before m n zero h = inr (subst (Holds before m) {x = n} {y = n + 0} omega h)
+  waits before m n (suc d) h = elim (waits before m n d h) [
+    | inl j ↦ inl j
+    | inr h' ↦ go h' (moves (n + d))
+  ]
+    where
+      go :
+          Holds before m (n + d)
+          → Moves (n + d) ((r.state (n + d)).queue a b) ((r.state (suc (n + d))).queue a b)
+          → ((j : ℕ) × (n ≤ j) × Holds before m j × (r.act j ≡ some (deliver a b)))
+            ⊎ Holds before m (n + suc d)
+      go h' mv = elim mv [
+        | inl e ↦ inl (n + d, omega, h', e)
+        | inr g ↦ inr (
+            subst (Holds before m) {x = suc (n + d)} {y = n + suc d} omega
+              (h'.0 ++ g.0, g.1 ∙ ap (λ q. q ++ g.0) h'.1 ∙ append_assoc before (m ∷ h'.0) g.0))
+      ]
+
+  -- The queue delivers at some position, and `m` still has its place there.
+  next_delivery : (before : List alg.Msg) (m : alg.Msg) (n : ℕ)
+      → Holds before m n
+      → (j : ℕ) × (n ≤ j) × Holds before m j × (r.act j ≡ some (deliver a b))
+  next_delivery before m n h =
+      let f = fair (inr (a, b)) n in
+      elim (waits before m n (f.0 - n) h) [
+        | inl j ↦ j
+        | inr h' ↦
+            let h'' = subst (Holds before m) {x = n + (f.0 - n)} {y = f.0} (omega f.1) h' in
+            (f.0, f.1, h'', taken f.0 h'' f.2)
+      ]
+    where
+      this_queue : (n : ℕ) (x : Act listed alg)
+          → r.act n ≡ some x
+          → TurnOf listed alg (inr (a, b)) x
+          → r.act n ≡ some (deliver a b)
+      this_queue n (ask _ _) h c = absurd (cc c)
+      this_queue n (own _ _ _) h c = absurd (cc c)
+      this_queue n (deliver c d) h e =
+          let first : c ≡ a = cc e in
+          let second : d ≡ b = cc e in
+          h ∙ ap (λ c. some (deliver c d)) first ∙ ap (λ d. some (deliver a d)) second
+      this_queue n (lose c d) h e = absurd (kept n c d h)
+
+      first_of_queue : (n : ℕ) (before : List alg.Msg)
+          → Holds before m n
+          → (x : alg.Msg) × (rest : List alg.Msg) × ((r.state n).queue a b ≡ x ∷ rest)
+      first_of_queue n [] h = (m, h.0, h.1)
+      first_of_queue n (x ∷ xs) h = (x, xs ++ (m ∷ h.0), h.1)
+
+      taken : (k : ℕ)
+          → Holds before m k
+          → Takes r (ByClass {M = network listed alg} (TurnOf listed alg (inr (a, b)))) k
+            ⊎ (Enabled
+                  (ByClass {M = network listed alg} (TurnOf listed alg (inr (a, b))))
+                  (r.state k)
+                → ⊥)
+          → r.act k ≡ some (deliver a b)
+      taken k h (inl t) = this_queue k t.0 t.1 t.2.0
+      taken k h (inr stuck) =
+          let s = r.state k in
+          let x = first_of_queue k before h in
+          let g = alg.gets b (s.local b) a x.0 in
+          let t : State listed alg = record {
+            local = put listed alg s.local b g.0;
+            busy = s.busy;
+            queue = drop_first listed alg s a b x.1;
+          } in
+          let st : NetworkStep listed alg s (deliver a b) t = (x.0, x.1, x.2, g.0, g.1, refl) in
+          absurd (stuck (deliver a b, t, (refl, st)))
+
+  -- In a fair run in which no message is lost, every message is delivered: one that a queue holds at
+  -- position `n` is delivered at that position or later.
+  pub all_delivered : (before : List alg.Msg) (m : alg.Msg) (n : ℕ)
+      → Queued listed alg r a b before m n
+      → (j : ℕ) × (n ≤ j) × Delivers listed alg r a b m j
+  all_delivered [] m n h = let j = next_delivery [] m n h in (j.0, j.1, (j.3, (j.2.0, j.2.1)))
+  all_delivered (x ∷ before) m n h =
+      let j = next_delivery (x ∷ before) m n h in
+      let p = pops j.0 j.3 in
+      let l = all_delivered before m (suc j.0) (j.2.0, tails (sym p.1 ∙ j.2.1)) in
+      (l.0, omega (j.1, l.1), l.2)
+    where
+      tails : {x y : alg.Msg} {xs ys : List alg.Msg} → x ∷ xs ≡ y ∷ ys → xs ≡ ys
+      tails e = cc e
