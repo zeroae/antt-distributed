@@ -91,5 +91,9 @@ An invocation in a **History** together with the response that matches it. A **P
 _Avoid_: Call, request
 
 **Linearization point**:
-A place in a **History**, between the invocation and the response of an **Operation**, at which the operation can be taken to happen.
+A place in a **History** at which an invocation can be taken to have its effect: after the invocation, and before its response if it has one.
 _Avoid_: Commit point, effect time
+
+**Local**:
+Said of a property of **Histories**: a history has it exactly when, for each object, the part of the history on that object has it.
+_Avoid_: Compositional, modular
