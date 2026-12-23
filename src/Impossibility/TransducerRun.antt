@@ -6,7 +6,7 @@
 -- it and are not yet delivered. A step takes any part of one buffer, so messages arrive in any order,
 -- and what is not taken stays, so none is lost. Every finite execution goes on as a fair run.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
-from distributed.Network.Channel use InList, here, in_append_left, there
+from distributed.Network.Channel use InList, ListSubset, here, in_append_left, there
 from distributed.Transition.FairExtension use Begins, Countable, OnlyFrom, extends_fairly
 from distributed.Transition.LTS use Exec, LTS
 from distributed.Transition.Temporal use
@@ -32,6 +32,19 @@ take_all (x ∷ b) = take (take_all b)
 pub keep_all : {F : Type 0} (b : List F) → Splits b [] b
 keep_all [] = done
 keep_all (x ∷ b) = keep (keep_all b)
+
+cons_subset :
+    {F : Type 0} {x : F} {xs ys : List F} → ListSubset xs ys → ListSubset (x ∷ xs) (x ∷ ys)
+cons_subset s f here = here
+cons_subset s f (there h) = there (s f h)
+
+-- What is taken and what is kept were both in the buffer.
+pub splits_within : {F : Type 0} {b m k : List F} → Splits b m k → ListSubset m b × ListSubset k b
+splits_within done = (λ f h. h, λ f h. h)
+splits_within (take s) =
+    let (taken, kept) = splits_within s in (cons_subset taken, λ f h. there (kept f h))
+splits_within (keep s) =
+    let (taken, kept) = splits_within s in (λ f h. there (taken f h), cons_subset kept)
 
 -- When nothing is kept, each message of the buffer is taken.
 all_taken : {F : Type 0} (f : F) {b m k : List F} → Splits b m k → k ≡ [] → InList f b → InList f m

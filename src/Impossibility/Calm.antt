@@ -1,31 +1,46 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- What can be computed without coordination is monotone: one direction of the CALM theorem of Ameloot,
--- Neven & Van den Bussche, "Relational Transducers for Declarative Networking" (J. ACM 60(2), 2013,
--- Theorem 5.9). Hellerstein (2010) conjectured it. The query that a coordination-free transducer
--- computes is monotone (Theorem 5.8), and so is the query that an oblivious one computes. The other
--- direction, that a monotone query can be computed so, is not here, so this is not yet the theorem.
+-- The CALM theorem of Ameloot, Neven & Van den Bussche, "Relational Transducers for Declarative
+-- Networking" (J. ACM 60(2), 2013, Theorem 5.9): a query can be computed without coordination exactly
+-- when it is monotone. Hellerstein (2010) conjectured it. For a query language L and a query Q, these
+-- are equivalent (`calm`): a coordination-free transducer of L computes Q, an oblivious one does, and
+-- Q is monotone. The query may be undefined on some inputs.
 --
--- The transducers are in no particular query language, and the queries may be undefined on some inputs.
--- Both theorems ask for two things of the data values, and for nothing else:
+-- The theorem has one condition that the paper lacks (`HasMonotoneExtension`): if Q is monotone, L
+-- also has a monotone query that is defined everywhere and agrees with Q where Q is defined. The
+-- definition says why. For a query of L that is defined everywhere there is no condition
+-- (`calm_total`).
+--
+-- That what is computed so is monotone is stated on its own, for a transducer in no particular
+-- language (`coordination_free_monotone`, Theorem 5.8, and `oblivious_monotone`). The
+-- converse is by the flooding transducer (`Impossibility.Flooding`).
+--
+-- Besides the condition, the theorems ask for two things of the data values, and for nothing else:
 --   1. There are infinitely many (`Infinite`). This is the paper's: "We assume some infinite universe
 --      dom of atomic data values" (p. 3). The proofs take from it the names of two different nodes.
 --   2. They can be compared (`Discrete V`). This is ours, and the paper does not mention it. A step of a
 --      transducer takes the difference of two sets of facts, so the definitions need it already.
 --      Excluded middle gives it for the values of any set.
 from Prim.Native.Nat use ◌+◌
-from distributed.Impossibility.FiniteSet use append_subset, in_flat_map, in_flat_map_inv
+from distributed.Impossibility.FiniteSet use
+    append_subset, in_flat_map, in_flat_map_inv, same_elements_trans
+from distributed.Impossibility.Flooding use
+    flood, flood_computes, flood_coordination_free, flood_oblivious, flood_uses
 from distributed.Impossibility.Heartbeats use
     alone_silent, beats_ignore, beats_of_run, heartbeats_sound, one_node, solo_run, the_other,
     two_nodes
-from distributed.Impossibility.Query use Infinite, Monotone, Query, Schema
+from distributed.Impossibility.Query use
+    Extends, Infinite, Language, Monotone, Query, Schema, Total, extends_itself
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Inputs, Local, Network, Oblivious, Spread, Transducer,
-    out_at, system
+    Uses, out_at, system
 from distributed.Network.Channel use InList, here, in_append_left
 from std.Bool use false, true, true≢false
 from std.List use [], flat_map, ◌∷◌
+from std.Logic use ◌↔◌
 from std.Path use subst, ◌≡◌
+
+-- ---- What is computed without coordination is monotone ----
 
 mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (Π : Transducer V D E)
     (Q : Query V D E) (computes : DistributedlyComputes same Π Q) where
@@ -90,3 +105,73 @@ mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (�
       heartbeats_sound same Π Two Q (computes Two) true false true≢false I J e within n f (
         (beats_ignore same Π blind I (system same Π One x) (system same Π Two true) n).0.0 f
           (subst (λ (s : Local same Π). InList f s.0) after_n at_x))
+
+-- ---- The statement of the theorem ----
+
+-- The condition of the theorem, which the paper does not have: the language has a monotone query that
+-- is defined everywhere and agrees with `Q` where `Q` is defined.
+--
+-- It is there because a network gives an output on every input, also where `Q` is undefined. So what
+-- a transducer computes is defined everywhere, and agrees with `Q` where `Q` is defined. A language
+-- can hold a monotone query and no such extension of it, and then the printed theorem is false. The
+-- computable queries are such a language. Let `Q` be defined on a directed cycle of n edges when
+-- program n halts on input n with 0 or with 1, and let it answer yes for 1. No cycle is a part of a
+-- longer one, so `Q` is monotone. A computable query that is defined everywhere and agrees with `Q`
+-- would separate the programs that halt with 0 from those that halt with 1, and there is none. This
+-- counterexample is an argument by hand and is not checked in AnTT.
+abbrev pub HasMonotoneExtension : {V : Type 0} {D E : Schema} → Language V → Query V D E → Type 1
+HasMonotoneExtension {V} {D} {E} L Q = (P : Query V D E) × L.In P × Extends P Q × Monotone P
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (L : Language V) (Q : Query V D E) where
+  -- "Q can be distributedly computed by a coordination-free L-transducer" (p. 20).
+  abbrev pub ByCoordinationFree : Type 1
+  ByCoordinationFree =
+      (Π : Transducer V D E) × Uses Π L × DistributedlyComputes same Π Q × CoordinationFree same Π
+
+  -- "Q can be distributedly computed by an oblivious L-transducer" (p. 20).
+  abbrev pub ByOblivious : Type 1
+  ByOblivious =
+      (Π : Transducer V D E) × Uses Π L × DistributedlyComputes same Π Q × Oblivious same Π
+
+  -- "The following are equivalent" (p. 20): each of the two holds exactly when "Q is monotone".
+  abbrev pub Equivalent : Type 1
+  Equivalent = (ByCoordinationFree ↔ Monotone Q) × (ByOblivious ↔ Monotone Q)
+
+-- ---- The theorem ----
+
+-- A transducer that computes a query also computes each query that it extends.
+computes_part :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) (P Q : Query V D E)
+    → Extends P Q
+    → DistributedlyComputes same Π P
+    → DistributedlyComputes same Π Q
+computes_part same Π P Q (total, agree) computes N = ((computes N).0,
+    λ I d H spread r.
+      let (i, settled) = (computes N).1 I (total I) H spread r in
+      (i, λ j le. same_elements_trans (settled j le) (agree I d)))
+
+mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (L : Language V)
+    (Q : Query V D E) where
+  -- Theorem 5.9, the CALM theorem, for every query language and every query. The query need not be in
+  -- the language: the condition asks for a query of the language that extends it.
+  pub calm : (Monotone Q → HasMonotoneExtension L Q) → Equivalent same L Q
+  calm extension =
+      ((λ (Π, _, computes, free). coordination_free_monotone same infinite Π Q computes free,
+          λ mono.
+            let (P, in_L, ext, grows) = extension mono in
+            (flood P ext.0, flood_uses a_value P ext.0 L in_L,
+              computes_part same (flood P ext.0) P Q ext (flood_computes same P ext.0 grows),
+              flood_coordination_free same P ext.0 grows)),
+        (λ (Π, _, computes, blind). oblivious_monotone same infinite Π Q computes blind,
+        λ mono.
+          let (P, in_L, ext, grows) = extension mono in
+          (flood P ext.0, flood_uses a_value P ext.0 L in_L,
+            computes_part same (flood P ext.0) P Q ext (flood_computes same P ext.0 grows),
+            flood_oblivious same P ext.0)))
+    where
+      a_value : V
+      a_value = (infinite []).0
+
+  -- For a query of the language that is defined everywhere there is no condition: it extends itself.
+  pub calm_total : L.In Q → Total Q → Equivalent same L Q
+  calm_total in_L total = calm λ mono. (Q, in_L, extends_itself Q total, mono)

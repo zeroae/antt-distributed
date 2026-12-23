@@ -1,18 +1,22 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Relational databases and queries, after section 2.1 of Ameloot, Neven & Van den Bussche, "Relational
--- Transducers for Declarative Networking" (J. ACM 60(2), 2013). Page numbers here and in the modules
--- on transducers are those of the peer-reviewed author version. An instance is a finite list of facts,
--- and two lists with the same facts stand for one instance. A query may be undefined on some
--- instances, and is monotone when its answer only grows as its input grows.
-from Prim.Native.Nat use ℕ
-from distributed.Impossibility.FiniteSet use SameElements, append_same, in_map, map_same
+-- Relational databases and queries, after section 2.1 of Ameloot, Neven & Van den Bussche,
+-- "Relational Transducers for Declarative Networking" (J. ACM 60(2), 2013). Page numbers here and in
+-- the modules on transducers are those of the peer-reviewed author version. An instance is a finite
+-- list of facts, and two lists with the same facts stand for one instance. A query may be undefined
+-- on some instances, and is monotone when its answer only grows as its input grows. A query language
+-- is a class of queries that contains the unions of conjunctive queries, and in which a query may
+-- read one relation as the union of several.
+from Prim.Native.Nat use suc, zero, ℕ
+from distributed.Impossibility.FiniteSet use
+    SameElements, append_same, in_map, map_same, same_elements_refl, same_elements_sym,
+    same_elements_trans
 from distributed.Network.Channel use InList, ListSubset, in_append_left, in_append_right
 from native.Decide use ℕ_discrete
 from native.List use length, length-map
-from std.HLevel use hedberg, Σ_prop_path
-from std.List use List, List-discrete, map, ◌++◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.HLevel use hedberg, Σ_prop, Σ_prop_path
+from std.List use List, List-discrete, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use ap, subst, ◌∙◌, ◌≡◌
 from std.Sum use discrete
 
@@ -160,3 +164,105 @@ mod _ {V : Type 0} {D E : Schema} where
       (I J : Instance V D) (d : Q.Defined I) (e : Q.Defined J)
       → ListSubset I J
       → ListSubset (Q.answer I d) (Q.answer J e)
+
+  -- `P` is defined everywhere, and answers as `Q` does where `Q` is defined.
+  abbrev pub Extends : Query V D E → Query V D E → Type 0
+  Extends P Q =
+      (total : Total P) × ((I : Instance V D) (d : Q.Defined I)
+        → SameElements (P.answer I (total I)) (Q.answer I d))
+
+  -- A query that is defined everywhere extends itself.
+  pub extends_itself : (Q : Query V D E) → Total Q → Extends Q Q
+  extends_itself Q total = (total, λ I d. Q.same_answer I I (same_elements_refl I) (total I) d)
+
+-- First `P`, then `Q` on the answer. It is defined where both steps are.
+abbrev pub after : {V : Type 0} {D D' E : Schema} → Query V D' E → Query V D D' → Query V D E
+after {V} {D} {D'} {E} Q P = record {
+  Defined = λ I. (d : P.Defined I) × Q.Defined (P.answer I d);
+  defined_prop = λ I. Σ_prop (P.defined_prop I) λ d. Q.defined_prop (P.answer I d);
+  answer = λ I d. Q.answer (P.answer I d.0) d.1;
+  same_defined = λ I J s d.
+      let e = P.same_defined I J s d.0 in (e, Q.same_defined _ _ (P.same_answer I J s d.0 e) d.1);
+  same_answer = λ I J s d e. Q.same_answer _ _ (P.same_answer I J s d.0 e.0) d.1 e.1;
+  generic = λ h I d.
+      let p = P.generic h I d.0 in
+      let q = Q.generic h (P.answer I d.0) d.1 in
+      let e = Q.same_defined _ _ (same_elements_sym p.1) q.0 in
+      ((p.0, e), same_elements_trans (Q.same_answer _ _ p.1 e q.0) q.1);
+}
+
+-- ---- Unions of conjunctive queries ----
+
+-- A conjunctive query, written as a rule `head ← body`. The variables are the numbers 0, 1, 2 and so
+-- on, so a fact over the variables is an atom. Each variable of the head is in the body. There are no
+-- constants, since a query treats all data values alike.
+pub record Rule (D E : Schema) : Type 0 where
+  pub head : Fact ℕ E
+  pub body : List (Fact ℕ D)
+  pub safe : (v : ℕ) → InList v head.1 → (a : Fact ℕ D) × InList a body × InList v a.1
+
+-- "UCQ: unions of conjunctive queries" (p. 4). The rules may have different relations in their heads,
+-- so one union gives a whole output database.
+abbrev pub UCQ : Schema → Schema → Type 0
+UCQ D E = List (Rule D E)
+
+-- A rule of `u` derives the fact `g` from `I`: some values for the variables make each atom of its
+-- body a fact of `I`, and its head the fact `g`.
+abbrev pub Derives : {V : Type 0} (D E : Schema) → UCQ D E → Instance V D → Fact V E → Type 0
+Derives {V} D E u I g =
+    (r : Rule D E) × InList r u
+    × (val : ℕ → V) × ((a : Fact ℕ D) → InList a r.body → InList (rename {D = D} val a) I)
+    × (rename {D = E} val r.head ≡ g)
+
+-- `u` expresses `Q`: the query is defined everywhere, and its answer has the facts that `u` derives
+-- and no others.
+abbrev pub Expresses : {V : Type 0} {D E : Schema} → UCQ D E → Query V D E → Type 0
+Expresses {V} {D} {E} u Q =
+    Total Q
+    × ((I : Instance V D) (d : Q.Defined I) (g : Fact V E)
+        → InList g (Q.answer I d) ↔ Derives D E u I g)
+
+-- ---- Query languages ----
+
+-- The variables 0, …, k - 1.
+abbrev pub upto : ℕ → List ℕ
+upto zero = []
+upto (suc k) = zero ∷ map suc (upto k)
+
+-- Each rule of `u` only copies a relation: `R(0, …, k - 1) ← S(0, …, k - 1)`. Several rules may copy
+-- into the same `R`, and then `R` is the union of the relations that they read.
+abbrev pub Copies : (D E : Schema) → UCQ D E → Type 0
+Copies D E u =
+    (r : Rule D E)
+    → InList r u
+    → (r.head.1 ≡ upto (length r.head.1)) × ((a : Fact ℕ D) × (r.body ≡ [ a ]) × (a.1 ≡ r.head.1))
+
+-- Theorems 4.10 and 5.9 are for "a query language containing UCQ" (pp. 14 and 20). A language here is
+-- a class of queries, not of texts, with two closure conditions:
+--   1. `has_ucq` is the paper's: each query that a union of conjunctive queries expresses is in it.
+--   2. `after_copies` is ours: a query of the language may read one relation as the union of several. The
+--      paper uses this and does not state it. In the proof of Theorem 4.10 a node runs Q on "the part of
+--      the input already accumulated in memory" (p. 14), and at a node the input facts are spread over
+--      its input, its memory and the messages that it gets now.
+-- The seven languages that the paper lists (p. 4), Datalog and first-order logic among them, have
+-- both. That is an argument by hand and is not checked in AnTT.
+pub record Language (V : Type 0) : Type 1 where
+  pub In : {D E : Schema} → Query V D E → Type 0
+  pub has_ucq : {D E : Schema} (u : UCQ D E) (Q : Query V D E) → Expresses u Q → In Q
+  pub after_copies : {D D' E : Schema} (u : UCQ D D') (P : Query V D D') (Q : Query V D' E)
+      → Copies D D' u
+      → Expresses u P
+      → In Q
+      → In (after Q P)
+
+-- The language of all queries.
+abbrev pub every_query : {V : Type 0} → Language V
+every_query = record { In = λ Q. Unit; has_ucq = λ u Q x. tt; after_copies = λ u P Q c x i. tt }
+
+-- The language of the queries that are defined everywhere.
+abbrev pub total_queries : {V : Type 0} → Language V
+total_queries = record {
+  In = λ Q. Total Q;
+  has_ucq = λ u Q x. x.0;
+  after_copies = λ u P Q c x t I. (x.0 I, t (P.answer I (x.0 I)));
+}

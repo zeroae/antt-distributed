@@ -12,7 +12,8 @@
 -- compared.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use SameElements, difference, without_repeats
-from distributed.Impossibility.Query use Both, Instance, Query, Schema, Total, beside, same_fact
+from distributed.Impossibility.Query use
+    Both, Instance, Language, Query, Schema, Total, beside, same_fact
 from distributed.Impossibility.TransducerRun use Fair, fair_extension, start, transducer_lts
 from distributed.Network.Channel use InList, here, there
 from distributed.Transition.FairExtension use Begins
@@ -73,6 +74,11 @@ pub record Transducer (V : Type 0) (In Out : Schema) : Type 1 where
   pub insert_total : Total insert
   pub delete_total : Total delete
   pub send_total : Total send
+
+-- The transducer is of the language `L`: its four queries are in `L`. The paper calls it an
+-- L-transducer (p. 5).
+abbrev pub Uses : {V : Type 0} {D E : Schema} → Transducer V D E → Language V → Type 0
+Uses Π L = L.In Π.output × L.In Π.insert × L.In Π.delete × L.In Π.send
 
 -- ---- Networks ----
 
