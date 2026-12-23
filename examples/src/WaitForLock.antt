@@ -1,0 +1,90 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 11: Two specifications of a lock with the same executions, which differ in what may be left
+-- pending. In the first a process may ask for the lock while another holds it, and waits. In the
+-- second nobody may ask then. An execution is a list of operations, each with a response, so it does not
+-- show the difference. The history that ends with a process that waits does: only the first
+-- specification has it. So the set of histories needs more than a `SeqSpec`.
+-- Demonstrates `PendingSpec` and `HistoryOf` from `Consistency.Linearizability`.
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
+from distributed.Consistency.Linearizability use
+    History, HistoryOf, PendingSpec, SingleObj, SpecSet, histories_of_spec_are_prefix_closed,
+    history_is_execution, history_on, inv, pending_history_is_execution, reg0, res
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use refl, ◌≡◌
+
+pub data LockOp : Type 0 where
+  acquire : LockOp
+  release : LockOp
+
+pub data LockResp : Type 0 where
+  ok : LockResp
+
+pub data Holder : Type 0 where
+  free : Holder
+  held_by : ℕ → Holder
+
+-- Only a free lock can be acquired, and only its holder can release it.
+pub data LockStep : Holder → ℕ × LockOp → LockResp → Holder → Type 0 where
+  acquires : {p : ℕ} → LockStep free (p, acquire) ok (held_by p)
+  releases : {p : ℕ} → LockStep (held_by p) (p, release) ok free
+
+abbrev pub lock : SeqSpec (ℕ × LockOp) LockResp
+lock = record { State = Holder; init = free; step = LockStep }
+
+-- Any invocation may be left pending in any state, also that of a release by a process that does not
+-- hold the lock.
+abbrev pub waiting_lock : PendingSpec (ℕ × LockOp) LockResp
+waiting_lock = record { seq = lock; may_pend = λ _ _. Unit; before_return = λ _. tt }
+
+-- An invocation may be left pending only where it can be answered.
+abbrev pub refusing_lock : PendingSpec (ℕ × LockOp) LockResp
+refusing_lock = record {
+  seq = lock;
+  may_pend = λ s a. (r : LockResp) × (t : Holder) × LockStep s a r t;
+  before_return = λ {t = t} {r = r} st. (r, t, st);
+}
+
+-- The two sets of histories, each a specification as the paper defines it.
+abbrev pub Waiting : History SingleObj LockOp LockResp → Type 0
+Waiting = HistoryOf reg0 waiting_lock
+
+abbrev pub Refusing : History SingleObj LockOp LockResp → Type 0
+Refusing = HistoryOf reg0 refusing_lock
+
+pub both_are_specifications : SpecSet reg0 Waiting × SpecSet reg0 Refusing
+both_are_specifications = (histories_of_spec_are_prefix_closed reg0 waiting_lock,
+    histories_of_spec_are_prefix_closed reg0 refusing_lock)
+
+-- They have the same histories with nothing pending.
+pub same_executions : (xs : List ((ℕ × LockOp) × LockResp))
+    → Waiting (history_on reg0 xs) ↔ Refusing (history_on reg0 xs)
+same_executions xs =
+    let w = history_is_execution reg0 waiting_lock xs in
+    let r = history_is_execution reg0 refusing_lock xs in (λ h. r.1 (w.0 h), λ h. w.1 (r.0 h))
+
+-- Process 1 has the lock, and process 2 asks for it and waits.
+abbrev pub second_waits : History SingleObj LockOp LockResp
+second_waits = [ inv 1 reg0 acquire, res 1 reg0 ok, inv 2 reg0 acquire ]
+
+pub waiting_has_it : Waiting second_waits
+waiting_has_it =
+    (pending_history_is_execution reg0 waiting_lock [ ((1, acquire), ok) ] (2, acquire)).1
+      (held_by 1, seq_step acquires seq_nil, tt)
+
+pub refusing_has_it_not : ¬ Refusing second_waits
+refusing_has_it_not h =
+    let (s, run, may) =
+      (pending_history_is_execution reg0 refusing_lock [ ((1, acquire), ok) ] (2, acquire)).0 h in
+    no_step (holder run) may
+  where
+    holder : {s : Holder} → SeqExec lock free [ ((1, acquire), ok) ] s → s ≡ held_by 1
+    holder (seq_step acquires seq_nil) = refl
+
+    no_step : {s : Holder}
+        → s ≡ held_by 1
+        → (r : LockResp) × (t : Holder) × LockStep s (2, acquire) r t
+        → ⊥
+    no_step e (_, _, acquires) = cc e

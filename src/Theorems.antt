@@ -31,8 +31,9 @@ from distributed.Consistency.Axiomatic use
 from distributed.Consistency.History use SeqExec, SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
-    Before, Call, Event, History, Legal, Linearizable, RunLinearizable, SeqConsistent, WellFormed,
-    any_process, at, complete, events, history_on, inv, on, res
+    Before, Call, Event, History, HistoryOf, Legal, Linearizable, LinearizableBySets, PendingSpec,
+    RunLinearizable, SeqConsistent, SpecSet, WellFormed, any_process, at, complete, events,
+    history_on, inv, on, res
 use distributed.Consistency.LinearizationPoints
 from distributed.Consistency.LinearizationPoints use Pointed
 use distributed.Consistency.Locality
@@ -916,19 +917,42 @@ pub run_locality {ℓ} :
       ↔ ((x : Obj) → RunLinearizable same specs (observe_seq (event_on same x) α))
 run_locality = Locality.run_locality
 
--- A specification of the paper is given by a `SeqSpec`, as far as its histories with nothing pending
--- go (Herlihy & Wing 1990, section 2.1). There the specification of an object `x` is a prefix-closed
--- set `P` of sequential histories on `x`. If it holds the empty history, some `SeqSpec` has as
--- executions exactly the members of `P` with nothing pending: `history_on x xs` is the sequential
--- history of the operations `xs`. `P` may also hold histories that end in a pending invocation. No
--- execution stands for those, and the theorem says nothing of them.
+-- In the paper, the specification of an object `x` is a prefix-closed set `P` of sequential histories on
+-- `x`, which may end in a pending invocation (Herlihy & Wing 1990, section 2.1). `SpecSet x P` says so, and
+-- that `P` holds the empty history. The paper does not say the latter. It leaves out only the set with no
+-- history at all, for which no history would be legal. Each such set is given by a `PendingSpec`: a
+-- `SeqSpec`, and for each of its states the invocations that may be left pending there. The members of `P`
+-- are exactly its histories (`HistoryOf`): that of an execution, or that and then one invocation which may
+-- be left pending in the state reached.
 pub prefix_closed_histories_are_spec {ℓ} :
     {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op Resp → Type ℓ)
-    → P []
-    → ((H H' : History Obj Op Resp) → P (H ++ H') → P H)
-    → (spec : SeqSpec (ℕ × Op) Resp) × ((xs : List ((ℕ × Op) × Resp))
-        → ((s : spec.State) × SeqExec spec spec.init xs s) ↔ P (history_on x xs))
+    → SpecSet x P
+    → (S : PendingSpec (ℕ × Op) Resp) × ((H : History Obj Op Resp) → HistoryOf x S H ↔ P H)
 prefix_closed_histories_are_spec = Linearizability.prefix_closed_histories_are_spec
+
+-- The converse: the histories of each `PendingSpec` are such a set. The paper has no
+-- `PendingSpec`, so these theorems on it are ours.
+pub histories_of_spec_are_prefix_closed {ℓ} :
+    {Obj Op Resp : Type ℓ} (x : Obj) (S : PendingSpec (ℕ × Op) Resp) → SpecSet x (HistoryOf x S)
+histories_of_spec_are_prefix_closed = Linearizability.histories_of_spec_are_prefix_closed
+
+-- With nothing pending, a history belongs to the set exactly when its operations are an execution of the
+-- `SeqSpec`. `history_on x xs` is the sequential history of the operations `xs` on `x`.
+pub history_is_execution {ℓ} :
+    {Obj Op Resp : Type ℓ} (x : Obj) (S : PendingSpec (ℕ × Op) Resp) (xs : List ((ℕ × Op) × Resp))
+    → HistoryOf x S (history_on x xs) ↔ ((s : S.seq.State) × SeqExec S.seq S.seq.init xs s)
+history_is_execution = Linearizability.history_is_execution
+
+-- What may be left pending changes nothing in linearizability. `LinearizableBySets same P` is the paper's
+-- definition, with L2 as corrected and with `same`, which compares the names of the objects. In it a
+-- sequential history is legal when its part on each object `x` belongs to the set `P x`. If `S x` gives
+-- `P x`, as above, this is `Linearizable` with the `SeqSpec` of each `S x`.
+pub linearizable_by_sets {ℓ} :
+    {Obj Op Resp : Type ℓ} (same : Discrete Obj) (P : Obj → History Obj Op Resp → Type ℓ)
+    (S : Obj → PendingSpec (ℕ × Op) Resp)
+    → ((x : Obj) (H : History Obj Op Resp) → HistoryOf x (S x) H ↔ P x H)
+    → (H : History Obj Op Resp) → LinearizableBySets same P H ↔ Linearizable same (λ x. (S x).seq) H
+linearizable_by_sets = Linearizability.linearizable_by_sets
 
 -- A linearizable register returns no invented value. The registers hold values of any set, and `v₀` at
 -- first. In a linearizable history of them, a value that was read is `v₀`, or some process asked to
