@@ -2,12 +2,13 @@
 
 -- Example 3: Bounded-uncertainty clock certification, Gray-Cheriton leases, and rate-latency backlog.
 -- Demonstrates `Time.BoundedClock`, `Time.Lease`, and `Algebra.NetworkCalculus`.
-from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Algebra.NetworkCalculus use
     Flow, HasArrivalCurve, HasServiceCurve, rate_latency_backlog, rate_latency_curve,
     token_bucket_curve
 from distributed.Time.BoundedClock use
-    Calibration, ValidSample, certified_interval, certified_width_bound, lower, upper
+    Calibration, ValidSample, certified_interval, certified_width_bound, lower, sample_interval,
+    sample_sound, truetime_order_sound, upper
 from distributed.Time.Lease use
     Lease, LeaseGuard, LeaseValidAt, lease_guard_sound, lease_mutual_exclusion
 from std.Bool use true
@@ -50,6 +51,18 @@ pub concrete_certified_ends : {t_commit : ℕ} (after : 6000 ≤ t_commit) (befo
       × ((certified_interval gw_submit_sample gw_observe_sample after before).hi ≡ 6018)
 unfolding certified_interval
 concrete_certified_ends after before = (refl, refl)
+
+-- Two samples whose bounds do not overlap are in order: when the upper bound of the first is before
+-- the lower bound of the second, so is its true time. The clocks and the ages are any.
+pub disjoint_samples_ordered : {c1 c2 : Calibration} {a1 a2 t1 t2 : ℕ}
+    → ValidSample c1 a1 t1
+    → ValidSample c2 a2 t2
+    → upper c1 a1 < lower c2 a2
+    → t1 < t2
+unfolding sample_interval
+disjoint_samples_ordered {c1 = c1} {c2 = c2} {a1 = a1} {a2 = a2} v1 v2 h =
+    truetime_order_sound (sample_interval c1 a1) (sample_interval c2 a2) (sample_sound v1)
+      (sample_sound v2) h
 
 -- Two leases that meet at 1000: lease 1 is `[0, 1000)`, lease 2 is `[1000, 2000)`.
 abbrev lease1 : Lease

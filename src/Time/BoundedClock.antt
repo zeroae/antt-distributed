@@ -58,8 +58,10 @@ lower cal age = display cal age - radius cal age
 abbrev pub upper : Calibration → ℕ → ℕ
 upper cal age = display cal age + radius cal age
 
--- Uncertainty interval returned by a local clock sample.
-pub sample_interval : Calibration → ℕ → Interval
+-- Uncertainty interval returned by a local clock sample: `[lower, upper]`. A user module computes its
+-- `lo` and `hi` under the line `unfolding sample_interval`; `sample_sound` states that the interval
+-- contains the true time.
+unfoldable pub sample_interval : Calibration → ℕ → Interval
 sample_interval cal age = record { lo = lower cal age; hi = upper cal age; ordered = omega }
 
 -- Hardware calibration assumption: healthy, within max_age, and display lies within `± radius` of true `phys_t`.
