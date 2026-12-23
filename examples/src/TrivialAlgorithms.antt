@@ -5,200 +5,32 @@
 -- theorem each lacks the other one when the network has two nodes and the register two values.
 -- "The trivial system that ignores all requests" (section 3.2.1) is linearizable in every run. The
 -- algorithm that returns the initial value "in response to every request" (section 3.2.3) is available in
--- every fair run, whatever is lost. It answers no request twice, and nothing that nobody asked.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+-- every fair run, whatever is lost. It is in the library (`eager` of `Impossibility.SingleValue`), since
+-- with a single value it is linearizable too.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from distributed.Consistency.History use seq_nil
 from distributed.Consistency.Linearizability use
     History, Sequential, SingleObj, answered, at, at_append, complete, inv, keep_if, one_object,
     reg0, res, returned, seq_done, seq_open
 from distributed.Consistency.NetworkHistory use LinearizableRun, seen
 from distributed.Impossibility.Cap use
-    RegOp, RegResp, atomic_reg_spec, cap_corollary_1_1, cap_theorem_1, read_val, reg_read,
-    reg_write, write_ok
+    RegOp, RegResp, atomic_reg_spec, cap_corollary_1_1, cap_theorem_1
+from distributed.Impossibility.SingleValue use
+    eager, eager_available, single_value_available_and_linearizable
 from distributed.Network.Algorithm use
-    Act, Algorithm, Available, Fair, NetworkStep, NothingLost, State, TurnOf, ask, deliver, if_same,
-    lose, network, own, put, send
+    Act, Algorithm, Available, Fair, NetworkStep, NothingLost, State, ask, deliver, if_same, lose,
+    network, own
 from distributed.Transition.FairExtension use Countable, name, name_inj, same_member
 from distributed.Transition.Temporal use
-    ByClass, Enabled, Fragment, Run, StepOrPause, Takes, add_item, items, observe_item, observe_seq
+    Run, StepOrPause, add_item, items, observe_item, observe_seq
 from native.Decide use ℕ_discrete
 from std.Bool use Bool, cond, false, true
 from std.List use [], append-nil, ◌++◌, ◌∷◌
-from std.Logic use Empty, inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value) where
-  -- ---- The algorithm that always answers with the initial value ----
-
-  -- The response to a request: a read gets the initial value, whatever was written.
-  abbrev pub answer : RegOp Value → RegResp Value
-  answer reg_read = read_val v₀
-  answer (reg_write _) = write_ok
-
-  -- What a node that keeps `l` can do: answer the request that it keeps.
-  abbrev pub Reply : Option (RegOp Value) → Option (RegResp Value) → Type υ
-  Reply l ans = (q : RegOp Value) × (l ≡ some q) × (ans ≡ some (answer q))
-
-  -- Such a node can tell whether it has a request to answer. This is what `does` asks of a task.
-  pub can_reply : (l : Option (RegOp Value))
-      → ((ans : Option (RegResp Value)) × Reply l ans)
-        ⊎ ((ans : Option (RegResp Value)) → Reply l ans → ⊥)
-  can_reply none = inr λ ans d. nothing d.1
-    where
-      nothing : {q : RegOp Value} → none ≡ some q → ⊥
-      nothing e = cc e
-  can_reply (some q) = inl (some (answer q), (q, refl, refl))
-
-  -- A node keeps the request that it has to answer, and forgets it when it answers. So it answers no
-  -- request twice. It never sends a message.
-  abbrev pub eager : Algorithm {ν, υ, υ, 0, 0, υ} Node (RegOp Value) (RegResp Value)
-  eager = record {
-    Local = Option (RegOp Value);
-    Msg = ⊥;
-    Task = Unit {0};
-    tasks = (λ _. some tt, λ _. (0, refl));
-    Start = λ n l. l ≡ none;
-    Asked = λ n l q l'. l' ≡ some q;
-    Gets = λ n l a m l'. Empty;
-    Does = λ n k l out ans l'. Reply l ans × (l' ≡ none);
-    starts = λ n. (none, refl);
-    asked = λ n l q. (some q, refl);
-    gets = λ n l a m. absurd m;
-    does = λ n k l. elim (can_reply l) [
-      | inl d ↦ inl ([], d.0, none, (d.1, refl))
-      | inr f ↦ inr λ out ans l' d. f ans d.0
-    ];
-  }
-
-  abbrev E : Type (ν ⊔ υ)
-  E = State listed eager
-
-  -- A node that holds a request answers it in its next step.
-  abbrev Holds : E → Node → Type υ
-  Holds s n = (q : RegOp Value) × (s.local n ≡ some q)
-
-  abbrev Answers : Node → Option (Act listed eager) → Type (ν ⊔ υ)
-  Answers n o = (k : Unit {0}) × (ans : RegResp Value) × (o ≡ some (own n k (some ans)))
-
-  -- A step of `n` answers; any other step leaves its request there.
-  holds_on : (r : Fragment (network listed eager)) (n : Node) (i : ℕ)
-      → Holds (r.state i) n
-      → Answers n (r.act i) ⊎ Holds (r.state (suc i)) n
-  holds_on r n i h = go (r.act i) (r.next i)
-    where
-      at_n : {m : Node} (d : Dec (m ≡ n)) (l : Option (RegOp Value)) {old : Option (RegOp Value)}
-          → ((q : RegOp Value) × (old ≡ some q))
-          → ((q : RegOp Value) × (l ≡ some q))
-          → (q : RegOp Value) × (if_same listed eager d l old ≡ some q)
-      at_n (yes _) l old new = new
-      at_n (no _) l old new = old
-
-      own_step :
-          {m : Node} (k : Unit {0}) (ans : Option (RegResp Value)) (l : Option (RegOp Value))
-          (d : Dec (m ≡ n)) {q : RegOp Value} {old : Option (RegOp Value)}
-          → ans ≡ some (answer q)
-          → ((q : RegOp Value) × (old ≡ some q))
-          → Answers n (some (own m k ans))
-            ⊎ ((q : RegOp Value) × (if_same listed eager d l old ≡ some q))
-      own_step k ans l (yes e) {q} a old =
-          inl (k, answer q, ap (λ m. some (own m k ans)) e ∙ ap (λ o. some (own n k o)) a)
-      own_step k ans l (no _) a old = inr old
-
-      move : {s t : E} → t ≡ s → Holds s n → Holds t n
-      move e h = subst (λ s. Holds s n) (sym e) h
-
-      go : (o : Option (Act listed eager))
-          → StepOrPause (network listed eager) (r.state i) o (r.state (suc i))
-          → Answers n o ⊎ Holds (r.state (suc i)) n
-      go none st = inr (subst (λ s. Holds s n) st h)
-      go (some (ask m q)) (_, l, a, eq) = inr (move eq (at_n (same_member listed m n) l h (q, a)))
-      go (some (own m k ans)) (out, l, d, eq) =
-          elim (own_step k ans l (same_member listed m n) d.0.2 h) [
-            | inl a ↦ inl a
-            | inr h' ↦ inr (move eq h')
-          ]
-      go (some (deliver a b)) st = absurd st.0
-      go (some (lose a b)) st = absurd st.0
-
-  -- So up to any later position the node has answered, or its request is still there.
-  holds_until : (r : Fragment (network listed eager)) (n : Node) (i d : ℕ)
-      → Holds (r.state i) n
-      → ((j : ℕ) × (i ≤ j) × Answers n (r.act j)) ⊎ Holds (r.state (i + d)) n
-  holds_until r n i zero h = inr (subst (λ k. Holds (r.state k) n) {x = i} {y = i + 0} omega h)
-  holds_until r n i (suc d) h = elim (holds_until r n i d h) [
-    | inl a ↦ inl a
-    | inr h' ↦ elim (holds_on r n (i + d) h') [
-      | inl a ↦ inl (i + d, omega, a)
-      | inr h'' ↦ inr (subst (λ k. Holds (r.state k) n) {x = suc (i + d)} {y = i + suc d} omega h'')
-    ]
-  ]
-
-  -- It is available in every fair run, whatever the network loses.
-  pub eager_available :
-      (r : Run (network listed eager)) → Fair listed eager r.0 → Available listed eager r.0
-  eager_available r fair i n q e =
-      let f = fair (inl (n, tt)) (suc i) in
-      let asked : Holds (r.0.state (suc i)) n = go (r.0.act i) (r.0.next i) e in
-      elim (holds_until r.0 n (suc i) (f.0 - suc i) asked) [
-        | inl a ↦ (a.0, omega a.1, a.2.0, a.2.1, a.2.2)
-        | inr h ↦
-            let h' =
-              subst (λ k. Holds (r.0.state k) n) {x = suc i + (f.0 - suc i)} {y = f.0} (omega f.1)
-                h in
-            finish f.0 f.1 h' f.2
-      ]
-    where
-      put_there : (d : Dec (n ≡ n)) {l old : Option (RegOp Value)}
-          → l ≡ some q
-          → if_same listed eager d l old ≡ some q
-      put_there (yes _) a = a
-      put_there (no f) a = absurd (f refl)
-
-      go : (o : Option (Act listed eager))
-          → StepOrPause (network listed eager) (r.0.state i) o (r.0.state (suc i))
-          → o ≡ some (ask n q)
-          → Holds (r.0.state (suc i)) n
-      go o st e =
-          let st' : NetworkStep listed eager (r.0.state i) (ask n q) (r.0.state (suc i)) =
-            subst (λ o. StepOrPause (network listed eager) (r.0.state i) o (r.0.state (suc i))) e
-              st in
-          (q, ap (λ t. t.local n) st'.3 ∙ put_there (same_member listed n n) st'.2)
-
-      replied : (a : Act listed eager) {s t : E}
-          → TurnOf listed eager (inl (n, tt)) a
-          → NetworkStep listed eager s a t
-          → Answers n (some a)
-      replied (ask _ _) c st = absurd (cc c)
-      replied (own m k ans) c st =
-          let same_node : m ≡ n = cc c in
-          (k, answer st.2.0.0,
-            ap (λ m. some (own m k ans)) same_node ∙ ap (λ o. some (own n k o)) st.2.0.2)
-      replied (deliver _ _) c st = absurd (cc c)
-      replied (lose _ _) c st = absurd (cc c)
-
-      finish : (m : ℕ)
-          → suc i ≤ m
-          → Holds (r.0.state m) n
-          → Takes r.0 (ByClass {M = network listed eager} (TurnOf listed eager (inl (n, tt)))) m
-            ⊎ (Enabled
-                  (ByClass {M = network listed eager} (TurnOf listed eager (inl (n, tt))))
-                  (r.0.state m)
-                → ⊥)
-          → (j : ℕ) × (i < j)
-            × (k : Unit {0}) × (ans : RegResp Value) × (r.0.act j ≡ some (own n k (some ans)))
-      finish m l h (inl t) = let a = replied t.0 t.2.0 t.2.1 in (m, l, a.0, a.1, t.1 ∙ a.2)
-      finish m l h (inr stuck) =
-          let s = r.0.state m in
-          let t : E = record {
-            local = put listed eager s.local n none;
-            busy = put listed eager s.busy n false;
-            queue = send listed eager s n [];
-          } in
-          let st : NetworkStep listed eager s (own n tt (some (answer h.0))) t =
-            ([], none, ((h.0, h.1, refl), refl), refl) in
-          absurd (stuck (own n tt (some (answer h.0)), t, (refl, st)))
-
   -- ---- The algorithm that ignores all requests ----
 
   -- A node has nothing to remember, sends no message and has no task, so it never responds.
@@ -377,10 +209,25 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀
   -- The algorithm that always answers with the initial value is available, so by Corollary 1.1 it is
   -- not linearizable, not even in the fair runs in which no message is lost.
   pub eager_not_linearizable :
-      ((r : Run (network listed (eager listed v₀)))
-        → Fair listed (eager listed v₀) r.0
-        → NothingLost listed (eager listed v₀) r.0
-        → LinearizableRun listed (eager listed v₀) (atomic_reg_spec v₀) r.0)
+      ((r : Run (network listed (eager v₀)))
+        → Fair listed (eager v₀) r.0
+        → NothingLost listed (eager v₀) r.0
+        → LinearizableRun listed (eager v₀) (atomic_reg_spec v₀) r.0)
       → ⊥
   eager_not_linearizable =
-      cap_corollary_1_1 listed two_values two_nodes (eager listed v₀) (eager_available listed v₀)
+      cap_corollary_1_1 listed two_values two_nodes (eager v₀) (eager_available listed v₀)
+
+-- ---- A register with one value ----
+
+-- The condition that the values differ cannot be left out. The register over `Unit` has one value, and
+-- for it some algorithm is available in every fair run and linearizable in every run, on any network.
+pub unit_register {ν} : {Node : Type ν} (listed : Countable Node)
+    → (alg : Algorithm {ν, 0, 0, 0, 0, 0} Node (RegOp (Unit {0})) (RegResp (Unit {0}))) × ((r : Run
+          (network listed alg))
+        → Fair listed alg r.0
+        → Available listed alg r.0)
+      × ((r : Run (network listed alg)) → LinearizableRun listed alg (atomic_reg_spec tt) r.0)
+unit_register listed =
+    let (alg, available, _, linearizable) =
+      single_value_available_and_linearizable listed {v₀ = tt} λ v. refl in
+    (alg, available, linearizable)

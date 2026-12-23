@@ -24,6 +24,9 @@
 --   tell, since no request reached it in that run. But its nodes may act without a request. So the proof
 --   takes only the part of the side of the write (`Impossibility.OneSide`).
 --
+-- The register has two different values. The condition is needed: with a single value some algorithm is
+-- available and linearizable (`Impossibility.SingleValue`).
+--
 -- One condition is ours: in each state each task of a node names a step that it can take, or shows that it
 -- has none (`does` in `Algorithm`). And "atomic" is `LinearizableRun`. By hand, the paper's "atomic"
 -- implies it, so the theorems assume no more than the paper does. That is not proved here.
