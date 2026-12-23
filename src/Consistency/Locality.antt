@@ -257,6 +257,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
         rest_settled = r.rest_settled;
       }
 
+  -- Steps on `x` alone are all of the part on `x`, and none of the part on another object.
   of_append :
       (x : Obj) (V W : List (Step Obj Op Resp)) → of same x (V ++ W) ≡ of same x V ++ of same x W
   of_append x [] W = refl

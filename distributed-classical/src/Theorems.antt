@@ -3,7 +3,7 @@
 -- What is proved with excluded middle: each statement, and the name of its proof.
 from Prim.Native.Nat use suc, ℕ
 from distributed.Consistency.History use SeqSpec
-from distributed.Consistency.Linearizability use History
+from distributed.Consistency.Linearizability use History, WellFormed, on
 from distributed.Impossibility.Calm use Equivalent
 from distributed.Impossibility.Query use Infinite, Query, Schema, every_query
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
@@ -206,6 +206,20 @@ pub linearizable_iff_points {ℓ} :
     {H : History Obj Op Resp}
     → Linearizable set specs H ↔ Pointed set specs H
 linearizable_iff_points = LinearizationPoints.linearizable_iff_points
+
+-- Linearizability is local, for any set of object names (Herlihy & Wing 1990, Theorem 1): a history is
+-- linearizable if and only if, for each object `x`, its part on `x` is. The history may have pending
+-- invocations, and there may be any number of objects. That `H` is well formed is the paper's
+-- hypothesis. That the names form a set is ours, and the only one on them: `lem_compares set` compares
+-- them to pick out the events on `x`. The theorem rests on condition L2 as corrected in 2021, and
+-- with L2 as printed in 1990 it is false.
+pub locality_for_any_names {ℓ} :
+    {Obj Op Resp : Type ℓ} (set : IsSet Obj) (specs : Obj → SeqSpec (ℕ × Op) Resp)
+    (H : History Obj Op Resp)
+    → WellFormed H
+    → Linearizable set specs H
+      ↔ ((x : Obj) → Linearizable set specs (on (Comparable.lem_compares set) x H))
+locality_for_any_names = LinearizationPoints.locality_for_any_names
 
 -- The CALM theorem for every query. These are equivalent (`Equivalent`): a coordination-free
 -- transducer computes the query, an oblivious one does, and the query is monotone. This is Corollary
