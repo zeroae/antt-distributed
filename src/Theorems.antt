@@ -60,6 +60,7 @@ use distributed.Impossibility.PrintedRuns
 from distributed.Impossibility.PrintedRuns use PrintedComputes, PrintedCoordinationFree
 from distributed.Impossibility.Query use
     Infinite, Instance, Language, Monotone, Query, Schema, Total, every_query
+use distributed.Impossibility.SingleValue
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
 use distributed.Network.Algorithm
@@ -1361,7 +1362,8 @@ cap_corollary_1_1 = Cap.cap_corollary_1_1
 
 -- Theorem 1 of Gilbert & Lynch (2002), the CAP theorem: no algorithm for a read/write register is
 -- available and linearizable in all fair runs, those in which messages are lost included. It follows
--- from the corollary, and asks for the same.
+-- from the corollary, and asks for the same. That the register has two different values is needed: see
+-- `single_value_available_and_linearizable`.
 pub cap_theorem_1 {ν υ σ μ τ ρ} :
     {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
     → v₀ ≢ v₁
@@ -1373,6 +1375,21 @@ pub cap_theorem_1 {ν υ σ μ τ ρ} :
         → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
     → ⊥
 cap_theorem_1 = Cap.cap_theorem_1
+
+-- The CAP theorem needs its condition `v₀ ≢ v₁`. If every value of the register is equal to the initial
+-- one, some algorithm is available in every fair run and linearizable in every run, those in which
+-- messages are lost included, for any countable set of nodes. It is available in the runs that are fair as
+-- Lynch & Tuttle print it too (`PrintedFair`). Each node answers by itself. This is not in the paper.
+pub single_value_available_and_linearizable {ν υ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ : Value}
+    → ((v : Value) → v ≡ v₀)
+    → (alg : Algorithm {ν, υ, υ, 0, 0, υ} Node (RegOp Value) (RegResp Value)) × ((r : Run
+          (network listed alg))
+        → Fair listed alg r.0
+        → Available listed alg r.0)
+      × ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+      × ((r : Run (network listed alg)) → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+single_value_available_and_linearizable = SingleValue.single_value_available_and_linearizable
 
 -- Corollary 1.1 and Theorem 1 over the runs of Lynch & Tuttle (1989), which have no pause before their
 -- end and are fair as they print it (p. 230) to each task and to each queue (`PrintedFair`). They are

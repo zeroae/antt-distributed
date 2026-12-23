@@ -260,7 +260,8 @@ cap_corollary_1_1 = Cap.cap_corollary_1_1
 
 -- Theorem 1 of Gilbert & Lynch (2002), the CAP theorem, over the same runs: no algorithm for a
 -- read/write register is available and linearizable in all fair runs, those in which messages are lost
--- included.
+-- included. The condition `v₀ ≢ v₁` is needed, by `single_value_available_and_linearizable` of
+-- the main library.
 pub cap_theorem_1 {ν υ σ μ τ ρ} :
     {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
     → v₀ ≢ v₁
