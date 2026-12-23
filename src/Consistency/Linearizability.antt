@@ -429,6 +429,16 @@ mod _ {ℓ} {Op Resp : Type ℓ} (P : List (Op × Resp) → Type ℓ) where
       let rest = member_executes closed (s ++ [ x ]) xs h' in
       (rest.0, seq_step (refl, closed (s ++ [ x ]) xs h') rest.1)
 
+-- The state of `spec_of_set` is what has happened so far.
+state_is_done {ℓ} :
+    {Op Resp : Type ℓ} {P : List (Op × Resp) → Type ℓ} {s t : List (Op × Resp)}
+    (xs : List (Op × Resp))
+    → SeqExec (spec_of_set P) s xs t
+    → t ≡ s ++ xs
+state_is_done [] seq_nil = sym (append-nil _)
+state_is_done {s} (a ∷ xs) (seq_step (e, _) rest) =
+    state_is_done xs rest ∙ ap (λ l. l ++ xs) e ∙ append_assoc s [ a ] xs
+
 -- Each prefix-closed set of lists of operations, each with its response, that holds the empty list is
 -- given by a `SeqSpec`, whose executions are exactly the members of the set.
 pub prefix_closed_set_is_spec {ℓ} : {Op Resp : Type ℓ} (P : List (Op × Resp) → Type ℓ)
@@ -513,16 +523,6 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) where
 
   -- ---- Each set of the paper is given by such a specification ----
 
-  -- The state of `spec_of_set` is what has happened so far.
-  state_is_done :
-      {P : List ((ℕ × Op) × Resp) → Type ℓ} {s t : List ((ℕ × Op) × Resp)}
-      (xs : List ((ℕ × Op) × Resp))
-      → SeqExec (spec_of_set P) s xs t
-      → t ≡ s ++ xs
-  state_is_done [] seq_nil = sym (append-nil _)
-  state_is_done {s} (a ∷ xs) (seq_step (e, _) rest) =
-      state_is_done xs rest ∙ ap (λ l. l ++ xs) e ∙ append_assoc s [ a ] xs
-
   -- The specification of a set: a list of operations may be done if its history is in the set, and an
   -- invocation may be left pending if the history that ends in it is in the set.
   abbrev spec_of_histories :
@@ -553,7 +553,7 @@ prefix_closed_histories_are_spec {Op = Op} {Resp = Resp} x P h = (spec_of_histor
     into H (xs, s, run, inl e) =
         subst P (sym e) (execution_in_set (λ xs. P (history_on x xs)) xs h.empty run)
     into H (xs, s, run, inr (a, m, e)) =
-        subst P (ap (λ l. history_on x l ++ [ inv a.0 x a.1 ]) (state_is_done x xs run) ∙ sym e) m
+        subst P (ap (λ l. history_on x l ++ [ inv a.0 x a.1 ]) (state_is_done xs run) ∙ sym e) m
 
     runs : (xs : List ((ℕ × Op) × Resp))
         → P (history_on x xs)
@@ -565,7 +565,7 @@ prefix_closed_histories_are_spec {Op = Op} {Resp = Resp} x P h = (spec_of_histor
               h.closed (history_on x xs) (history_on x ys) (subst P (history_on_append x xs ys) m))
             [] xs m in
         subst (λ t. SeqExec (spec_of_set λ xs. P (history_on x xs)) [] xs t)
-          (state_is_done x xs run.1) run.1
+          (state_is_done xs run.1) run.1
 
     out : (H : _)
         → P H
@@ -793,11 +793,11 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
       go false a rec Y e = rec Y e
 
   -- A sequential history that is equivalent to one without pending invocations has none.
-  nothing_pending : (K : History Obj Op Resp) {S : History Obj Op Resp}
+  order_has_none_pending : (K : History Obj Op Resp) {S : History Obj Op Resp}
       → Sequential S
       → ((p : ℕ) → at p (complete same K) ≡ at p S)
       → (cs : List (Call Obj Op Resp)) × (S ≡ events cs)
-  nothing_pending K {S} h equivalent = go (as_operations h)
+  order_has_none_pending K {S} h equivalent = go (as_operations h)
     where
       last : (p : ℕ) (x : Obj) (o : Op) → at {Resp = Resp} p [ inv p x o ] ≡ [ inv p x o ]
       last p x o = kept (ℕ_discrete p p)
@@ -850,7 +850,8 @@ linearizable_by_sets {Obj} {Op} {Resp} same P S gives H = (to, from_ours)
   where
     to : LinearizableBySets same P H → Linearizable same (λ x. (S x).seq) H
     to L =
-        let (cs, e) = nothing_pending same (H ++ map reply L.replies) L.sequential L.equivalent in
+        let (cs, e) =
+          order_has_none_pending same (H ++ map reply L.replies) L.sequential L.equivalent in
         record {
           l1 = record {
             replies = L.replies;
