@@ -1,0 +1,663 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Linearizability is local: a history is linearizable exactly when, for each object, its part on that
+-- object is (Herlihy & Wing 1990, Theorem 1). So a system can be verified one object at a time. The
+-- history may have pending invocations, and there may be any number of objects.
+-- The theorem has two hypotheses. That the history is well formed is the paper's, which it makes for
+-- all histories. That the names of the objects can be compared is ours, as in
+-- `Consistency.Linearizability`. The classical library has the theorem for any set of names.
+-- The theorem rests on condition L2 as corrected by Sela, Herlihy and Petrank (2021). With L2 as
+-- printed in 1990 it is false.
+--
+-- The proof is not the paper's, which finds a shortest cycle. By Claim 1 of the 2021 paper
+-- (`linearizable_iff_points`), a history is linearizable exactly when it has linearization points. For
+-- the part on one object, the steps of the other objects are left out. For the whole, the steps of all
+-- objects are interleaved in the order of the events of the history, and each linearization point goes
+-- with the event of its object that it follows. No order is extended to a total one, so no axiom is
+-- needed.
+--
+-- Two more theorems are ours. Every beginning of a linearizable history is linearizable, and the
+-- linearizability of a finite or infinite run is local.
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil
+from distributed.Consistency.HistoryParts use split_exec, take_first
+from distributed.Consistency.Linearizability use
+    Call, Event, History, Linearizable, RunLinearizable, Sequential, WellFormed, at, calls_on, inv,
+    keep_if, obj_of, on, res
+from distributed.Consistency.LinearizationPoints use
+    Pointed, Step, Turns, act, acts, acts_append, acts_by, by, by_append, cut_at,
+    linearizable_iff_points, no_inv_inv, of, point, points, points_append, seq_two, step_obj,
+    step_proc, turns_call, turns_done, turns_open, turns_waiting
+from distributed.Transition.Simulation use observe
+from distributed.Transition.Temporal use Seq, items, items_observe_seq, observe_seq
+from native.Decide use ℕ_discrete
+from native.List use length, take
+from std.HLevel use Discrete
+from std.List use List, [], filter_map, ◌++◌, ◌∷◌
+from std.Logic use Lift, ◌↔◌
+from std.Option use Option, Option-elim, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+keep_yes {ℓ κ} :
+    {P : Type κ} {A : Type ℓ} (d : Dec P) (a : A) (l : List A) → P → keep_if d a l ≡ a ∷ l
+keep_yes (yes _) a l h = refl
+keep_yes (no f) a l h = absurd (f h)
+
+keep_no {ℓ κ} : {P : Type κ} {A : Type ℓ} (d : Dec P) (a : A) (l : List A) → ¬ P → keep_if d a l ≡ l
+keep_no (yes h) a l f = absurd (f h)
+keep_no (no _) a l f = refl
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
+  -- ---- The part on one object ----
+
+  -- With the steps of the other objects left out, a history with its points becomes its part on `x`
+  -- with its points.
+  acts_of : (x : Obj) (W : List (Step Obj Op Resp)) → acts (of same x W) ≡ on same x (acts W)
+  acts_of x [] = refl
+  acts_of x (act e ∷ W) = go (same (obj_of e) x) (acts_of x W)
+    where
+      go : (d : Dec (obj_of e ≡ x))
+          → acts (of same x W) ≡ on same x (acts W)
+          → acts (keep_if d (act e) (of same x W)) ≡ keep_if d e (on same x (acts W))
+      go (yes _) ih = ap (λ l. e ∷ l) ih
+      go (no _) ih = ih
+  acts_of x (point c ∷ W) = go (same c.obj x) (acts_of x W)
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → acts (of same x W) ≡ on same x (acts W)
+          → acts (keep_if d (point c) (of same x W)) ≡ on same x (acts W)
+      go (yes _) ih = ih
+      go (no _) ih = ih
+
+  -- The part on a process and the part on an object can be taken in either order.
+  by_of : (p : ℕ) (x : Obj) (W : List (Step Obj Op Resp)) → by p (of same x W) ≡ of same x (by p W)
+  by_of p x [] = refl
+  by_of p x (s ∷ W) = go (same (step_obj s) x) refl (ℕ_discrete (step_proc s) p) refl (by_of p x W)
+    where
+      go : (d : Dec (step_obj s ≡ x))
+          → same (step_obj s) x ≡ d
+          → (e : Dec (step_proc s ≡ p)) → ℕ_discrete (step_proc s) p ≡ e
+          → by p (of same x W) ≡ of same x (by p W)
+          → by p (keep_if d s (of same x W)) ≡ of same x (keep_if e s (by p W))
+      go (yes h) ed (yes k) ee ih =
+          keep_yes (ℕ_discrete (step_proc s) p) s _ k
+          ∙ ap (λ l. s ∷ l) ih
+          ∙ sym (keep_yes (same (step_obj s) x) s _ h)
+      go (yes h) ed (no k) ee ih = keep_no (ℕ_discrete (step_proc s) p) s _ k ∙ ih
+      go (no h) ed (yes k) ee ih = ih ∙ sym (keep_no (same (step_obj s) x) s _ h)
+      go (no h) ed (no k) ee ih = ih
+
+  -- A process still takes its turns: each operation is on one object, and is kept or left out whole.
+  turns_of : (x : Obj) {W : List (Step Obj Op Resp)} → Turns W → Turns (of same x W)
+  turns_of x turns_done = turns_done
+  turns_of x (turns_waiting {p} {x = y} {o}) = go (same y x)
+    where
+      go : (d : Dec (y ≡ x)) → Turns {Resp = Resp} (keep_if d (act (inv p y o)) [])
+      go (yes _) = turns_waiting
+      go (no _) = turns_done
+  turns_of x (turns_open {c}) = go (same c.obj x)
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → Turns (keep_if d (act (inv c.proc c.obj c.op)) (keep_if d (point c) []))
+      go (yes _) = turns_open
+      go (no _) = turns_done
+  turns_of x (turns_call {c} {W} h) = go (same c.obj x) (turns_of x h)
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → Turns (of same x W)
+          → Turns (
+              keep_if d
+                (act (inv c.proc c.obj c.op))
+                (keep_if d (point c) (keep_if d (act (res c.proc c.obj c.resp)) (of same x W))))
+      go (yes _) ih = turns_call ih
+      go (no _) ih = ih
+
+  -- The operations on `x` are all kept, and none on another object is.
+  calls_same : (x : Obj) (W : List (Step Obj Op Resp))
+      → calls_on same x (points (of same x W)) ≡ calls_on same x (points W)
+  calls_same x [] = refl
+  calls_same x (act e ∷ W) = go (same (obj_of e) x) (calls_same x W)
+    where
+      go : (d : Dec (obj_of e ≡ x))
+          → calls_on same x (points (of same x W)) ≡ calls_on same x (points W)
+          → calls_on same x (points (keep_if d (act e) (of same x W))) ≡ calls_on same x (points W)
+      go (yes _) ih = ih
+      go (no _) ih = ih
+  calls_same x (point c ∷ W) = go (same c.obj x) (calls_same x W)
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → calls_on same x (points (of same x W)) ≡ calls_on same x (points W)
+          → calls_on same x (points (keep_if d (point c) (of same x W)))
+            ≡ keep_if (same c.obj x) ((c.proc, c.op), c.resp) (calls_on same x (points W))
+      go (yes h) ih =
+          keep_yes (same c.obj x) _ _ h
+          ∙ ap (λ l. ((c.proc, c.op), c.resp) ∷ l) ih
+          ∙ sym (keep_yes (same c.obj x) _ _ h)
+      go (no h) ih = ih ∙ sym (keep_no (same c.obj x) _ _ h)
+
+  calls_other : (x y : Obj) (W : List (Step Obj Op Resp))
+      → ¬ (x ≡ y)
+      → calls_on same y (points (of same x W)) ≡ []
+  calls_other x y [] n = refl
+  calls_other x y (act e ∷ W) n = go (same (obj_of e) x) (calls_other x y W n)
+    where
+      go : (d : Dec (obj_of e ≡ x))
+          → calls_on same y (points (of same x W)) ≡ []
+          → calls_on same y (points (keep_if d (act e) (of same x W))) ≡ []
+      go (yes _) ih = ih
+      go (no _) ih = ih
+  calls_other x y (point c ∷ W) n = go (same c.obj x) (calls_other x y W n)
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → calls_on same y (points (of same x W)) ≡ []
+          → calls_on same y (points (keep_if d (point c) (of same x W))) ≡ []
+      go (yes h) ih = keep_no (same c.obj y) _ _ (λ k. n (sym h ∙ k)) ∙ ih
+      go (no _) ih = ih
+
+  pointed_on_each : {specs : Obj → SeqSpec (ℕ × Op) Resp} {H : History Obj Op Resp}
+      → Pointed same specs H
+      → (x : Obj) → Pointed same specs (on same x H)
+  pointed_on_each {specs} {H} P x = record {
+    steps = of same x P.steps;
+    of_history = acts_of x P.steps ∙ ap (on same x) P.of_history;
+    turns = λ p. subst Turns (sym (by_of p x P.steps)) (turns_of x (P.turns p));
+    legal = λ y. go y (same x y);
+  }
+    where
+      go : (y : Obj)
+          → Dec (x ≡ y)
+          → (s : (specs y).State) × SeqExec
+              (specs y)
+              (specs y).init
+              (calls_on same y (points (of same x P.steps)))
+              s
+      go y (yes e) =
+          let r = P.legal y in
+          (r.0,
+            subst (λ l. SeqExec (specs y) (specs y).init l r.0)
+              (sym (
+                subst
+                  (λ z.
+                    calls_on same z (points (of same x P.steps)) ≡ calls_on same z (points P.steps))
+                  e (calls_same x P.steps)))
+              r.1)
+      go y (no n) = ((specs y).init,
+          subst (λ l. SeqExec (specs y) (specs y).init l (specs y).init)
+            (sym (calls_other x y P.steps n)) seq_nil)
+
+  -- ---- The objects interleaved ----
+
+  -- Every step is on `x`.
+  abbrev Only : Obj → List (Step Obj Op Resp) → Type ℓ
+  Only x [] = Unit
+  Only x (s ∷ W) = (step_obj s ≡ x) × Only x W
+
+  only_of : (x : Obj) (W : List (Step Obj Op Resp)) → Only x (of same x W)
+  only_of x [] = tt
+  only_of x (s ∷ W) = go (same (step_obj s) x) (only_of x W)
+    where
+      go : (d : Dec (step_obj s ≡ x)) → Only x (of same x W) → Only x (keep_if d s (of same x W))
+      go (yes h) ih = (h, ih)
+      go (no _) ih = ih
+
+  -- A process invokes an operation before the point of it.
+  no_point_first : {c : Call Obj Op Resp} {W : List (Step Obj Op Resp)} → Turns (point c ∷ W) → ⊥
+  no_point_first h = elim h [ ]
+
+  -- No point stands before the first event.
+  abbrev Settled : List (Step Obj Op Resp) → Type ℓ
+  Settled [] = Unit
+  Settled (act _ ∷ _) = Unit
+  Settled (point _ ∷ _) = Lift ⊥
+
+  settled : (W : List (Step Obj Op Resp)) → ((p : ℕ) → Turns (by p W)) → Settled W
+  settled [] h = tt
+  settled (act e ∷ W) h = tt
+  settled (point c ∷ W) h = absurd (no_point_first
+        (subst Turns (keep_yes (ℕ_discrete c.proc c.proc) (point c) _ refl) (h c.proc)))
+
+  -- The points before the first event (`head`), and the rest.
+  record Led (x : Obj) (W : List (Step Obj Op Resp)) : Type ℓ where
+    head : List (Step Obj Op Resp)
+    rest : List (Step Obj Op Resp)
+    split : W ≡ head ++ rest
+    no_event : acts head ≡ []
+    head_only : Only x head
+    rest_only : Only x rest
+    rest_settled : Settled rest
+
+  led : (x : Obj) (W : List (Step Obj Op Resp)) → Only x W → Led x W
+  led x [] h = record {
+    head = [];
+    rest = [];
+    split = refl;
+    no_event = refl;
+    head_only = tt;
+    rest_only = tt;
+    rest_settled = tt;
+  }
+  led x (act e ∷ W) h = record {
+    head = [];
+    rest = act e ∷ W;
+    split = refl;
+    no_event = refl;
+    head_only = tt;
+    rest_only = h;
+    rest_settled = tt;
+  }
+  led x (point c ∷ W) h =
+      let r = led x W h.1 in
+      record {
+        head = point c ∷ r.head;
+        rest = r.rest;
+        split = ap (λ l. point c ∷ l) r.split;
+        no_event = r.no_event;
+        head_only = (h.0, r.head_only);
+        rest_only = r.rest_only;
+        rest_settled = r.rest_settled;
+      }
+
+  of_append :
+      (x : Obj) (V W : List (Step Obj Op Resp)) → of same x (V ++ W) ≡ of same x V ++ of same x W
+  of_append x [] W = refl
+  of_append x (s ∷ V) W = go (same (step_obj s) x) (of_append x V W)
+    where
+      go : (d : Dec (step_obj s ≡ x))
+          → of same x (V ++ W) ≡ of same x V ++ of same x W
+          → keep_if d s (of same x (V ++ W)) ≡ keep_if d s (of same x V) ++ of same x W
+      go (yes _) ih = ap (λ l. s ∷ l) ih
+      go (no _) ih = ih
+
+  of_only : (x : Obj) (W : List (Step Obj Op Resp)) → Only x W → of same x W ≡ W
+  of_only x [] h = refl
+  of_only x (s ∷ W) h = keep_yes (same (step_obj s) x) s _ h.0 ∙ ap (λ l. s ∷ l) (of_only x W h.1)
+
+  of_none : (x y : Obj) (W : List (Step Obj Op Resp)) → Only x W → ¬ (x ≡ y) → of same y W ≡ []
+  of_none x y [] h n = refl
+  of_none x y (s ∷ W) h n =
+      keep_no (same (step_obj s) y) s _ (λ k. n (sym h.0 ∙ k)) ∙ of_none x y W h.1 n
+
+  -- One list of steps for each object `x`. It begins with an event, and its events are those of `H`
+  -- on `x`.
+  record Parts (H : History Obj Op Resp) : Type ℓ where
+    part : Obj → List (Step Obj Op Resp)
+    begins : (x : Obj) → Settled (part x)
+    only : (x : Obj) → Only x (part x)
+    of_H : (x : Obj) → acts (part x) ≡ on same x H
+
+  -- `new` for the object `x`, and `old` for the others.
+  abbrev put :
+      {x y : Obj} → Dec (x ≡ y) → (new old : List (Step Obj Op Resp)) → List (Step Obj Op Resp)
+  put (yes _) new old = new
+  put (no _) new old = old
+
+  -- The lists of all objects as one list, with the events in the order of `H`.
+  Whole : (H : History Obj Op Resp) → Parts H → Type ℓ
+  Whole H F = (W : List (Step Obj Op Resp)) × (acts W ≡ H) × ((x : Obj) → of same x W ≡ F.part x)
+
+  no_steps : (W : List (Step Obj Op Resp)) → Settled W → acts W ≡ [] → [] ≡ W
+  no_steps [] h e = refl
+  no_steps (act a ∷ W) h e = absurd (cc e)
+  no_steps (point c ∷ W) h e = absurd (Lift.lower h)
+
+  first_event : (W : List (Step Obj Op Resp)) {e : Event Obj Op Resp} {H : History Obj Op Resp}
+      → Settled W
+      → acts W ≡ e ∷ H
+      → (V : List (Step Obj Op Resp)) × (W ≡ act e ∷ V) × (acts V ≡ H)
+  first_event [] h eq = absurd (cc eq)
+  first_event (act a ∷ W) h eq = (W, cc eq, cc eq)
+  first_event (point c ∷ W) h eq = absurd (Lift.lower h)
+
+  -- First comes the next event of `H`, with the points that follow it in the list of its object.
+  join_event : (e : Event Obj Op Resp) (H : History Obj Op Resp) (F : Parts (e ∷ H))
+      → ((F' : Parts H) → Whole H F')
+      → Whole (e ∷ H) F
+  unfolding Whole
+  join_event e H F rec = (act e ∷ (l.head ++ w.0),
+      ap (λ z. e ∷ z) (acts_append l.head w.0 ∙ ap (λ z. z ++ acts w.0) l.no_event ∙ w.1),
+      λ y. go y (same x y) refl)
+    where
+      x : Obj
+      x = obj_of e
+
+      f : (V : List (Step Obj Op Resp)) × (F.part x ≡ act e ∷ V) × (acts V ≡ on same x H)
+      f =
+          first_event (F.part x) (F.begins x)
+            (F.of_H x ∙ keep_yes (same (obj_of e) x) e (on same x H) refl)
+
+      l : Led x f.0
+      l = led x f.0 (subst (Only x) f.1 (F.only x)).1
+
+      next : Obj → List (Step Obj Op Resp)
+      next y = put (same x y) l.rest (F.part y)
+
+      F' : Parts H
+      F' = record {
+        part = next;
+        begins = λ y. b y (same x y);
+        only = λ y. o y (same x y);
+        of_H = λ y. a y (same x y);
+      }
+        where
+          b : (y : Obj) (d : Dec (x ≡ y)) → Settled (put d l.rest (F.part y))
+          b y (yes _) = l.rest_settled
+          b y (no _) = F.begins y
+
+          o : (y : Obj) (d : Dec (x ≡ y)) → Only y (put d l.rest (F.part y))
+          o y (yes h) = subst (λ z. Only z l.rest) h l.rest_only
+          o y (no _) = F.only y
+
+          a : (y : Obj) (d : Dec (x ≡ y)) → acts (put d l.rest (F.part y)) ≡ on same y H
+          a y (yes h) =
+              subst (λ z. acts l.rest ≡ on same z H) h
+                (sym (
+                    ap acts l.split
+                    ∙ acts_append l.head l.rest
+                    ∙ ap (λ z. z ++ acts l.rest) l.no_event)
+                  ∙ f.2)
+          a y (no n) = F.of_H y ∙ keep_no (same (obj_of e) y) e (on same y H) n
+
+      w : Whole H F'
+      w = rec F'
+
+      go : (y : Obj) (d : Dec (x ≡ y))
+          → same x y ≡ d
+          → of same y (act e ∷ (l.head ++ w.0)) ≡ F.part y
+      go y (yes h) ed =
+          keep_yes (same (obj_of e) y) (act e) _ h
+          ∙ ap (λ z. act e ∷ z)
+              (of_append y l.head w.0
+                ∙ ap (λ z. z ++ of same y w.0)
+                    (of_only y l.head (subst (λ z. Only z l.head) h l.head_only))
+                ∙ ap (λ z. l.head ++ z) (w.2 y ∙ ap (λ d. put d l.rest (F.part y)) ed)
+                ∙ sym l.split)
+          ∙ sym f.1
+          ∙ ap F.part h
+      go y (no n) ed =
+          keep_no (same (obj_of e) y) (act e) _ n
+          ∙ of_append y l.head w.0
+          ∙ ap (λ z. z ++ of same y w.0) (of_none x y l.head l.head_only n)
+          ∙ w.2 y
+          ∙ ap (λ d. put d l.rest (F.part y)) ed
+
+  join : (H : History Obj Op Resp) (F : Parts H) → Whole H F
+  unfolding Whole
+  join [] F = ([], refl, λ x. no_steps (F.part x) (F.begins x) (F.of_H x))
+  join (e ∷ H) F = join_event e H F λ F'. join H F'
+
+  -- ---- Each process takes its turns in the whole ----
+
+  no_inv_res : {p q : ℕ} {x y : Obj} {o : Op} {r : Resp} {W : List (Step Obj Op Resp)}
+      → Turns (act (inv p x o) ∷ act (res q y r) ∷ W)
+      → ⊥
+  no_inv_res h = elim h [ ]
+
+  no_two_points : {e : Event Obj Op Resp} {c d : Call Obj Op Resp} {W : List (Step Obj Op Resp)}
+      → Turns (act e ∷ point c ∷ point d ∷ W)
+      → ⊥
+  no_two_points h = elim h [ ]
+
+  own_point : {e : Event Obj Op Resp} {c : Call Obj Op Resp} {W : List (Step Obj Op Resp)}
+      → Turns (act e ∷ point c ∷ W)
+      → inv c.proc c.obj c.op ≡ e
+  own_point turns_open = refl
+  own_point (turns_call h) = refl
+
+  own_reply : {e f : Event Obj Op Resp} {c : Call Obj Op Resp} {W : List (Step Obj Op Resp)}
+      → Turns (act e ∷ point c ∷ act f ∷ W)
+      → (res c.proc c.obj c.resp ≡ f) × Turns W
+  own_reply (turns_call h) = (refl, h)
+
+  skip : {y : Obj} (s : Step Obj Op Resp) (W : List (Step Obj Op Resp))
+      → ¬ (step_obj s ≡ y)
+      → Turns (of same y (s ∷ W))
+      → Turns (of same y W)
+  skip {y} s W n = subst Turns (keep_no (same (step_obj s) y) s _ n)
+
+  take_in : {y : Obj} (s : Step Obj Op Resp) (W : List (Step Obj Op Resp))
+      → step_obj s ≡ y
+      → of same y (s ∷ W) ≡ s ∷ of same y W
+  take_in {y} s W e = keep_yes (same (step_obj s) y) s _ e
+
+  -- On each object, the steps take turns.
+  abbrev Each : List (Step Obj Op Resp) → Type ℓ
+  Each V = (x : Obj) → Turns (of same x V)
+
+  point_first : (c : Call Obj Op Resp) (W : List (Step Obj Op Resp)) → Each (point c ∷ W) → ⊥
+  point_first c W h = no_point_first (subst Turns (take_in (point c) W refl) (h c.obj))
+
+  -- The point after an invocation is on the same object.
+  point_there : (e : Event Obj Op Resp) (c : Call Obj Op Resp) (W : List (Step Obj Op Resp))
+      → Each (act e ∷ point c ∷ W)
+      → c.obj ≡ obj_of e
+  point_there e c W h = go (same c.obj (obj_of e))
+    where
+      go : Dec (c.obj ≡ obj_of e) → c.obj ≡ obj_of e
+      go (yes k) = k
+      go (no n) = absurd (no_point_first (
+            subst Turns (take_in (point c) W refl)
+              (skip (act e) (point c ∷ W) (λ k. n (sym k)) (h c.obj))))
+
+  both_in : (e : Event Obj Op Resp) (c : Call Obj Op Resp) (W : List (Step Obj Op Resp))
+      → Each (act e ∷ point c ∷ W)
+      → Turns (act e ∷ point c ∷ of same (obj_of e) W)
+  both_in e c W h =
+      subst Turns
+        (take_in (act e) (point c ∷ W) refl
+          ∙ ap (λ l. act e ∷ l) (take_in (point c) W (point_there e c W h)))
+        (h (obj_of e))
+
+  one_point : (e : Event Obj Op Resp) (c d : Call Obj Op Resp) (W : List (Step Obj Op Resp))
+      → Each (act e ∷ point c ∷ point d ∷ W)
+      → ⊥
+  one_point e c d W h = go (same (obj_of e) d.obj)
+    where
+      go : Dec (obj_of e ≡ d.obj) → ⊥
+      go (yes k) = no_two_points (
+          subst (λ l. Turns (act e ∷ point c ∷ l)) (take_in (point d) W (sym k))
+            (both_in e c (point d ∷ W) h))
+      go (no n) = no_point_first (
+          subst Turns (take_in (point d) W refl) (
+            skip (point c) (point d ∷ W) (λ k. n (sym (point_there e c (point d ∷ W) h) ∙ k))
+              (skip (act e) (point c ∷ point d ∷ W) n (h d.obj))))
+
+  -- After a whole operation, the rest of each object still takes turns.
+  then_rest : (e f : Event Obj Op Resp) (c : Call Obj Op Resp) (W : List (Step Obj Op Resp))
+      → obj_of e ≡ obj_of f
+      → Each (act e ∷ point c ∷ act f ∷ W)
+      → (res c.proc c.obj c.resp ≡ f) × Each W
+  then_rest e f c W k h = (mine.0, λ y. go y (same (obj_of e) y))
+    where
+      mine : (res c.proc c.obj c.resp ≡ f) × Turns (of same (obj_of e) W)
+      mine = own_reply (
+          subst (λ l. Turns (act e ∷ point c ∷ l)) (take_in (act f) W (sym k))
+            (both_in e c (act f ∷ W) h))
+
+      go : (y : Obj) → Dec (obj_of e ≡ y) → Turns (of same y W)
+      go y (yes z) = subst (λ x. Turns (of same x W)) z mine.1
+      go y (no n) =
+          skip (act f) W (λ z. n (k ∙ z))
+            (skip (point c) (act f ∷ W) (λ z. n (sym (point_there e c (act f ∷ W) h) ∙ z))
+              (skip (act e) (point c ∷ act f ∷ W) n (h y)))
+
+  -- Let the steps be those of one process. If its events are sequential, and the steps on each object
+  -- take turns, then all of its steps do.
+  whole : (V : List (Step Obj Op Resp)) → Sequential (acts V) → Each V → Turns V
+  whole [] q h = turns_done
+  whole (point c ∷ V) q h = absurd (point_first c V h)
+  whole (act (res p x r) ∷ V) q h = elim q [ ]
+  whole [ act (inv p x o) ] q h = turns_waiting
+  whole (act (inv p x o) ∷ act (inv p' x' o') ∷ V) q h = absurd (no_inv_inv q)
+  whole (act (inv p x o) ∷ act (res p' x' r) ∷ V) q h = absurd (no_inv_res (
+        subst Turns
+          (take_in (act (inv p x o)) (act (res p' x' r) ∷ V) refl
+            ∙ ap (λ l. act (inv p x o) ∷ l) (take_in (act (res p' x' r)) V (sym (seq_two q).1)))
+          (h x)))
+  whole [ act (inv p x o), point c ] q h =
+      subst (λ e. Turns [ act e, point c ]) (own_point (both_in (inv p x o) c [] h)) turns_open
+  whole (act (inv p x o) ∷ point c ∷ point d ∷ V) q h = absurd (one_point (inv p x o) c d V h)
+  whole (act (inv p x o) ∷ point c ∷ act (inv p' x' o') ∷ V) q h = absurd (no_inv_inv q)
+  whole (act (inv p x o) ∷ point c ∷ act (res p' x' r) ∷ V) q h =
+      let t = then_rest (inv p x o) (res p' x' r) c V (seq_two q).1 h in
+      subst (λ e. Turns (act e ∷ point c ∷ act (res p' x' r) ∷ V))
+        (own_point (both_in (inv p x o) c (act (res p' x' r) ∷ V) h))
+        (subst (λ f. Turns (act (inv c.proc c.obj c.op) ∷ point c ∷ act f ∷ V)) t.0
+          (turns_call (whole V (seq_two q).2 t.1)))
+
+  on_twice : (x : Obj) (H : History Obj Op Resp) → on same x (on same x H) ≡ on same x H
+  on_twice x [] = refl
+  on_twice x (e ∷ H) = go (same (obj_of e) x) (on_twice x H)
+    where
+      go : (d : Dec (obj_of e ≡ x))
+          → on same x (on same x H) ≡ on same x H
+          → on same x (keep_if d e (on same x H)) ≡ keep_if d e (on same x H)
+      go (yes h) ih = keep_yes (same (obj_of e) x) e _ h ∙ ap (λ l. e ∷ l) ih
+      go (no _) ih = ih
+
+  -- If the part of a well-formed history on each object has linearization points, the history has. A
+  -- part may hold steps with a point on another object, so those are left out first.
+  pointed_together : {specs : Obj → SeqSpec (ℕ × Op) Resp} (H : History Obj Op Resp)
+      → WellFormed H
+      → ((x : Obj) → Pointed same specs (on same x H))
+      → Pointed same specs H
+  unfolding Whole
+  pointed_together {specs} H wf P = record {
+    steps = w.0;
+    of_history = w.1;
+    turns = λ p.
+        whole (by p w.0) (subst Sequential (sym (acts_by p w.0 ∙ ap (at p) w.1)) (wf p))
+          λ x. subst Turns (ap (by p) (sym (w.2 x)) ∙ by_of p x w.0) (each_turns x p);
+    legal = λ y.
+        let r = (P y).legal y in
+        (r.0,
+          subst (λ l. SeqExec (specs y) (specs y).init l r.0)
+            (sym (
+              sym (calls_same y w.0)
+              ∙ ap (λ l. calls_on same y (points l)) (w.2 y)
+              ∙ calls_same y (P y).steps))
+            r.1);
+  }
+    where
+      each_turns : (x : Obj) (p : ℕ) → Turns (by p (of same x (P x).steps))
+      each_turns x p = subst Turns (sym (by_of p x (P x).steps)) (turns_of x ((P x).turns p))
+
+      F : Parts H
+      F = record {
+        part = λ x. of same x (P x).steps;
+        begins = λ x. settled (of same x (P x).steps) (each_turns x);
+        only = λ x. only_of x (P x).steps;
+        of_H = λ x. acts_of x (P x).steps ∙ ap (on same x) (P x).of_history ∙ on_twice x H;
+      }
+
+      w : Whole H F
+      w = join H F
+
+-- ---- Theorem 1 ----
+
+-- Theorem 1 of Herlihy and Wing (1990): a well-formed history is linearizable if and only if, for each
+-- object, its part on that object is.
+pub locality {ℓ} :
+    {Obj Op Resp : Type ℓ} (same : Discrete Obj) (specs : Obj → SeqSpec (ℕ × Op) Resp)
+    (H : History Obj Op Resp)
+    → WellFormed H
+    → Linearizable same specs H ↔ ((x : Obj) → Linearizable same specs (on same x H))
+locality same specs H wf =
+    (λ L x. linearizable_iff_points.1 (pointed_on_each same (linearizable_iff_points.0 L) x),
+      λ L.
+        linearizable_iff_points.1 (pointed_together same H wf λ x. linearizable_iff_points.0 (L x)))
+
+-- ---- Beginnings ----
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  turns_prefix : (V U : List (Step Obj Op Resp)) → Turns (V ++ U) → Turns V
+  turns_prefix [] U h = turns_done
+  turns_prefix [ s ] U turns_waiting = turns_waiting
+  turns_prefix [ s ] U turns_open = turns_waiting
+  turns_prefix [ s ] U (turns_call h) = turns_waiting
+  turns_prefix [ s, t ] U turns_open = turns_open
+  turns_prefix [ s, t ] U (turns_call h) = turns_open
+  turns_prefix (s ∷ t ∷ u ∷ V) U (turns_call h) = turns_call (turns_prefix V U h)
+
+  -- The steps up to the last event of `H` are `H` with its points.
+  pointed_prefix :
+      {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp} (H K : History Obj Op Resp)
+      → Pointed same specs (H ++ K)
+      → Pointed same specs H
+  pointed_prefix {same} {specs} H K P = record {
+    steps = c.0;
+    of_history = c.3 ∙ ap (take (length H)) P.of_history ∙ take_first H K;
+    turns = λ p.
+        turns_prefix (by p c.0) (by p c.1)
+          (subst Turns (ap (by p) c.2 ∙ by_append p c.0 c.1) (P.turns p));
+    legal = λ x.
+        let run = P.legal x in
+        let parts = split_exec same x (points c.0) (points c.1) (
+          subst (λ S. SeqExec (specs x) (specs x).init (calls_on same x S) run.0)
+            (ap points c.2 ∙ points_append c.0 c.1) run.1) in
+        (parts.0, parts.1);
+  }
+    where
+      c :
+          (V : List (Step Obj Op Resp)) × (U : List (Step Obj Op Resp)) × (P.steps ≡ V ++ U)
+          × (acts V ≡ take (length H) (acts P.steps))
+      c = cut_at (length H) P.steps
+
+-- Every beginning of a linearizable history is linearizable. The paper does not state this.
+pub linearizable_prefix {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    (H K : History Obj Op Resp)
+    → Linearizable same specs (H ++ K)
+    → Linearizable same specs H
+linearizable_prefix H K L =
+    linearizable_iff_points.1 (pointed_prefix H K (linearizable_iff_points.0 L))
+
+-- ---- Runs ----
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  abbrev pub event_if : {P : Type ℓ} → Dec P → Event Obj Op Resp → Option (Event Obj Op Resp)
+  event_if (yes _) e = some e
+  event_if (no _) e = none
+
+  -- What an observer of the object `x` sees of an event: the event if it is on `x`, and nothing
+  -- otherwise. So for a sequence `α` of events, `observe_seq (event_on same x) α` is its part on `x`,
+  -- where the events on other objects are pauses.
+  abbrev pub event_on : Discrete Obj → Obj → Event Obj Op Resp → Option (Event Obj Op Resp)
+  event_on same x e = event_if (same (obj_of e) x) e
+
+  observe_on : (same : Discrete Obj) (x : Obj) (H : History Obj Op Resp)
+      → observe (event_on same x) H ≡ on same x H
+  unfolding filter_map Option-elim
+  observe_on same x [] = refl
+  observe_on same x (e ∷ H) = go (same (obj_of e) x) (observe_on same x H)
+    where
+      go : (d : Dec (obj_of e ≡ x))
+          → observe (event_on same x) H ≡ on same x H
+          → Option-elim
+              (event_if d e)
+              (observe (event_on same x) H)
+              (λ a. a ∷ observe (event_on same x) H)
+            ≡ keep_if d e (on same x H)
+      go (yes _) ih = ap (λ l. e ∷ l) ih
+      go (no _) ih = ih
+
+  -- A beginning of the part on `x` is the part on `x` of that beginning.
+  items_on : (same : Discrete Obj) (x : Obj) (α : Seq (Event Obj Op Resp)) (n : ℕ)
+      → items (observe_seq (event_on same x) α) n ≡ on same x (items α n)
+  items_on same x α n = items_observe_seq (event_on same x) α n ∙ observe_on same x (items α n)
+
+-- Theorem 1 for a run, finite or infinite, whose every beginning is well formed. The run is
+-- linearizable exactly when its part on each object is, since Theorem 1 holds of each beginning. The
+-- paper has only finite histories, so this theorem is ours.
+pub run_locality {ℓ} :
+    {Obj Op Resp : Type ℓ} (same : Discrete Obj) (specs : Obj → SeqSpec (ℕ × Op) Resp)
+    (α : Seq (Event Obj Op Resp))
+    → ((n : ℕ) → WellFormed (items α n))
+    → RunLinearizable same specs α
+      ↔ ((x : Obj) → RunLinearizable same specs (observe_seq (event_on same x) α))
+run_locality same specs α wf =
+    (λ L x n.
+        subst (Linearizable same specs) (sym (items_on same x α n))
+          ((locality same specs (items α n) (wf n)).0 (L n) x),
+      λ L n.
+        (locality same specs (items α n) (wf n)).1
+          λ x. subst (Linearizable same specs) (items_on same x α n) (L x n))

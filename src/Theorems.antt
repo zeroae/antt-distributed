@@ -31,10 +31,12 @@ from distributed.Consistency.Axiomatic use
 from distributed.Consistency.History use SeqExec, SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
-    Before, Call, History, Legal, Linearizable, SeqConsistent, WellFormed, any_process, at,
-    complete, events, history_on, inv, res
+    Before, Call, Event, History, Legal, Linearizable, RunLinearizable, SeqConsistent, WellFormed,
+    any_process, at, complete, events, history_on, inv, on, res
 use distributed.Consistency.LinearizationPoints
 from distributed.Consistency.LinearizationPoints use Pointed
+use distributed.Consistency.Locality
+from distributed.Consistency.Locality use event_on
 use distributed.Consistency.ReplicaRounds
 use distributed.Consistency.Replicas
 from distributed.Consistency.Replicas use
@@ -834,6 +836,44 @@ pub linearizable_iff_points {ℓ} :
     {H : History Obj Op Resp}
     → Linearizable same specs H ↔ Pointed same specs H
 linearizable_iff_points = LinearizationPoints.linearizable_iff_points
+
+-- Linearizability is local (Herlihy & Wing 1990, Theorem 1): a history is linearizable if and only if,
+-- for each object `x`, its part `on same x H` is. So objects can be verified one at a time, each
+-- against its own specification. The history may have pending invocations, and there may be any number
+-- of objects. That `H` is well formed is the paper's hypothesis, which it makes for all histories.
+-- That the names of the objects can be compared, `same`, is ours. The classical library has the
+-- theorem for any set of names.
+-- The theorem rests on condition L2 of `Linearizable` as Sela, Herlihy & Petrank corrected it (2021).
+-- With L2 as printed in 1990 it is false: they give a history that is not linearizable in that sense,
+-- though its part on each object is.
+pub locality {ℓ} :
+    {Obj Op Resp : Type ℓ} (same : Discrete Obj) (specs : Obj → SeqSpec (ℕ × Op) Resp)
+    (H : History Obj Op Resp)
+    → WellFormed H
+    → Linearizable same specs H ↔ ((x : Obj) → Linearizable same specs (on same x H))
+locality = Locality.locality
+
+-- Every beginning of a linearizable history is linearizable. This theorem is ours, not Herlihy and
+-- Wing's. By it, to ask that each beginning of a finite run is linearizable is to ask no more than
+-- that its whole history is.
+pub linearizable_prefix {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    (H K : History Obj Op Resp)
+    → Linearizable same specs (H ++ K)
+    → Linearizable same specs H
+linearizable_prefix = Locality.linearizable_prefix
+
+-- Linearizability of runs is local too. This theorem is ours, not Herlihy and Wing's, whose histories
+-- are finite. `α` is the sequence of events of a finite or infinite run, with pauses, and each of its
+-- beginnings `items α n` is well formed. The run is linearizable, which says that each beginning is,
+-- exactly when its part on each object is. In the part on `x`, the events on other objects are pauses.
+pub run_locality {ℓ} :
+    {Obj Op Resp : Type ℓ} (same : Discrete Obj) (specs : Obj → SeqSpec (ℕ × Op) Resp)
+    (α : Seq (Event Obj Op Resp))
+    → ((n : ℕ) → WellFormed (items α n))
+    → RunLinearizable same specs α
+      ↔ ((x : Obj) → RunLinearizable same specs (observe_seq (event_on same x) α))
+run_locality = Locality.run_locality
 
 -- A specification of the paper is given by a `SeqSpec`, as far as its histories with nothing pending
 -- go (Herlihy & Wing 1990, section 2.1). There the specification of an object `x` is a prefix-closed

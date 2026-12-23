@@ -124,6 +124,11 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
       go (yes _) ih = ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) ih
       go (no _) ih = ih
 
+  pub acts_append : (V W : List (Step Obj Op Resp)) → acts (V ++ W) ≡ acts V ++ acts W
+  acts_append [] W = refl
+  acts_append (act e ∷ V) W = ap (λ l. e ∷ l) (acts_append V W)
+  acts_append (point c ∷ V) W = acts_append V W
+
   pub points_append : (V W : List (Step Obj Op Resp)) → points (V ++ W) ≡ points V ++ points W
   points_append [] W = refl
   points_append (act e ∷ V) W = points_append V W
@@ -310,8 +315,8 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
       ∙ not_pending same c.op c.resp (acts W ++ added W) refl refl
       ∙ ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) (one_equivalent same h)
 
-  -- The steps up to the first `k` events.
-  cut_at : (k : ℕ) (W : List (Step Obj Op Resp))
+  -- The steps up to the first `k` events, and the rest.
+  pub cut_at : (k : ℕ) (W : List (Step Obj Op Resp))
       → (V : List (Step Obj Op Resp)) × (U : List (Step Obj Op Resp)) × (W ≡ V ++ U)
         × (acts V ≡ take k (acts W))
   cut_at zero W = ([], W, refl, refl)
@@ -458,12 +463,13 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
       go (yes h) ih = (h, ih)
       go (no _) ih = ih
 
-  no_inv_inv : {p q : ℕ} {x y : Obj} {o u : Op} {H : History Obj Op Resp}
+  -- In a sequential history, what follows an invocation is the response that matches it.
+  pub no_inv_inv : {p q : ℕ} {x y : Obj} {o u : Op} {H : History Obj Op Resp}
       → Sequential (inv p x o ∷ inv q y u ∷ H)
       → ⊥
   no_inv_inv h = elim h [ ]
 
-  seq_two : {p q : ℕ} {x y : Obj} {o : Op} {r : Resp} {H : History Obj Op Resp}
+  pub seq_two : {p q : ℕ} {x y : Obj} {o : Op} {r : Resp} {H : History Obj Op Resp}
       → Sequential (inv p x o ∷ res q y r ∷ H)
       → (p ≡ q) × (x ≡ y) × Sequential H
   seq_two (seq_call h) = (refl, refl, h)
