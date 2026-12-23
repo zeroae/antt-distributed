@@ -1,0 +1,311 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The asynchronous network: nodes that run an algorithm, and from each node to each node a queue of
+-- messages. Clients ask the nodes, and the nodes respond. There is no clock: a step of a node reads
+-- the node's own state and nothing else. With it, what it is for a run to be fair, to be available and
+-- to lose nothing. When a run is linearizable is in `Consistency.NetworkHistory`.
+-- After Gilbert & Lynch, "Brewer's Conjecture and the Feasibility of Consistent, Available,
+-- Partition-Tolerant Web Services" (SIGACT News 2002). They name the asynchronous network model and
+-- fair executions, and define neither. For the model they cite Lynch's book "Distributed Algorithms"
+-- (1996), which was not read. The queues that keep their order, the tasks and the turns that a fair
+-- run gives them are from the slides of her course on the book (6.852, lecture 7). That a queue may
+-- lose its first message, as a step of its own, is our addition.
+--
+-- Nodes, requests, the states of a node, messages, tasks and the relations of an algorithm each have a
+-- universe of their own. Requests and responses share one, since the histories of
+-- `Consistency.Linearizability` ask for it.
+from Prim.Native.Nat use ℕ, ◌<◌
+from distributed.Transition.FairExtension use
+    Begins, Countable, Offers, OnlyFrom, extends_fairly, fair_from, lpo_gives_lynch_tuttle_after,
+    pairs, same_member, sums
+from distributed.Transition.LTS use Exec, LTS
+from distributed.Transition.Temporal use ByClass, Fragment, LynchTuttleFair, WeakFair
+from distributed.Transition.Unpaused use LPO, Unpaused
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use Empty, inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the nodes do. `Op` holds the requests of clients, and `Ans` the responses. A request to a node is
+-- what the glossary calls an invocation. The relations may allow several steps, so a node may choose.
+pub record Algorithm {ν υ σ μ τ ρ} (Node : Type ν) (Op Ans : Type υ)
+    : Type (ν ⊔ υ ⊔ ((σ ⊔ μ ⊔ τ ⊔ ρ) + 1)) where
+  -- The states of a node, and the messages.
+  pub Local : Type σ
+  pub Msg : Type μ
+  -- The lines of work of a node, each of which is owed turns of its own.
+  pub Task : Type τ
+  pub tasks : Countable Task
+  -- The states in which a node may start.
+  pub Start : Node → Local → Type ρ
+  -- What a node does when a request arrives; when a message arrives, from the node named; and in a
+  -- step of one of its tasks, in which it may send messages, each to the node named, and may respond.
+  pub Asked : Node → Local → Op → Local → Type ρ
+  pub Gets : Node → Local → Node → Msg → Local → Type ρ
+  pub Does : Node → Task → Local → List (Node × Msg) → Option Ans → Local → Type ρ
+  -- Each node has a start state, and refuses no request and no message.
+  pub starts : (n : Node) → (l : Local) × Start n l
+  pub asked : (n : Node) (l : Local) (q : Op) → (l' : Local) × Asked n l q l'
+  pub gets : (n : Node) (l : Local) (sender : Node) (m : Msg) → (l' : Local) × Gets n l sender m l'
+  -- In each state, each task names a step that it can take now, or shows that it has none. This
+  -- condition is ours: the paper does not state it. With it a finite run goes on as a fair one with no
+  -- axiom. ADR 0002-005 (`docs/adr/0002-005-nodes-name-their-next-step.md`) has the reasons.
+  pub does : (n : Node) (k : Task) (l : Local)
+      → ((out : List (Node × Msg)) × (ans : Option Ans) × (l' : Local) × Does n k l out ans l')
+        ⊎ ((out : List (Node × Msg)) (ans : Option Ans) (l' : Local) → Does n k l out ans l' → ⊥)
+
+-- The actions of the network. `ask n q`: a client sends the request `q` to node `n`. `own n k ans`:
+-- node `n` takes a step of its task `k`, and responds if `ans` has a response. `deliver a b`: the first
+-- message of the queue from `a` to `b` arrives. `lose a b`: it is lost.
+pub data NetworkAct {ν τ υ} (Node : Type ν) (Task : Type τ) (Op Ans : Type υ)
+    : Type (ν ⊔ τ ⊔ υ) where
+  ask : Node → Op → NetworkAct Node Task Op Ans
+  own : Node → Task → Option Ans → NetworkAct Node Task Op Ans
+  deliver : Node → Node → NetworkAct Node Task Op Ans
+  lose : Node → Node → NetworkAct Node Task Op Ans
+
+-- A state of the network. `ρ` is the universe of the relations of the algorithm: the states of a
+-- transition system are in the universe of its steps.
+pub record NetworkState {ν σ μ ρ} (Node : Type ν) (Local : Type σ) (Msg : Type μ)
+    : Type (ν ⊔ σ ⊔ μ ⊔ ρ) where
+  pub local : Node → Local
+  -- Whether the node has a request that it has not answered.
+  pub busy : Node → Bool
+  -- The messages on their way from the first node to the second, the oldest first.
+  pub queue : Node → Node → List Msg
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) where
+  abbrev pub State : Type (ν ⊔ σ ⊔ μ ⊔ ρ)
+  State = NetworkState {ν, σ, μ, ρ} Node alg.Local alg.Msg
+
+  abbrev pub Act : Type (ν ⊔ τ ⊔ υ)
+  Act = NetworkAct Node alg.Task Op Ans
+
+  -- `new` if the two nodes are the same, and `old` if not.
+  abbrev pub if_same {α} : {A : Type α} {n m : Node} → Dec (n ≡ m) → A → A → A
+  if_same (yes _) new old = new
+  if_same (no _) new old = old
+
+  -- `f` with the value `x` at node `n`.
+  abbrev pub put {α} : {A : Type α} → (Node → A) → Node → A → Node → A
+  put f n x m = if_same (same_member listed n m) x (f m)
+
+  -- The messages of `out` that are for `b`, in order.
+  abbrev pub mail : Node → List (Node × alg.Msg) → List alg.Msg
+  mail b [] = []
+  mail b (x ∷ out) = if_same (same_member listed x.0 b) (x.1 ∷ mail b out) (mail b out)
+
+  -- The queues after node `n` sent `out`: each message goes to the end of its queue.
+  abbrev pub send : State → Node → List (Node × alg.Msg) → Node → Node → List alg.Msg
+  send s n out a b = if_same (same_member listed n a) (s.queue a b ++ mail b out) (s.queue a b)
+
+  -- The queues when only `rest` is left in the one from `a` to `b`.
+  abbrev pub drop_first : State → Node → Node → List alg.Msg → Node → Node → List alg.Msg
+  drop_first s a b rest c d =
+      if_same (same_member listed a c) (if_same (same_member listed b d) rest (s.queue c d))
+        (s.queue c d)
+
+  -- A response of node `n` ends its request.
+  abbrev pub close : (Node → Bool) → Node → Option Ans → Node → Bool
+  close busy n none = busy
+  close busy n (some _) = put busy n false
+
+  abbrev pub NetworkStep : State → Act → State → Type (ν ⊔ σ ⊔ μ ⊔ ρ)
+  -- A client waits for the response before it asks the same node again. Without this the history of a
+  -- run would not be well formed, so no algorithm would be linearizable, and a theorem on linearizable
+  -- algorithms would be about nothing.
+  NetworkStep s (ask n q) t =
+      (s.busy n ≡ false)
+      × (l : alg.Local) × alg.Asked n (s.local n) q l
+      × (t ≡ record { local = put s.local n l; busy = put s.busy n true; queue = s.queue })
+  NetworkStep s (own n k ans) t =
+      (out : List (Node × alg.Msg)) × (l : alg.Local) × alg.Does n k (s.local n) out ans l
+      × (t ≡ record { local = put s.local n l; busy = close s.busy n ans; queue = send s n out })
+  -- Messages from one node to another arrive in the order in which they were sent.
+  NetworkStep s (deliver a b) t =
+      (m : alg.Msg) × (rest : List alg.Msg) × (s.queue a b ≡ m ∷ rest)
+      × (l : alg.Local) × alg.Gets b (s.local b) a m l
+      × (t ≡ record { local = put s.local b l; busy = s.busy; queue = drop_first s a b rest })
+  -- Neither node sees the loss of a message.
+  NetworkStep s (lose a b) t =
+      (m : alg.Msg) × (rest : List alg.Msg) × (s.queue a b ≡ m ∷ rest)
+      × (t ≡ record { local = s.local; busy = s.busy; queue = drop_first s a b rest })
+
+  -- Each node is in one of its start states, no request waits, and every queue is empty.
+  abbrev pub NetworkInit : State → Type (ν ⊔ σ ⊔ μ ⊔ ρ)
+  NetworkInit s =
+      (l : Node → alg.Local) × ((n : Node) → alg.Start n (l n))
+      × (s ≡ record { local = l; busy = λ _. false; queue = λ _ _. [] })
+
+  -- The network in which every node runs `alg`.
+  abbrev pub network : LTS {ν ⊔ σ ⊔ μ ⊔ ρ, ν ⊔ τ ⊔ υ}
+  network = record { State = State; Action = Act; Init = NetworkInit; Step = NetworkStep }
+
+  -- ---- What is asked of a run ----
+
+  -- Turns are owed to each task of each node, and to each queue.
+  abbrev pub Class : Type (ν ⊔ τ)
+  Class = (Node × alg.Task) ⊎ (Node × Node)
+
+  -- Whose turn an action is. When the first message of a queue is delivered or lost, the queue has
+  -- had its turn. A request is nobody's turn: nothing is owed to requests, so a run in which no client
+  -- ever asks again may be fair.
+  abbrev pub turn : Act → Option Class
+  turn (ask n q) = none
+  turn (own n k ans) = some (inl (n, k))
+  turn (deliver a b) = some (inr (a, b))
+  turn (lose a b) = some (inr (a, b))
+
+  abbrev pub TurnOf : Class → Act → Type (ν ⊔ τ)
+  TurnOf c a = turn a ≡ some c
+
+  -- "All fair executions (including those in which messages are lost)": the run is weakly fair to each
+  -- task of each node and to each queue. The paper does not define "fair".
+  abbrev pub Fair : Fragment network → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  Fair r = (c : Class) → WeakFair r (ByClass {M = network} (TurnOf c))
+
+  -- A fair run in the form that Lynch & Tuttle print (1989, p. 230): it has no pause before its end,
+  -- and is fair to each task and to each queue by their own definition.
+  abbrev pub PrintedFair : Fragment network → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  PrintedFair r =
+      Unpaused r.act × ((c : Class) → LynchTuttleFair r (ByClass {M = network} (TurnOf c)))
+
+  -- "Every request received by a non-failing node in the system must result in a response": each
+  -- request is later followed by a response of the same node. No node fails here, as in the paper. An
+  -- algorithm is available when this holds of each of its fair runs.
+  abbrev pub Available : Fragment network → Type (ν ⊔ υ ⊔ τ)
+  Available r =
+      (i : ℕ) (n : Node) (q : Op)
+      → r.act i ≡ some (ask n q)
+      → (j : ℕ) × (i < j) × (k : alg.Task) × (ans : Ans) × (r.act j ≡ some (own n k (some ans)))
+
+  -- "Executions in which no messages are lost": no step loses a message. In a fair run every message
+  -- is then delivered (`all_delivered` in `Network.Delivery`).
+  abbrev pub NothingLost : Fragment network → Type (ν ⊔ τ ⊔ υ)
+  NothingLost r = (i : ℕ) (a b : Node) → r.act i ≡ some (lose a b) → ⊥
+
+  -- ---- A finite run goes on fairly ----
+
+  -- The steps in which no request arrives, and a message is lost if `lost` picks its queue, and
+  -- delivered if not.
+  abbrev pub Quiet : (Node → Node → Bool) → State → Act → State → Type (ν ⊔ σ ⊔ μ ⊔ ρ)
+  Quiet lost s (ask n q) t = Empty
+  Quiet lost s (own n k ans) t = NetworkStep s (own n k ans) t
+  Quiet lost s (deliver a b) t = (lost a b ≡ false) × NetworkStep s (deliver a b) t
+  Quiet lost s (lose a b) t = (lost a b ≡ true) × NetworkStep s (lose a b) t
+
+  pub quiet_step :
+      (lost : Node → Node → Bool) (s t : State) (a : Act) → Quiet lost s a t → NetworkStep s a t
+  quiet_step lost s t (ask n q) h = elim h [ ]
+  quiet_step lost s t (own n k ans) h = h
+  quiet_step lost s t (deliver a b) h = h.1
+  quiet_step lost s t (lose a b) h = h.1
+
+  -- In each state, each task and each queue names such a step, or has no step at all.
+  quiet_offers : (lost : Node → Node → Bool) (c : Class) (s : State)
+      → Offers (ByClass {M = network} (TurnOf c)) (Quiet lost) s
+  quiet_offers lost (inl (n, k)) s = elim (alg.does n k (s.local n)) [
+    | inl d ↦
+        let t : State = record {
+          local = put s.local n d.2;
+          busy = close s.busy n d.1;
+          queue = send s n d.0;
+        } in
+        let st : NetworkStep s (own n k d.1) t = (d.0, d.2, d.3, refl) in
+        inl (own n k d.1, t, ((refl, st), st))
+    | inr none_left ↦ inr λ e. never none_left e.0 e.1 e.2.0 e.2.1
+  ]
+    where
+      never :
+          ((out : List (Node × alg.Msg)) (ans : Option Ans) (l : alg.Local)
+            → alg.Does n k (s.local n) out ans l
+            → ⊥)
+          → (a : Act) (t : State) → TurnOf (inl (n, k)) a
+          → NetworkStep s a t
+          → ⊥
+      never none_left (ask m q) t c st = cc c
+      never none_left (own m j ans) t c st =
+          let same_node : m ≡ n = cc c in
+          let same_task : j ≡ k = cc c in
+          none_left st.0 ans st.1 (
+            subst (λ x. alg.Does x k (s.local x) st.0 ans st.1) same_node
+              (subst (λ y. alg.Does m y (s.local m) st.0 ans st.1) same_task st.2))
+      never none_left (deliver a b) t c st = cc c
+      never none_left (lose a b) t c st = cc c
+  quiet_offers lost (inr (a, b)) s = go (s.queue a b) refl
+    where
+      moved : {c d : Node} → TurnOf (inr (a, b)) (deliver c d) → s.queue c d ≡ s.queue a b
+      moved {c} {d} e =
+          let first : c ≡ a = cc e in
+          let second : d ≡ b = cc e in ap (λ x. s.queue x d) first ∙ ap (s.queue a) second
+
+      clash : {m : alg.Msg} {ms : List alg.Msg} → m ∷ ms ≡ [] → ⊥
+      clash e = cc e
+
+      never :
+          s.queue a b ≡ [] → (x : Act) (t : State) → TurnOf (inr (a, b)) x → NetworkStep s x t → ⊥
+      never e (ask n q) t c st = cc c
+      never e (own n k ans) t c st = cc c
+      never e (deliver c d) t o st = clash (sym st.2 ∙ moved o ∙ e)
+      never e (lose c d) t o st = clash (sym st.2 ∙ moved o ∙ e)
+
+      by : (m : alg.Msg) (rest : List alg.Msg)
+          → s.queue a b ≡ m ∷ rest
+          → (x : Bool) → lost a b ≡ x
+          → Offers (ByClass {M = network} (TurnOf (inr (a, b)))) (Quiet lost) s
+      by m rest e true l =
+          let t : State = record {
+            local = s.local;
+            busy = s.busy;
+            queue = drop_first s a b rest;
+          } in
+          let st : NetworkStep s (lose a b) t = (m, rest, e, refl) in
+          inl (lose a b, t, ((refl, st), (l, st)))
+      by m rest e false l =
+          let g = alg.gets b (s.local b) a m in
+          let t : State = record {
+            local = put s.local b g.0;
+            busy = s.busy;
+            queue = drop_first s a b rest;
+          } in
+          let st : NetworkStep s (deliver a b) t = (m, rest, e, g.0, g.1, refl) in
+          inl (deliver a b, t, ((refl, st), (l, st)))
+
+      go : (q : List alg.Msg)
+          → s.queue a b ≡ q
+          → Offers (ByClass {M = network} (TurnOf (inr (a, b)))) (Quiet lost) s
+      go [] e = inr λ en. never e en.0 en.1 en.2.0 en.2.1
+      go (m ∷ rest) e = by m rest e (lost a b) refl
+
+  pub classes : Countable Class
+  classes = sums (pairs listed alg.tasks) (pairs listed listed)
+
+  -- Every finite run goes on as a fair run with no new request, in which from then on exactly the
+  -- messages of the queues that `lost` picks are lost. The run begins with the given execution itself,
+  -- whose last state is at position `e`. So a theorem on fair runs is about something, whatever has
+  -- happened so far and whatever is lost from now on. The paper uses this and does not say it.
+  pub goes_on_fairly :
+      (lost : Node → Node → Bool) {s t : State} {xs : List Act} (ex : Exec network s xs t)
+      → (r : Fragment network) × (e : ℕ) × Begins r ex e × OnlyFrom r e (Quiet lost) × Fair r
+  goes_on_fairly lost ex =
+      let r =
+        extends_fairly {M = network} (λ c. ByClass {M = network} (TurnOf c)) (Quiet lost) classes
+          (quiet_step lost) (quiet_offers lost) ex in
+      (r.0, r.1, r.2, λ n a le e. (r.3 n a le e).0, λ c. (r.4 c).0)
+
+  -- The same with a run that is fair as Lynch & Tuttle print it. It is proved from the limited
+  -- principle of omniscience (`LPO`).
+  pub lpo_goes_on_printed_fairly :
+      LPO
+      → (lost : Node → Node → Bool) {s t : State} {xs : List Act} (ex : Exec network s xs t)
+      → (r : Fragment network) × (e : ℕ) × Begins r ex e × OnlyFrom r e (Quiet lost) × PrintedFair r
+  lpo_goes_on_printed_fairly lpo lost {t} ex =
+      let K = λ (c : Class). ByClass {M = network} (TurnOf c) in
+      let (f, start, only, fair) =
+        fair_from {M = network} K (Quiet lost) classes (quiet_step lost) (quiet_offers lost) t in
+      let (r, e, begins, added, unpaused, fair') =
+        lpo_gives_lynch_tuttle_after {M = network} lpo K (Quiet lost) ex f start
+          (λ n a le on. (only n a le on).0) λ c. (fair c).0 in
+      (r, e, begins, added, (unpaused, fair'))

@@ -14,22 +14,22 @@ from distributed.Network.Channel use InList, here, there
 from std.List use [], ◌++◌, ◌∷◌
 from std.Path use refl, ◌≡◌
 
-abbrev pub write_one : History SingleObj RegOp RegResp
+abbrev pub write_one : History SingleObj (RegOp ℕ) (RegResp ℕ)
 write_one = [ inv 1 reg0 (reg_write 1), res 1 reg0 write_ok ]
 
-abbrev pub read_of : ℕ → History SingleObj RegOp RegResp
+abbrev pub read_of : ℕ → History SingleObj (RegOp ℕ) (RegResp ℕ)
 read_of v = [ inv 2 reg0 reg_read, res 2 reg0 (read_val v) ]
 
-only_write : (n : ℕ) (o : RegOp) → InList (inv n reg0 o) write_one → (n ≡ 1) × (o ≡ reg_write 1)
+only_write : (n : ℕ) (o : RegOp ℕ) → InList (inv n reg0 o) write_one → (n ≡ 1) × (o ≡ reg_write 1)
 only_write n o here = (refl, refl)
 only_write n o (there (there m)) = elim m [ ]
 
-only_read : (v n : ℕ) (o : RegOp) → InList (inv n reg0 o) (read_of v) → (n ≡ 2) × (o ≡ reg_read)
+only_read : (v n : ℕ) (o : RegOp ℕ) → InList (inv n reg0 o) (read_of v) → (n ≡ 2) × (o ≡ reg_read)
 only_read v n o here = (refl, refl)
 only_read v n o (there (there m)) = elim m [ ]
 
 pub bad_cap : (v : ℕ)
-    → Linearizable one_object (λ _. any_process atomic_reg_spec) (write_one ++ read_of v)
+    → Linearizable one_object (λ _. any_process (atomic_reg_spec 0)) (write_one ++ read_of v)
     → v ≡ 0
 bad_cap v L = read_val_inj (
     read_after_write write_one (read_of v) (λ same. absurd (omega same)) only_write (only_read v) L

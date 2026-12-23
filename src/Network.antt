@@ -1,6 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Execution environment: network channel hierarchy, crash-recovery with fencing, and ambiguous RPCs.
+-- Execution environment: network channel hierarchy, networks whose nodes run an algorithm,
+-- crash-recovery with fencing, and ambiguous RPCs.
+pub mod Algorithm
 pub mod Channel
 pub mod Crash
+pub mod Delivery
 pub mod Rpc

@@ -20,7 +20,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Which events a part of a history holds ----
 
-in_keep_if {ℓ κ} : {P : Type κ} {A : Type ℓ} (d : Dec P) {a b : A} {rest : List A}
+pub in_keep_if {ℓ κ} : {P : Type κ} {A : Type ℓ} (d : Dec P) {a b : A} {rest : List A}
     → InList a (keep_if d b rest)
     → InList a (b ∷ rest)
 in_keep_if (yes _) h = h

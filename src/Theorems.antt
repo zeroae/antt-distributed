@@ -37,6 +37,8 @@ use distributed.Consistency.LinearizationPoints
 from distributed.Consistency.LinearizationPoints use Pointed
 use distributed.Consistency.Locality
 from distributed.Consistency.Locality use event_on
+use distributed.Consistency.NetworkHistory
+from distributed.Consistency.NetworkHistory use LinearizableRun
 use distributed.Consistency.ReplicaRounds
 use distributed.Consistency.Replicas
 from distributed.Consistency.Replicas use
@@ -52,18 +54,24 @@ from distributed.Impossibility.Cap use
     RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_val, reg0, reg_read, reg_write
 use distributed.Impossibility.Flooding
 from distributed.Impossibility.Flooding use flood
+from distributed.Impossibility.OneSide use cut_off
 use distributed.Impossibility.PrintedRuns
 from distributed.Impossibility.PrintedRuns use PrintedComputes, PrintedCoordinationFree
 from distributed.Impossibility.Query use
     Infinite, Instance, Language, Monotone, Query, Schema, Total, every_query
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
+use distributed.Network.Algorithm
+from distributed.Network.Algorithm use
+    Algorithm, Available, Fair, NothingLost, PrintedFair, Quiet, ask, lose, network, own
 use distributed.Network.Channel
 from distributed.Network.Channel use
     InList, ListSubset, async_channel, fifo_channel, valid_async_channel
 use distributed.Network.Crash
 from distributed.Network.Crash use
     FencedAct, FencedState, FencedStep, Granted, LastCommit, NoCommit, commit_write, fenced_lts
+use distributed.Network.Delivery
+from distributed.Network.Delivery use Delivers, Queued
 use distributed.Network.Rpc
 from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, ServerEffect
 use distributed.Time.BoundedClock
@@ -115,7 +123,7 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 -- ---- Layer 1: Operational Semantics, Refinement, I/O Automata, Temporal Logic ----
 
@@ -600,7 +608,7 @@ fair_runs_give_lem = DependentChoice.fair_runs_give_lem
 pub fair_runs_give_choice {ℓ} : FairRunsExist {ℓ} → DependentChoice {ℓ}
 fair_runs_give_choice = DependentChoice.fair_runs_give_choice
 
--- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
+-- ---- Layer 2: Network Channels, Networks of Nodes, Crash-Recovery / Fencing, Ambiguous RPCs ----
 
 -- Verdi / Lynch network hierarchy: a forward simulation from FIFO to adversarial async (loss +
 -- duplication + reordering) where both sides observe every action, so every trace of sends,
@@ -667,6 +675,39 @@ pub no_client_commit_oracle {ℓ} : {S Op Resp : Type ℓ} (spec : RpcSpec S Op 
         → (DidCommit eff → classify obs ≡ true) × (¬ DidCommit eff → classify obs ≡ false))
     → ⊥
 no_client_commit_oracle = Rpc.no_client_commit_oracle
+
+-- In the asynchronous network every node runs an algorithm, and from each node to each node there is a
+-- queue of messages, which may lose its first message as a step of its own. Every finite run of an
+-- algorithm goes on as a fair run with no new request, in which from then on exactly the messages of the
+-- queues that `lost` picks are lost (`Quiet`). The run begins with the given execution `ex` itself, whose
+-- last state is at position `e` (`Begins`). Fair is weakly fair to each task of each node and to each
+-- queue (`Fair`). The nodes are any countable set. In each state, each task names a step that it can take
+-- or shows that it has none (`does` in `Algorithm`): that condition is ours. What it is for such a run to
+-- be available and to be linearizable is stated in layer 6, by the CAP theorems: `available_is` and
+-- `linearizable_run_is`.
+pub goes_on_fairly {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (lost : Node → Node → Bool)
+    {s t : (network listed alg).State} {xs : List (network listed alg).Action}
+    (ex : Exec (network listed alg) s xs t)
+    → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
+      × OnlyFrom r e (Quiet listed alg lost)
+      × Fair listed alg r
+goes_on_fairly = Algorithm.goes_on_fairly
+
+-- In a fair run in which no message is lost (`NothingLost`), every message is delivered: if at position
+-- `n` the queue from `a` to `b` holds `m`, behind the messages of `before` (`Queued`), then `m` is
+-- delivered at that position or later (`Delivers`). So "no messages are lost" in Corollary 1.1 of
+-- Gilbert & Lynch (2002) means what the paper means.
+pub all_delivered {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))
+    → Fair listed alg r
+    → NothingLost listed alg r
+    → (a b : Node) (before : List alg.Msg) (m : alg.Msg) (n : ℕ)
+    → Queued listed alg r a b before m n
+    → (j : ℕ) × (n ≤ j) × Delivers listed alg r a b m j
+all_delivered = Delivery.all_delivered
 
 -- ---- Layer 3: Logical Clocks, Vector Clocks, Bounded Physical Clocks, Leases ----
 
@@ -889,25 +930,40 @@ pub prefix_closed_histories_are_spec {ℓ} :
         → ((s : spec.State) × SeqExec spec spec.init xs s) ↔ P (history_on x xs))
 prefix_closed_histories_are_spec = Linearizability.prefix_closed_histories_are_spec
 
--- A linearizable register returns no invented value: in a linearizable history of registers with
--- initial value `0`, a value that was read is `0`, or some process asked to write it to the same
--- register. That write may be pending. The theorem does not say that it is the last write before the
--- read, nor that it was invoked before the read returned.
-pub linearizable_read_returns_initial_or_written :
-    {Obj : Type 0} {same : Discrete Obj} {H : History Obj RegOp RegResp}
-    → Linearizable same (λ _. any_process atomic_reg_spec) H
-    → {p : ℕ} {x : Obj} {v : ℕ} → InList (res p x (read_val v)) H
-    → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
+-- A linearizable register returns no invented value. The registers hold values of any set, and `v₀` at
+-- first. In a linearizable history of them, a value that was read is `v₀`, or some process asked to
+-- write it to the same register. That write may be pending. The theorem does not say that it is the last
+-- write before the read, nor that it was invoked before the read returned.
+pub linearizable_read_returns_initial_or_written {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)}
+    → Linearizable same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {x : Obj} {v : Value} → InList (res p x (read_val v)) H
+    → (v ≡ v₀) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
 linearizable_read_returns_initial_or_written = Cap.linearizable_read_returns_initial_or_written
 
--- A linearizable register returns no stale value. In `H₁` process `p` asks to write `w` and has a
--- response, and in `H₂`, which comes after it, another process `q` asks to read and has a response.
--- Nobody asks for anything else. Then `q` reads `w`.
-pub read_after_write : {w : ℕ} (H₁ H₂ : History SingleObj RegOp RegResp) {p q : ℕ} {r r' : RegResp}
+-- In a linearizable history of registers in which every request to the register `x` is a read, so that
+-- nobody asks to write to it, every response of `x` is the initial value `v₀`. Other registers in the
+-- history may be written.
+pub read_alone {ℓ} :
+    {Value Obj : Type ℓ} {same : Discrete Obj} {v₀ : Value}
+    {H : History Obj (RegOp Value) (RegResp Value)} {x : Obj}
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n x o) H → o ≡ reg_read)
+    → Linearizable same (λ _. any_process (atomic_reg_spec v₀)) H
+    → {p : ℕ} {r : RegResp Value} → InList (res p x r) H
+    → r ≡ read_val v₀
+read_alone = Cap.read_alone
+
+-- A linearizable register returns no stale value, whatever it held at first. In `H₁` process `p` asks to
+-- write `w` and has a response, and in `H₂`, which comes after it, another process `q` asks to read and
+-- has a response. Nobody asks for anything else. Then `q` reads `w`.
+pub read_after_write {ℓ} :
+    {Value : Type ℓ} {v₀ w : Value} (H₁ H₂ : History SingleObj (RegOp Value) (RegResp Value))
+    {p q : ℕ} {r r' : RegResp Value}
     → ¬ (p ≡ q)
-    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
-    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
-    → Linearizable one_object (λ _. any_process atomic_reg_spec) (H₁ ++ H₂)
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
+    → ((n : ℕ) (o : RegOp Value) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
+    → Linearizable one_object (λ _. any_process (atomic_reg_spec v₀)) (H₁ ++ H₂)
     → InList (res p reg0 r') H₁
     → InList (res q reg0 r) H₂
     → r ≡ read_val w
@@ -1196,6 +1252,132 @@ pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
 rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- ---- Layer 6: Impossibility and Separation Results ----
+
+-- The CAP theorem of Gilbert & Lynch (SIGACT News 2002) is about an algorithm that every node of the
+-- asynchronous network runs. The network may lose messages. The next two entries state the two
+-- properties that the paper asks of an algorithm. A run is available when each request `q` to a node `n`
+-- is later followed by a response of `n`. An algorithm is available when each of its fair runs is.
+pub available_is {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))
+    → Available listed alg r ≡ (
+        (i : ℕ) (n : Node) (q : Op)
+        → r.act i ≡ some (ask n q)
+        → (j : ℕ) × (i < j) × (k : alg.Task) × (ans : Ans) × (r.act j ≡ some (own n k (some ans))))
+available_is listed alg r = refl
+
+-- A run is linearizable, which the paper calls atomic, when what its clients see is: the requests as
+-- invocations and the responses as responses (`NetworkHistory.seen`), in every finite beginning of the
+-- run. The network is one object, with the specification `spec`, and the place of a node in the list
+-- of nodes names its process.
+pub linearizable_run_is {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (spec : SeqSpec Op Ans)
+    (r : Fragment (network listed alg))
+    → LinearizableRun listed alg spec r ≡ (
+        (n : ℕ)
+        → Linearizable one_object
+            (λ _. any_process spec)
+            (items (observe_seq (NetworkHistory.seen listed alg) r.act) n))
+linearizable_run_is listed alg spec r = refl
+
+-- The finite theorem under the CAP theorem, for any split of the nodes in two sides with a node on each,
+-- `p` and `q`. The register holds values of any set, among them the two different `v₀`, its initial
+-- value, and `v₁`. The first premise after `side q ≡ false`: each side answers while it is cut off from
+-- the other. That is, a request that arrives after any finite execution has a response of the same node
+-- in some continuation in which exactly the messages between the sides are lost, and no other request
+-- arrives (`cut_off`). The second: every finite execution in which no message is lost has a linearizable
+-- history. Both cannot hold. No fairness is in it.
+pub cap_finite {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) (side : Node → Bool)
+      {p q : Node}
+    → side p ≡ true
+    → side q ≡ false
+    → ((s t u : (network listed alg).State) (xs : List (network listed alg).Action) (n : Node)
+          (o : RegOp Value)
+        → (network listed alg).Init s
+        → Exec (network listed alg) s xs t
+        → (network listed alg).Step t (ask n o) u
+        → (v : (network listed alg).State) × (ys : List (network listed alg).Action) × Exec
+            (cut_off listed alg side)
+            u ys v
+          × (k : alg.Task) × (r : RegResp Value) × InList (own n k (some r)) ys)
+    → ((s t : (network listed alg).State) (xs : List (network listed alg).Action)
+        → (network listed alg).Init s
+        → Exec (network listed alg) s xs t
+        → ((a b : Node) → InList (lose a b) xs → ⊥)
+        → Linearizable one_object
+            (λ _. any_process (atomic_reg_spec v₀))
+            (observe (NetworkHistory.seen listed alg) xs))
+    → ⊥
+cap_finite = Cap.cap_finite
+
+-- Corollary 1.1 of Gilbert & Lynch (2002): no algorithm for a read/write register is available in all
+-- fair runs, and linearizable in the fair runs in which no message is lost (`NothingLost`). A fair run is
+-- weakly fair to each task of each node and to each queue, and a queue has its turn when it delivers or
+-- loses its first message (`Fair`). So fair runs may lose any messages. `v₀` is the initial value. Asked
+-- are only a countable set of nodes, two different nodes and two different values, and the paper says
+-- the last two in its proof. One condition in `Algorithm` is ours: in each state each task names a step
+-- that it can take, or shows that it has none (`does`). As in the paper, no partition is in the
+-- statement. The proof picks two sides and loses the messages that cross.
+pub cap_corollary_1_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value))
+    → ((r : Run (network listed alg)) → Fair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → Fair listed alg r.0
+        → NothingLost listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+cap_corollary_1_1 = Cap.cap_corollary_1_1
+
+-- Theorem 1 of Gilbert & Lynch (2002), the CAP theorem: no algorithm for a read/write register is
+-- available and linearizable in all fair runs, those in which messages are lost included. It follows
+-- from the corollary, and asks for the same.
+pub cap_theorem_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value))
+    → ((r : Run (network listed alg)) → Fair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → Fair listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+cap_theorem_1 = Cap.cap_theorem_1
+
+-- Corollary 1.1 and Theorem 1 over the runs of Lynch & Tuttle (1989), which have no pause before their
+-- end and are fair as they print it (p. 230) to each task and to each queue (`PrintedFair`). They are
+-- proved from the limited principle of omniscience (`LPO`), an assumption that the paper does not have.
+-- The classical library has both without it (`cap_corollary_1_1`, `cap_theorem_1`).
+pub lpo_gives_cap_corollary_1_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) → LPO
+    → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → PrintedFair listed alg r.0
+        → NothingLost listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+lpo_gives_cap_corollary_1_1 = Cap.lpo_gives_cap_corollary_1_1
+
+pub lpo_gives_cap_theorem_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) → LPO
+    → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → PrintedFair listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+lpo_gives_cap_theorem_1 = Cap.lpo_gives_cap_theorem_1
 
 -- Absence in a lagging secondary index never certifies absence in primary storage.
 pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)

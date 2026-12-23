@@ -196,6 +196,19 @@ pub linearizable_implies_sc {ℓ} :
     → SeqConsistent same specs H
 linearizable_implies_sc L = L.l1
 
+-- ---- One object ----
+
+-- The name of the one object, where there is only one, such as one register.
+pub data SingleObj {ℓ} : Type ℓ where
+  reg0 : SingleObj
+
+abbrev pub all_reg0 {ℓ} : (x y : SingleObj {ℓ}) → x ≡ y
+all_reg0 reg0 reg0 = refl
+
+-- The comparison of names that the definitions ask for. There is one name, so it is always equal.
+abbrev pub one_object {ℓ} : Discrete (SingleObj {ℓ})
+one_object x y = yes (all_reg0 x y)
+
 -- ---- Runs ----
 
 -- A linearizable run: the events that a finite or infinite run shows, with pauses between them, are

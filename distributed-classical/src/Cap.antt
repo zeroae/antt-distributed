@@ -1,0 +1,47 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The CAP theorem over the runs of Lynch & Tuttle (1989), which have no pause before their end and are
+-- fair as they print it (p. 230). The main library has it from the limited principle of omniscience,
+-- which excluded middle gives.
+-- After Gilbert & Lynch (SIGACT News 2002), Theorem 1 and Corollary 1.1. As in the main library, one
+-- condition on an algorithm is not in the paper: in each state each task of a node names a step that it
+-- can take, or shows that it has none.
+from distributed.Consistency.NetworkHistory use LinearizableRun
+use distributed.Impossibility.Cap
+from distributed.Impossibility.Cap use RegOp, RegResp, atomic_reg_spec
+from distributed.Network.Algorithm use Algorithm, Available, NothingLost, PrintedFair, network
+from distributed.Transition.FairExtension use Countable
+from distributed.Transition.Temporal use Run
+from distributed_classical.Omniscience use lem_gives_lpo
+from std.Logic use ◌≢◌
+
+-- Corollary 1.1: no algorithm for a register is available in all fair runs, and linearizable in those
+-- in which no message is lost.
+pub cap_corollary_1_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value))
+    → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → PrintedFair listed alg r.0
+        → NothingLost listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+cap_corollary_1_1 listed two_values two_nodes alg =
+    Cap.lpo_gives_cap_corollary_1_1 listed two_values two_nodes alg lem_gives_lpo
+
+-- Theorem 1: no algorithm for a register is available and linearizable in all fair runs, those in
+-- which messages are lost included.
+pub cap_theorem_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value))
+    → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → PrintedFair listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+cap_theorem_1 listed two_values two_nodes alg =
+    Cap.lpo_gives_cap_theorem_1 listed two_values two_nodes alg lem_gives_lpo

@@ -34,23 +34,23 @@ same_register x y = no differ
 same_register y x = no λ e. differ (sym e)
 
 -- Each object has its own specification. Here both are registers that start at 0.
-abbrev pub specs : Register → SeqSpec (ℕ × RegOp) RegResp
-specs x = any_process atomic_reg_spec
-specs y = any_process atomic_reg_spec
+abbrev pub specs : Register → SeqSpec (ℕ × RegOp ℕ) (RegResp ℕ)
+specs x = any_process (atomic_reg_spec 0)
+specs y = any_process (atomic_reg_spec 0)
 
 -- Process 1 invokes a write of `1` to `x` and has no response. Then process 2 reads `1` from `x` and
 -- `0` from `y`.
-abbrev pub two_registers : History Register RegOp RegResp
+abbrev pub two_registers : History Register (RegOp ℕ) (RegResp ℕ)
 two_registers = [ inv 1 x (reg_write 1), inv 2 x reg_read, res 2 x (read_val 1), inv 2 y reg_read,
     res 2 y (read_val 0) ]
 
-abbrev write_x : Call Register RegOp RegResp
+abbrev write_x : Call Register (RegOp ℕ) (RegResp ℕ)
 write_x = record { proc = 1; obj = x; op = reg_write 1; resp = write_ok }
 
-abbrev read_x : Call Register RegOp RegResp
+abbrev read_x : Call Register (RegOp ℕ) (RegResp ℕ)
 read_x = record { proc = 2; obj = x; op = reg_read; resp = read_val 1 }
 
-abbrev read_y : Call Register RegOp RegResp
+abbrev read_y : Call Register (RegOp ℕ) (RegResp ℕ)
 read_y = record { proc = 2; obj = y; op = reg_read; resp = read_val 0 }
 
 -- The part on `x`. The write has a linearization point though it is pending, and the read has one
@@ -98,7 +98,7 @@ two_registers_well_formed : WellFormed two_registers
 two_registers_well_formed p = go (ℕ_discrete 1 p) (ℕ_discrete 2 p)
   where
     go : (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
-        → Sequential (
+        → Sequential {Op = RegOp ℕ} {Resp = RegResp ℕ} (
             keep_if is_1 (inv 1 x (reg_write 1)) (
               keep_if is_2 (inv 2 x reg_read) (
                 keep_if is_2

@@ -1,0 +1,501 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the proof of the CAP theorem (`Impossibility.Cap`) rests on. The nodes stand on two sides, and
+-- messages between the sides are lost. Then one side cannot tell what the other is or did: it can take
+-- its part of a run again in any network that looks the same to it (`replay`). With it, what clients
+-- see of that part, and how a stretch of a run becomes a finite execution.
+-- After Gilbert & Lynch (SIGACT News 2002), who say that a run is "indistinguishable" to one side from
+-- another. They say it of the whole first run, since no request reaches that side in it. But nodes may
+-- act without a request, so only the part of the other side is taken here.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Consistency.HistoryParts use in_keep_if
+from distributed.Consistency.Linearizability use inv, keep_if, reg0
+from distributed.Consistency.NetworkHistory use seen
+from distributed.Network.Algorithm use
+    Act, Algorithm, NetworkStep, Quiet, State, ask, close, deliver, drop_first, if_same, lose, mail,
+    network, own, put, send
+from distributed.Network.Channel use InList, here, in_append_left, in_snoc_last, there
+from distributed.Transition.FairExtension use Countable, OnlyFrom, name, same_member
+from distributed.Transition.LTS use Exec, LTS, exec_append, exec_snoc, nil, step
+from distributed.Transition.Simulation use observe
+from distributed.Transition.Temporal use Fragment, Seq, StepOrPause, add_item, items
+from native.Decide use ℕ_discrete
+from std.Bool use Bool, Bool-discrete, false, true
+from std.List use List, [], filter_map, ◌++◌, ◌∷◌
+from std.Logic use Empty
+from std.Option use Option, Option-elim, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The two sides ----
+
+-- Whether a message from side `x` to side `y` crosses.
+abbrev pub crosses : Bool → Bool → Bool
+crosses true true = false
+crosses true false = true
+crosses false true = true
+crosses false false = false
+
+within_side : (x y : Bool) → crosses x y ≡ false → x ≡ y
+within_side true true e = refl
+within_side true false e = absurd (cc e)
+within_side false true e = absurd (cc e)
+within_side false false e = refl
+
+between_sides : (x y b : Bool) → crosses x y ≡ true → x ≡ b → y ≡ b → ⊥
+between_sides true true b e = absurd (cc e)
+between_sides true false b e = λ f g. absurd (cc (f, g))
+between_sides false true b e = λ f g. absurd (cc (f, g))
+between_sides false false b e = absurd (cc e)
+
+-- The transitions of `M` that are in `G`, as a system of their own. Only its finite executions are
+-- used, from any state, so no state is named initial.
+abbrev pub only_steps {ℓ κ} :
+    (M : LTS {ℓ, κ}) → (M.State → M.Action → M.State → Type ℓ) → LTS {ℓ, κ}
+only_steps M G = record { State = M.State; Action = M.Action; Init = λ _. Empty; Step = G }
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (side : Node → Bool) where
+  -- The queues between the sides.
+  abbrev pub crossing : Node → Node → Bool
+  crossing a c = crosses (side a) (side c)
+
+  -- The network while its sides are cut off from each other: each message that crosses is lost, and
+  -- no other. No request arrives.
+  abbrev pub cut_off : LTS {ν ⊔ σ ⊔ μ ⊔ ρ, ν ⊔ τ ⊔ υ}
+  cut_off = only_steps (network listed alg) (Quiet listed alg crossing)
+
+  -- ---- What a side sees, and what it does ----
+
+  -- What the nodes of side `b` do in a run.
+  abbrev pub part : Bool → List (Act listed alg) → List (Act listed alg)
+  part b [] = []
+  part b (ask n q ∷ xs) = part b xs
+  part b (own n k ans ∷ xs) = keep_if (Bool-discrete (side n) b) (own n k ans) (part b xs)
+  part b (deliver a c ∷ xs) = keep_if (Bool-discrete (side c) b) (deliver a c) (part b xs)
+  part b (lose a c ∷ xs) = part b xs
+
+  -- Side `b` sees no difference between the two states: its nodes and the queues between them are the
+  -- same.
+  pub record Agree (b : Bool) (s s' : State listed alg) : Type (ν ⊔ σ ⊔ μ) where
+    pub local : (n : Node) → side n ≡ b → s.local n ≡ s'.local n
+    pub queue : (a c : Node) → side a ≡ b → side c ≡ b → s.queue a c ≡ s'.queue a c
+
+  -- What side `b` leaves as it was: the nodes of the other side, and each message they sent.
+  pub record Kept (b : Bool) (s t : State listed alg) : Type (ν ⊔ σ ⊔ μ) where
+    pub local : (n : Node) → (side n ≡ b → ⊥) → t.local n ≡ s.local n
+    pub busy : (n : Node) → (side n ≡ b → ⊥) → t.busy n ≡ s.busy n
+    pub queue : (a c : Node) → (side a ≡ b → ⊥) → t.queue a c ≡ s.queue a c
+
+  pub agree_refl : {b : Bool} {s : State listed alg} → Agree b s s
+  agree_refl = record { local = λ n e. refl; queue = λ a c e f. refl }
+
+  kept_refl : {b : Bool} {s : State listed alg} → Kept b s s
+  kept_refl = record { local = λ n e. refl; busy = λ n e. refl; queue = λ a c e. refl }
+
+  kept_trans : {b : Bool} {s t u : State listed alg} → Kept b s t → Kept b t u → Kept b s u
+  kept_trans h k = record {
+    local = λ n e. k.local n e ∙ h.local n e;
+    busy = λ n e. k.busy n e ∙ h.busy n e;
+    queue = λ a c e. k.queue a c e ∙ h.queue a c e;
+  }
+
+  -- Side `b` can do `ys` in the network from `s'`, and then sees what it sees in `t`.
+  abbrev Again :
+      Bool
+      → State listed alg
+      → List (Act listed alg)
+      → State listed alg
+      → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  Again b s' ys t =
+      (t' : State listed alg) × Exec (network listed alg) s' ys t' × Agree b t t' × Kept b s' t'
+
+  -- `if_same` at a node that is not the given one, and with two old values that agree.
+  pub same_old {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) {x y z : A}
+      → (n ≡ m → ⊥)
+      → y ≡ z
+      → if_same listed alg d x y ≡ z
+  same_old (yes e) f g = absurd (f e)
+  same_old (no _) f g = g
+
+  pub same_both {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) {x y y' : A}
+      → y ≡ y'
+      → if_same listed alg d x y ≡ if_same listed alg d x y'
+  same_both (yes _) g = refl
+  same_both (no _) g = g
+
+  -- One transition of the network that is cut off, taken again by side `b`, or left out if it is the
+  -- other side's.
+  again_own :
+      {b : Bool} {s t s' : State listed alg} (n : Node) (k : alg.Task) (ans : Option Ans)
+      (d : Dec (side n ≡ b))
+      → NetworkStep listed alg s (own n k ans) t
+      → Agree b s s'
+      → Again b s' (keep_if d (own n k ans) []) t
+  again_own {b} {s} {t} {s'} n k ans (yes e) (out, l, h, eq) agree = (t',
+      step (out, l, subst (λ x. alg.Does n k x out ans l) (agree.local n e) h, refl) nil,
+      subst (λ u. Agree b u t') (sym eq)
+        (record {
+          local = λ m f. same_both (same_member listed n m) (agree.local m f);
+          queue = λ a c f g. sent a c (same_member listed n a) (agree.queue a c f g);
+        }),
+      record {
+        local = λ m f. same_old (same_member listed n m) (λ g. f (ap side (sym g) ∙ e)) refl;
+        busy = λ m f. closed ans m λ g. f (ap side (sym g) ∙ e);
+        queue = λ a c f. same_old (same_member listed n a) (λ g. f (ap side (sym g) ∙ e)) refl;
+      })
+    where
+      t' : State listed alg
+      t' = record {
+        local = put listed alg s'.local n l;
+        busy = close listed alg s'.busy n ans;
+        queue = send listed alg s' n out;
+      }
+
+      sent : (a c : Node) (d : Dec (n ≡ a))
+          → s.queue a c ≡ s'.queue a c
+          → if_same listed alg d (s.queue a c ++ mail listed alg c out) (s.queue a c)
+            ≡ if_same listed alg d (s'.queue a c ++ mail listed alg c out) (s'.queue a c)
+      sent a c (yes _) f = ap (λ q. q ++ mail listed alg c out) f
+      sent a c (no _) f = f
+
+      closed :
+          (o : Option Ans) (m : Node) → (n ≡ m → ⊥) → close listed alg s'.busy n o m ≡ s'.busy m
+      closed none m f = refl
+      closed (some _) m f = same_old (same_member listed n m) f refl
+  again_own {b} {s} {t} {s'} n k ans (no e) (out, l, h, eq) agree = (s', nil,
+      subst (λ u. Agree b u s') (sym eq)
+        (record {
+          local =
+              λ m f. same_old (same_member listed n m) (λ g. e (ap side g ∙ f)) (agree.local m f);
+          queue = λ a c f g.
+              same_old (same_member listed n a) (λ x. e (ap side x ∙ f)) (agree.queue a c f g);
+        }),
+      kept_refl)
+
+  again_deliver : {b : Bool} {s t s' : State listed alg} (a c : Node) (d : Dec (side c ≡ b))
+      → side a ≡ side c
+      → NetworkStep listed alg s (deliver a c) t
+      → Agree b s s'
+      → Again b s' (keep_if d (deliver a c) []) t
+  again_deliver {b} {s} {t} {s'} a c (yes e) near (m, rest, q, l, h, eq) agree = (t',
+      step (m, rest, sym (agree.queue a c (near ∙ e) e) ∙ q, l,
+          subst (λ x. alg.Gets c x a m l) (agree.local c e) h, refl)
+        nil,
+      subst (λ u. Agree b u t') (sym eq)
+        (record {
+          local = λ n f. same_both (same_member listed c n) (agree.local n f);
+          queue = λ x y f g.
+              dropped x y (same_member listed a x) (same_member listed c y) (agree.queue x y f g);
+        }),
+      record {
+        local = λ n f. same_old (same_member listed c n) (λ g. f (ap side (sym g) ∙ e)) refl;
+        busy = λ n f. refl;
+        queue =
+            λ x y f. same_old (same_member listed a x) (λ g. f (ap side (sym g) ∙ near ∙ e)) refl;
+      })
+    where
+      t' : State listed alg
+      t' = record {
+        local = put listed alg s'.local c l;
+        busy = s'.busy;
+        queue = drop_first listed alg s' a c rest;
+      }
+
+      dropped : (x y : Node) (d : Dec (a ≡ x)) (d' : Dec (c ≡ y))
+          → s.queue x y ≡ s'.queue x y
+          → if_same listed alg d (if_same listed alg d' rest (s.queue x y)) (s.queue x y)
+            ≡ if_same listed alg d (if_same listed alg d' rest (s'.queue x y)) (s'.queue x y)
+      dropped x y (yes _) (yes _) f = refl
+      dropped x y (yes _) (no _) f = f
+      dropped x y (no _) _ f = f
+  again_deliver {b} {s} {t} {s'} a c (no e) near (m, rest, q, l, h, eq) agree = (s', nil,
+      subst (λ u. Agree b u s') (sym eq)
+        (record {
+          local =
+              λ n f. same_old (same_member listed c n) (λ g. e (ap side g ∙ f)) (agree.local n f);
+          queue = λ x y f g.
+              same_old (same_member listed a x) (λ z. e (sym near ∙ ap side z ∙ f))
+                (agree.queue x y f g);
+        }),
+      kept_refl)
+
+  again_lose : {b : Bool} {s t s' : State listed alg} (a c : Node)
+      → crossing a c ≡ true
+      → NetworkStep listed alg s (lose a c) t
+      → Agree b s s'
+      → Agree b t s'
+  again_lose {b} {s} {t} {s'} a c far (m, rest, q, eq) agree =
+      subst (λ u. Agree b u s') (sym eq)
+        (record {
+          local = agree.local;
+          queue = λ x y f g.
+              dropped x y (same_member listed a x) (same_member listed c y) f g
+                (agree.queue x y f g);
+        })
+    where
+      dropped : (x y : Node) (d : Dec (a ≡ x)) (d' : Dec (c ≡ y))
+          → side x ≡ b
+          → side y ≡ b
+          → s.queue x y ≡ s'.queue x y
+          → if_same listed alg d (if_same listed alg d' rest (s.queue x y)) (s.queue x y)
+            ≡ s'.queue x y
+      dropped x y (yes u) (yes v) f g h =
+          absurd (between_sides (side a) (side c) b far (ap side u ∙ f) (ap side v ∙ g))
+      dropped x y (yes _) (no _) f g h = h
+      dropped x y (no _) _ f g h = h
+
+  glue {α} : {P : Type 0} {A : Type α} (d : Dec P) (x : A) (xs : List A)
+      → keep_if d x [] ++ xs ≡ keep_if d x xs
+  glue (yes _) x xs = refl
+  glue (no _) x xs = refl
+
+  -- One transition taken again, then the rest.
+  then_again : {b : Bool} {t u s' : State listed alg} {ys zs : List (Act listed alg)}
+      → Again b s' ys t
+      → ((s'' : State listed alg) → Agree b t s'' → Again b s'' zs u)
+      → Again b s' (ys ++ zs) u
+  then_again one rest =
+      let r = rest one.0 one.2 in (r.0, exec_append one.1 r.1, r.2, kept_trans one.3 r.3)
+
+  -- One side cannot tell. Given a finite execution of the network while its sides are cut off, the
+  -- nodes of side `b` can do their part of it again, alone, from every state `s'` of the whole
+  -- network that looks the same to them. They end up seeing the same, and the other side is left as it
+  -- was.
+  pub replay : (b : Bool) (xs : List (Act listed alg)) {s t s' : State listed alg}
+      → Exec cut_off s xs t
+      → Agree b s s'
+      → (t' : State listed alg) × Exec (network listed alg) s' (part b xs) t'
+        × Agree b t t'
+        × Kept b s' t'
+  replay b [] {s' = s'} nil agree = (s', nil, agree, kept_refl)
+  replay b (ask n q ∷ xs) (step h rest) agree = elim h [ ]
+  replay b (own n k ans ∷ xs) {t = t} {s' = s'} (step h rest) agree =
+      let d = Bool-discrete (side n) b in
+      subst (λ l. Again b s' l t) (glue d (own n k ans) (part b xs))
+        (then_again (again_own n k ans d h agree) λ s'' a. replay b xs rest a)
+  replay b (deliver a c ∷ xs) {t = t} {s' = s'} (step h rest) agree =
+      let d = Bool-discrete (side c) b in
+      subst (λ l. Again b s' l t) (glue d (deliver a c) (part b xs))
+        (then_again (again_deliver a c d (within_side (side a) (side c) h.0) h.1 agree)
+          λ s'' a. replay b xs rest a)
+  replay b (lose a c ∷ xs) (step h rest) agree = replay b xs rest (again_lose a c h.0 h.1 agree)
+
+-- ---- What the clients see of it ----
+
+mod _ {κ ο} {A : Type κ} {B : Type ο} (f : A → Option B) where
+  -- What is observed of a list is what is observed of its members.
+  pub of_observed :
+      {b : B} (xs : List A) → InList b (observe f xs) → (a : A) × InList a xs × (f a ≡ some b)
+  unfolding filter_map Option-elim
+  of_observed [] m = elim m [ ]
+  of_observed {b} (x ∷ xs) m = go (f x) refl m (of_observed {b = b} xs)
+    where
+      go : (o : Option B)
+          → f x ≡ o
+          → InList b (Option-elim o (filter_map f xs) λ y. y ∷ filter_map f xs)
+          → (InList b (observe f xs) → (a : A) × InList a xs × (f a ≡ some b))
+          → (a : A) × InList a (x ∷ xs) × (f a ≡ some b)
+      go none e m rec = let r = rec m in (r.0, there r.1, r.2)
+      go (some y) e here rec = (x, here, e)
+      go (some y) e (there m) rec = let r = rec m in (r.0, there r.1, r.2)
+
+  pub in_observed :
+      {a : A} {b : B} (xs : List A) → InList a xs → f a ≡ some b → InList b (observe f xs)
+  unfolding filter_map Option-elim
+  in_observed [] m e = elim m [ ]
+  in_observed {a} {b} (x ∷ xs) here e =
+      subst (λ o. InList b (Option-elim o (filter_map f xs) λ y. y ∷ filter_map f xs)) (sym e) here
+  in_observed {b} (x ∷ xs) (there m) e = go (f x) (in_observed {b = b} xs m e)
+    where
+      go : (o : Option B)
+          → InList b (observe f xs)
+          → InList b (Option-elim o (filter_map f xs) λ y. y ∷ filter_map f xs)
+      go none i = i
+      go (some y) i = there i
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (side : Node → Bool) (b : Bool) where
+  -- Neither a request nor a loss.
+  abbrev pub Mild : Act listed alg → Type 0
+  Mild (ask _ _) = ⊥
+  Mild (own _ _ _) = Unit {0}
+  Mild (deliver _ _) = Unit {0}
+  Mild (lose _ _) = ⊥
+
+  head_mild : {x y : Act listed alg} {ys : List (Act listed alg)}
+      → Mild y
+      → (InList x ys → Mild x)
+      → InList x (y ∷ ys)
+      → Mild x
+  head_mild h rec here = h
+  head_mild h rec (there m) = rec m
+
+  -- What a side does has no request and no loss in it.
+  pub part_mild : {x : Act listed alg} (xs : List (Act listed alg))
+      → InList x (part listed alg side b xs)
+      → Mild x
+  part_mild [] m = elim m [ ]
+  part_mild (ask n q ∷ xs) m = part_mild xs m
+  part_mild {x} (own n k ans ∷ xs) m =
+      head_mild {x = x} {y = own n k ans} tt (part_mild {x = x} xs)
+        (in_keep_if (Bool-discrete (side n) b) m)
+  part_mild {x} (deliver a c ∷ xs) m =
+      head_mild {x = x} {y = deliver a c} tt (part_mild {x = x} xs)
+        (in_keep_if (Bool-discrete (side c) b) m)
+  part_mild (lose a c ∷ xs) m = part_mild xs m
+
+  -- It has every step that a task of its nodes takes.
+  pub part_keeps : {n : Node} {k : alg.Task} {ans : Option Ans} (xs : List (Act listed alg))
+      → side n ≡ b
+      → InList (own n k ans) xs
+      → InList (own n k ans) (part listed alg side b xs)
+  part_keeps [] e m = elim m [ ]
+  part_keeps (ask n q ∷ xs) e (there m) = part_keeps xs e m
+  part_keeps (lose a c ∷ xs) e (there m) = part_keeps xs e m
+  part_keeps {n} {k} {ans} (own _ _ _ ∷ xs) e here = go (Bool-discrete (side n) b)
+    where
+      go : (d : Dec (side n ≡ b))
+          → InList (own n k ans) (keep_if d (own n k ans) (part listed alg side b xs))
+      go (yes _) = here
+      go (no f) = absurd (f e)
+  part_keeps {n} {k} {ans} (own n' k' ans' ∷ xs) e (there m) =
+      go (Bool-discrete (side n') b) (part_keeps xs e m)
+    where
+      go : (d : Dec (side n' ≡ b))
+          → InList (own n k ans) (part listed alg side b xs)
+          → InList (own n k ans) (keep_if d (own n' k' ans') (part listed alg side b xs))
+      go (yes _) i = there i
+      go (no _) i = i
+  part_keeps {n} {k} {ans} (deliver a c ∷ xs) e (there m) =
+      go (Bool-discrete (side c) b) (part_keeps xs e m)
+    where
+      go : (d : Dec (side c ≡ b))
+          → InList (own n k ans) (part listed alg side b xs)
+          → InList (own n k ans) (keep_if d (deliver a c) (part listed alg side b xs))
+      go (yes _) i = there i
+      go (no _) i = i
+
+  -- The clients see one request in a request that is followed by what one side does.
+  pub only_request : {n : ℕ} {o : Op} (a : Node) (o' : Op) (xs : List (Act listed alg))
+      → InList (inv n reg0 o) (observe (seen listed alg) (ask a o' ∷ part listed alg side b xs))
+      → (n ≡ name listed a) × (o ≡ o')
+  only_request {n} {o} a o' xs m =
+      let r = of_observed (seen listed alg) (ask a o' ∷ part listed alg side b xs) m in
+      go r.0 r.1 r.2 λ i. part_mild {x = r.0} xs i
+    where
+      later : (x : Act listed alg) → Mild x → seen listed alg x ≡ some (inv n reg0 o) → ⊥
+      later (ask _ _) h e = h
+      later (own _ _ none) h e = absurd (cc e)
+      later (own _ _ (some _)) h e = absurd (cc e)
+      later (deliver _ _) h e = absurd (cc e)
+      later (lose _ _) h e = h
+
+      go : (x : Act listed alg)
+          → InList x (ask a o' ∷ part listed alg side b xs)
+          → seen listed alg x ≡ some (inv n reg0 o)
+          → (InList x (part listed alg side b xs) → Mild x)
+          → (n ≡ name listed a) × (o ≡ o')
+      go x here e rec = (cc e, cc e)
+      go x (there m) e rec = absurd (later x (rec m) e)
+
+-- ---- Positions in a run ----
+
+mod _ {ℓ} {A : Type ℓ} (α : Seq A) where
+  -- The item at an earlier position is among the items so far.
+  pub among : (e i : ℕ) (a : A) → i < e → α i ≡ some a → InList a (items α e)
+  among zero i a l h = absurd (omega l)
+  among (suc e) i a l h = go (ℕ_discrete i e) λ m. among e i a m h
+    where
+      last : (o : Option A) → o ≡ some a → InList a (add_item (items α e) o)
+      last none h = absurd (cc h)
+      last (some b) h =
+          subst (λ c. InList a (items α e ++ [ c ])) {x = a} {y = b} (cc h)
+            (in_snoc_last (items α e) a)
+
+      earlier : (o : Option A) → InList a (items α e) → InList a (add_item (items α e) o)
+      earlier none m = m
+      earlier (some b) m = in_append_left (items α e) [ b ] m
+
+      go : Dec (i ≡ e) → (i < e → InList a (items α e)) → InList a (add_item (items α e) (α e))
+      go (yes f) rec = last (α e) (ap α (sym f) ∙ h)
+      go (no n) rec = earlier (α e) (rec (omega (l, n)))
+
+  no_end : (xs : List A) (a : A) → [] ≡ xs ++ [ a ] → ⊥
+  no_end [] a e = cc e
+  no_end (x ∷ xs) a e = cc e
+
+  -- The last item of a list, and `d` for the empty one.
+  last_of : A → List A → A
+  last_of d [] = d
+  last_of d (x ∷ xs) = last_of x xs
+
+  last_snoc : (d : A) (xs : List A) (a : A) → last_of d (xs ++ [ a ]) ≡ a
+  unfolding last_of
+  last_snoc d [] a = refl
+  last_snoc d (x ∷ xs) a = last_snoc x xs a
+
+  -- Where the last item so far stands: after it there are only pauses.
+  pub last_item : (e : ℕ) (xs : List A) (a : A)
+      → items α e ≡ xs ++ [ a ]
+      → (i : ℕ) × (i < e) × (α i ≡ some a) × ((k : ℕ) → i < k → k < e → α k ≡ none)
+  last_item zero xs a eq = absurd (no_end xs a eq)
+  last_item (suc e) xs a eq = go (α e) refl eq (last_item e xs a)
+    where
+      go : (o : Option A)
+          → α e ≡ o
+          → add_item (items α e) o ≡ xs ++ [ a ]
+          → (items α e ≡ xs ++ [ a ]
+              → (i : ℕ) × (i < e) × (α i ≡ some a) × ((k : ℕ) → i < k → k < e → α k ≡ none))
+          → (i : ℕ) × (i < suc e) × (α i ≡ some a) × ((k : ℕ) → i < k → k < suc e → α k ≡ none)
+      go none h eq rec =
+          let r = rec eq in
+          (r.0, omega r.1, r.2,
+            λ k l m. elim (ℕ_discrete k e) [ yes f ↦ ap α f ∙ h | no n ↦ r.3 k l (omega (m, n)) ])
+      go (some b) h eq rec =
+          let b_is_a : b ≡ a =
+            sym (last_snoc a (items α e) b) ∙ ap (last_of a) eq ∙ last_snoc a xs a in
+          (e, omega, h ∙ ap some b_is_a, λ k l m. absurd (omega (l, m)))
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} (G : M.State → M.Action → M.State → Type ℓ) where
+  -- A stretch of a run, from position `e` on, whose transitions are all in `G`, as a finite execution.
+  -- Each action of the stretch is in it.
+  pub stretch : (r : Fragment M) (e d : ℕ)
+      → OnlyFrom r e G
+      → (ys : List M.Action) × Exec (only_steps M G) (r.state e) ys (r.state (e + d))
+        × ((j : ℕ) (a : M.Action) → e ≤ j → j < e + d → r.act j ≡ some a → InList a ys)
+  stretch r e zero only = ([],
+      subst (λ k. Exec (only_steps M G) (r.state e) [] (r.state k)) {x = e} {y = e + 0} omega nil,
+      λ j a l m h. absurd (omega (l, m)))
+  stretch r e (suc d) only =
+      let ih = stretch r e d only in
+      let g = go (r.act (e + d)) refl (r.next (e + d)) ih.0 ih.1 ih.2 in
+      (g.0,
+        subst (λ k. Exec (only_steps M G) (r.state e) g.0 (r.state k)) {x = suc (e + d)}
+          {y = e + suc d} omega g.1,
+        λ j a l m h. g.2 j a l (omega m) h)
+    where
+      go : (o : Option M.Action)
+          → r.act (e + d) ≡ o
+          → StepOrPause M (r.state (e + d)) o (r.state (suc (e + d)))
+          → (ys : List M.Action) → Exec (only_steps M G) (r.state e) ys (r.state (e + d))
+          → ((j : ℕ) (a : M.Action) → e ≤ j → j < e + d → r.act j ≡ some a → InList a ys)
+          → (ys : List M.Action) × Exec (only_steps M G) (r.state e) ys (r.state (suc (e + d)))
+            × ((j : ℕ) (a : M.Action) → e ≤ j → j < suc (e + d) → r.act j ≡ some a → InList a ys)
+      go none h st ys ex has = (ys, subst (Exec (only_steps M G) (r.state e) ys) st ex,
+          λ j a l m k. elim (ℕ_discrete j (e + d)) [
+            | yes f ↦ absurd (nothing (sym (ap r.act f ∙ h) ∙ k))
+            | no n ↦ has j a l (omega (m, n)) k
+          ])
+        where
+          nothing : {a : M.Action} → none ≡ some a → ⊥
+          nothing e = cc e
+      go (some b) h st ys ex has = (ys ++ [ b ], exec_snoc ex (only (e + d) b omega h),
+          λ j a l m k. elim (ℕ_discrete j (e + d)) [
+            | yes f ↦
+                subst (λ c. InList c (ys ++ [ b ])) (same (sym h ∙ ap r.act (sym f) ∙ k))
+                  (in_snoc_last ys b)
+            | no n ↦ in_append_left ys [ b ] (has j a l (omega (m, n)) k)
+          ])
+        where
+          same : {c d : M.Action} → some c ≡ some d → c ≡ d
+          same e = cc e
