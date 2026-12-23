@@ -113,6 +113,8 @@ AnTT asks only the project that it checks which axioms it accepts, not the libra
 
 The index [`distributed-classical/src/Theorems.antt`](distributed-classical/src/Theorems.antt) gives the exact statement of each theorem and the name of its proof:
 
+- `unpaused_run` — Every run gives an unpaused run, with the same start and the same actions in order. An unpaused run has no pause before its last action, which is the form of run that the papers use. The proof is in `distributed_classical.UnpausedRun`.
+- `lem_gives_lpo` — The limited principle of omniscience: every sequence of marks has a mark somewhere, or has none. Give it to a theorem of `distributed` that assumes the principle (`LPO`). The proof is in `distributed_classical.Omniscience`.
 - `lem_compares` — The elements of any set can be compared: excluded middle decides equality in every set. The proof is in `distributed_classical.Comparable`.
 
 What this library still lacks is under [Not yet](#not-yet).
