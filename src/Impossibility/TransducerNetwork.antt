@@ -1,16 +1,18 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Relational transducers, networks of them, and what it is for a transducer to compute a query, to be
--- coordination-free and to be oblivious, after sections 2.2, 3, 4 and 5.1 of Ameloot, Neven & Van den
--- Bussche (J. ACM 60(2), 2013). Every node of a transducer network runs the same transducer, sends to
--- all its neighbours, and loses no message. This is not the network of the CAP theorem, whose nodes
+-- Relational transducers, transducer networks, and what it is for a transducer to compute a query, to
+-- be coordination-free and to be oblivious, after sections 2.2, 3, 4 and 5.1 of Ameloot, Neven & Van
+-- den Bussche (J. ACM 60(2), 2013). Every node of a transducer network runs the same transducer, sends
+-- to all its neighbours, and loses no message. This is not the network of the CAP theorem, whose nodes
 -- run different code and whose messages can be lost.
 --
--- Two things differ from the paper. Runs may pause, as everywhere in this library, and that changes
--- neither what a transducer computes nor whether it is coordination-free (`Impossibility.PrintedRuns`).
--- And the definitions take `same : Discrete V`, a comparison of the data values, which the paper does
--- not mention: what a node forgets is a difference of two sets of facts, and a message is sent once, so
--- facts have to be compared.
+-- The definitions differ from the paper's in several ways. Runs may pause, as everywhere in this
+-- library, and that changes neither what a transducer computes nor whether it is coordination-free
+-- (`Impossibility.PrintedRuns`). The queries of a transducer are defined everywhere (`Transducer`),
+-- and a network has at least one node (`Network`): the reasons stand there. And the definitions take
+-- `same : Discrete V`, a comparison of the data values, which the paper does not mention: what a node
+-- forgets is a difference of two sets of facts, and a message is sent once, so facts have to be
+-- compared.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use SameElements, difference, without_repeats
 from distributed.Impossibility.Query use
@@ -158,7 +160,7 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
   abbrev pub Oblivious : Type 0
   Oblivious = Ignores Π.output × Ignores Π.insert × Ignores Π.delete × Ignores Π.send
 
-  -- ---- What a network does ----
+  -- ---- What a transducer network does ----
 
   mod _ (N : Network V) where
     -- The system relations of node `x`: `{Id(x)} ∪ {All(y) | y ∈ nodes(N)}` (p. 6).
@@ -187,15 +189,15 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
             cond (N.linked x y)
               (without_repeats (same_fact {D = Π.Msg} same) (Π.send.answer K (Π.send_total K))) [])
 
-    -- A fair run of the network on the inputs `H`, from blank memories and empty buffers. "We consider
-    -- only fair runs" (p. 7).
+    -- A fair run of the transducer network on the inputs `H`, from blank memories and empty buffers.
+    -- "We consider only fair runs" (p. 7).
     abbrev pub FairRun : Inputs → Type 0
     FairRun H =
         (r : Run (transducer_lts N.same_node (act_at H) λ x. blank)) × Fair N.same_node (act_at H)
           (λ x. blank) r.0
 
-    -- Every finite execution of the network goes on as a fair run. Nothing is assumed: the one thing
-    -- that `fair_extension` asks for is a list of the nodes, and a network has it.
+    -- Every finite execution of the transducer network goes on as a fair run. Nothing is assumed: the
+    -- one thing that `fair_extension` asks for is a list of the nodes, and a network has it.
     pub every_finite_execution_goes_on :
         (H : Inputs) {t : (N.Node → Local) × (N.Node → Instance V Π.Msg)}
         {xs : List (N.Node × Instance V Π.Msg)}
@@ -219,15 +221,15 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
     abbrev pub Outputs : {H : Inputs} → FairRun H → Instance V E → Type 0
     Outputs r O = (i : ℕ) × ((j : ℕ) → i ≤ j → SameElements (out_at r j) O)
 
-    -- The network is "consistent if for all database instances I over Υin, on all horizontal partitions
-    -- of I over N, all fair runs of T have the same output" (p. 9).
+    -- The transducer network is "consistent if for all database instances I over Υin, on all horizontal
+    -- partitions of I over N, all fair runs of T have the same output" (p. 9).
     abbrev pub Consistent : Type 0
     Consistent =
         (I : Instance V D)
         → (O : Instance V E) × ((H : Inputs) → Spread I H → (r : FairRun H) → Outputs r O)
 
-    -- The network is said "to compute a query Q […] if T is consistent and T(I) = Q(I) for every
-    -- database instance I over Υin on which Q is defined" (p. 10).
+    -- The transducer network is said "to compute a query Q […] if T is consistent and T(I) = Q(I) for
+    -- every database instance I over Υin on which Q is defined" (p. 10).
     abbrev pub Computes : Query V D E → Type 0
     Computes Q =
         Consistent
@@ -235,12 +237,13 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
             → Spread I H
             → (r : FairRun H) → Outputs r (Q.answer I d))
 
-    -- The network is "coordination-free if for every database instance I over Υin, there exists a
-    -- horizontal partition H of I and a run of T on H in which a quiescence configuration is already
-    -- reached by performing only heartbeat transitions (zero or more)" (p. 15). Before position `i` of
-    -- the run no message is delivered, and from `i` on the output stays the same. The run is fair, as
-    -- all runs in the paper are. If other runs counted, one with heartbeats only would do, since each
-    -- run comes to a constant output (Proposition 4.1), and every transducer would be coordination-free.
+    -- The transducer network is "coordination-free if for every database instance I over Υin, there
+    -- exists a horizontal partition H of I and a run of T on H in which a quiescence configuration is
+    -- already reached by performing only heartbeat transitions (zero or more)" (p. 15). Before
+    -- position `i` of the run no message is delivered, and from `i` on the output stays the same. The
+    -- run is fair, as all runs in the paper are. If other runs counted, one with heartbeats only would
+    -- do, since each run comes to a constant output (Proposition 4.1), and every transducer would be
+    -- coordination-free.
     abbrev pub HeartbeatsSuffice : Type 0
     HeartbeatsSuffice =
         (I : Instance V D)
@@ -253,8 +256,8 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
 
   -- ---- On every network ----
 
-  -- The transducer computes the query on every network, every spread and every fair run. It is
-  -- "network-independent if for all networks N, the transducer networks ⟨N, Υ, Π⟩ are consistent and
+  -- The transducer computes the query on every transducer network, every spread and every fair run. It
+  -- is "network-independent if for all networks N, the transducer networks ⟨N, Υ, Π⟩ are consistent and
   -- compute the same query Q. We say that Q is the query distributedly computed by Π" (pp. 11-12).
   abbrev pub DistributedlyComputes : Query V D E → Type 1
   DistributedlyComputes Q = (N : Network V) → Computes N Q

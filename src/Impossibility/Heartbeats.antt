@@ -3,10 +3,10 @@
 -- What a node of a transducer network outputs by heartbeats alone, that is before it gets any message.
 -- These are the steps behind Theorem 5.8 of Ameloot, Neven & Van den Bussche (J. ACM 60(2), 2013),
 -- which is in `Impossibility.Calm`. Such a node goes through states that depend only on its own input
--- and on the names it can read (`beats`). On a network with a second node, all that it outputs is in the
--- answer on every larger input, since the rest of that input may be at the other node
--- (`heartbeats_sound`). A node that is alone in its network only ever has heartbeats, and an
--- oblivious node cannot tell whether it is alone (`beats_ignore`).
+-- and on the names it can read (`beats`). On a transducer network with a second node, all that it
+-- outputs is in the answer on every larger input, since the rest of that input may be at the other
+-- node (`heartbeats_sound`). A node that is alone in its transducer network only ever has heartbeats,
+-- and an oblivious node cannot tell whether it is alone (`beats_ignore`).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use
     SameElements, append_same, difference_same, in_flat_map, in_flat_map_inv, same_elements_refl,
@@ -45,14 +45,14 @@ pause_or_step {M} r n = go (r.act n) refl (r.next n)
     go none e h = inl (e, h)
     go (some a) e h = inr (a, e, h)
 
+last_or_before : (j n : ℕ) → j ≤ n → (j ≡ n) ⊎ (j < n)
+last_or_before j n le = grind
+
 -- An action before position `n` is among the items before it.
 in_items : {A : Type 0} (α : Seq A) (n j : ℕ) {a : A} → j < n → α j ≡ some a → InList a (items α n)
 in_items α zero j lt e = absurd omega
 in_items {A} α (suc n) j {a} lt e = go (last_or_before j n (omega lt)) λ l. in_items α n j l e
   where
-    last_or_before : (j n : ℕ) → j ≤ n → (j ≡ n) ⊎ (j < n)
-    last_or_before j n le = grind
-
     still : (xs : List A) (o : Option A) → InList a xs → InList a (add_item xs o)
     still xs none h = h
     still xs (some b) h = in_append_left xs [ b ] h
@@ -99,15 +99,17 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
       ]
 
       -- "Output facts can not be removed", so what the nodes together have output only grows.
-      pub output_grows : (n d : ℕ) → ListSubset (out_at same Π N r n) (out_at same Π N r (n + d))
-      output_grows n zero f h =
-          subst (λ k. InList f (out_at same Π N r k)) {x = n} {y = n + 0} omega h
-      output_grows n (suc d) f h =
-          let g =
-            in_flat_map_inv (λ x. ((r.0.0.state (n + d)).0 x).0) N.nodes (output_grows n d f h) in
-          subst (λ k. InList f (out_at same Π N r k)) {x = suc (n + d)} {y = n + suc d} omega
-            (in_flat_map (λ x. ((r.0.0.state (suc (n + d))).0 x).0) g.1
-              (node_output_grows g.0 (n + d) f g.2))
+      pub output_grows : (m n : ℕ) → m ≤ n → ListSubset (out_at same Π N r m) (out_at same Π N r n)
+      output_grows m zero le f h =
+          subst (λ k. InList f (out_at same Π N r k)) {x = m} {y = 0} omega h
+      output_grows m (suc n) le f h = elim (last_or_before m (suc n) le) [
+        | inl e ↦ subst (λ k. InList f (out_at same Π N r k)) e h
+        | inr lt ↦
+            let g =
+              in_flat_map_inv (λ x. ((r.0.0.state n).0 x).0) N.nodes
+                (output_grows m n (omega lt) f h) in
+            in_flat_map (λ x. ((r.0.0.state (suc n)).0 x).0) g.1 (node_output_grows g.0 n f g.2)
+      ]
 
     -- ---- A node that only has heartbeats ----
 
@@ -192,7 +194,7 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
             (subst (λ (m : Local same Π). InList f m.0) (sym at_e)
               (subst (λ (K : Instance V D). InList f (beats K (system same Π N x) n).0) (sym at_x)
                 h)) in
-        (settled (e + i) omega).0 f (output_grows r e i f output_at_e)
+        (settled (e + i) omega).0 f (output_grows r e (e + i) omega f output_at_e)
       where
         input_of : {z : N.Node} → Dec (x ≡ z) → Instance V D
         input_of (yes e) = I
@@ -247,7 +249,7 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
             (beside_same Π.Mem System mem (same_elements_refl sys))))
 
   -- By heartbeats alone, an oblivious node outputs and stores the same whatever names it could read. So
-  -- it cannot tell one network from another.
+  -- it cannot tell one transducer network from another.
   pub beats_ignore :
       Oblivious same Π
       → (I : Instance V D) (sys sys' : Instance V System) (n : ℕ)

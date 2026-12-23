@@ -2,8 +2,8 @@
 
 -- Finite sets as lists. Order and repetition do not count: two lists stand for the same set when each
 -- element of one is an element of the other (`SameElements`). Union, image, difference and the list of
--- all subsets, as facts about the elements. A database instance is such a list of facts, and a message buffer a list in
--- which repetition does count.
+-- all subsets, as facts about the elements. A database instance is such a list of facts, and a message
+-- buffer a list in which repetition does count.
 from distributed.Network.Channel use
     InList, ListSubset, here, in_append_inv, in_append_left, in_append_right, in_cons_inv, there
 from std.List use List, [], flat_map, map, ◌++◌, ◌∷◌

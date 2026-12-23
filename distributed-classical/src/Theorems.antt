@@ -207,12 +207,13 @@ pub linearizable_iff_points {ℓ} :
     → Linearizable set specs H ↔ Pointed set specs H
 linearizable_iff_points = LinearizationPoints.linearizable_iff_points
 
--- The CALM theorem for every query, Corollary 13 of the arXiv version of Ameloot, Neven & Van den
--- Bussche (arXiv:1012.2858v1): these are equivalent (`Equivalent`): a coordination-free transducer
--- computes the query, an oblivious one does, and the query is monotone. The query may be undefined on
--- some inputs. The data values form an infinite set, as in the paper, and nothing else is assumed. The
--- transducers and the queries are those of the main library, with the comparison of data values that
--- `lem_compares` gives.
+-- The CALM theorem for every query. These are equivalent (`Equivalent`): a coordination-free
+-- transducer computes the query, an oblivious one does, and the query is monotone. This is Corollary
+-- 13 of the arXiv version of Ameloot, Neven & Van den Bussche (arXiv:1012.2858v1), but over the
+-- transducer networks of the journal version. "Monotone" is the main library's too: with the arXiv
+-- version's definition the corollary is false. The query may be undefined on some inputs. The data
+-- values form an infinite set, as in the paper, and nothing else is assumed. The transducers and the
+-- queries are those of the main library, with the comparison of data values that `lem_compares` gives.
 pub lem_gives_calm : {V : Type 0} (set : IsSet V)
     → Infinite V
     → {D E : Schema} (Q : Query V D E) → Equivalent (Comparable.lem_compares set) every_query Q

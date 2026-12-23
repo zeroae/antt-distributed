@@ -1,17 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- The flooding transducer of a query `P` that is defined everywhere, after Lemma 4.7, Theorem 4.10
--- and Proposition 5.2 of Ameloot, Neven & Van den Bussche (J. ACM 60(2), 2013). Each time a node
--- acts, it sends and stores all the input facts that it has, from its own input, its memory and the
--- messages that it gets, and it outputs the answer of `P` on them. "Since Q is monotone, no incorrect
--- tuples are output this way" (p. 14), and in a fair run every node comes to have the whole input. So
--- for a monotone `P` the transducer computes `P` on every network (`flood_computes`), and it is
+-- The flooding transducer of a query `P` that is defined everywhere, after Lemma 4.7, Theorem 4.10 and
+-- Proposition 5.2 of Ameloot, Neven & Van den Bussche (J. ACM 60(2), 2013). Each time a node acts, it
+-- sends and stores all the input facts that it has, from its own input, its memory and the messages
+-- that it gets, and it outputs the answer of `P` on them. "Since Q is monotone, no incorrect tuples
+-- are output this way" (p. 14), and in a fair run every node comes to have the whole input. So for a
+-- monotone `P` the transducer computes `P` on every transducer network (`flood_computes`), and it is
 -- coordination-free (`flood_coordination_free`). For every `P` it is oblivious (`flood_oblivious`),
 -- and its queries are in each language that has `P` (`flood_uses`).
 --
 -- The paper's node sends its own input and forwards each message that it gets. This one also sends
 -- what is in its memory, so one query says both what it stores and what it sends. Each fact that a
--- node has is again and again in the buffers of its neighbours, and so fairness delivers it.
+-- node has is again and again in the buffers of its neighbours, and so fairness delivers it. The
+-- paper's output query reads the memory only. This one reads the input, the messages and the memory in
+-- one step, so a language has to let a query read one relation as the union of several (`Language`).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use
     SameElements, append_subset, difference, in_difference, in_difference_inv, in_flat_map,
@@ -322,17 +324,15 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
           → ListSubset whole_answer (out_at same (flood P total) N r i)
           → (j : ℕ) → i ≤ j
           → SameElements (out_at same (flood P total) N r j) whole_answer
-      settles_from i full j le = (out_within j,
-          λ g h.
-            subst (λ k. InList g (out_at same (flood P total) N r k)) {x = i + (j - i)} {y = j}
-              (omega le) (output_grows same (flood P total) N r i (j - i) g (full g h)))
+      settles_from i full j le =
+          (out_within j, λ g h. output_grows same (flood P total) N r i j le g (full g h))
 
       flood_outputs : Outputs same (flood P total) N r whole_answer
       flood_outputs = (full_at.0, settles_from full_at.0 full_at.1)
 
   -- Theorem 4.10, "every monotone query expressible in L can be distributedly computed by an
-  -- oblivious L-transducer" (p. 14), for a query that is defined everywhere: on every network, from
-  -- every spread of the input, every fair run outputs the answer.
+  -- oblivious L-transducer" (p. 14), for a query that is defined everywhere: on every transducer
+  -- network, from every spread of the input, every fair run outputs the answer.
   pub flood_computes : Monotone P → DistributedlyComputes same (flood P total) P
   flood_computes mono N =
       (λ I. (P.answer I (total I), λ H spread r. flood_outputs mono N I H spread r),

@@ -241,10 +241,12 @@ Copies D E u =
 -- Theorems 4.10 and 5.9 are for "a query language containing UCQ" (pp. 14 and 20). A language here is
 -- a class of queries, not of texts, with two closure conditions:
 --   1. `has_ucq` is the paper's: each query that a union of conjunctive queries expresses is in it.
---   2. `after_copies` is ours: a query of the language may read one relation as the union of several. The
---      paper uses this and does not state it. In the proof of Theorem 4.10 a node runs Q on "the part of
---      the input already accumulated in memory" (p. 14), and at a node the input facts are spread over
---      its input, its memory and the messages that it gets now.
+--   2. `after_copies` is ours: a query of the language may read one relation as the union of several.
+--      The library's flooding transducer needs it (`Impossibility.Flooding`), since its output query
+--      reads the input, the messages and the memory of a node in one step. The paper needs less. There a
+--      node gathers its input and its messages in memory, and the output query reads only "the part of
+--      the input already accumulated in memory" (p. 14). So a query only has to read its relations under
+--      other names, inside a larger schema. The paper does not state that.
 -- The seven languages that the paper lists (p. 4), Datalog and first-order logic among them, have
 -- both. That is an argument by hand and is not checked in AnTT.
 pub record Language (V : Type 0) : Type 1 where

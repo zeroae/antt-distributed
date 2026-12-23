@@ -8,7 +8,7 @@ The condition holds by itself in two cases, and the spec asks for both: a query 
 
 A query that is undefined on some inputs is monotone when I ⊆ J gives Q(I) ⊆ Q(J) wherever both are defined. The journal version does not define the word. The arXiv version also asks that Q is defined on J. With that definition the theorem is false, which `printed_definition_fails` proves.
 
-A query language is a class of queries that contains the unions of conjunctive queries, and in which a query may read one relation as the union of several. The second half is ours. The paper uses it without saying so, when a node runs the query on what it has in its input, its memory and its messages.
+A query language is a class of queries that contains the unions of conjunctive queries, and in which a query may read one relation as the union of several. The second half is ours. In the paper a node gathers its input and its messages in its memory, and the output query reads the memory only. So the paper needs, without saying so, only that a query may read its relations under other names inside a larger schema. The library's flooding transducer reads the input, the messages and the memory in one step, and that needs the union.
 
 ## Considered Options
 

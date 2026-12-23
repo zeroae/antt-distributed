@@ -299,6 +299,8 @@ With those two choices each step above looks constructive for queries defined ev
 
 ## CALM: how the library differs
 
+**Added on 2026-12-23.** This section describes the library before spec [#43](https://github.com/zeroae/antt-distributed/issues/43): the CALM theorem is now in `src/Impossibility/Calm.antt`, over the definitions in `src/Impossibility/TransducerNetwork.antt`, and the facts on monotone predicates have moved to `src/Algebra/Semilattice.antt`.
+
 The library's side is `src/Impossibility/Calm.antt`.
 
 | In the paper | In the library today |

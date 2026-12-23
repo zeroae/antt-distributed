@@ -78,10 +78,10 @@ mod _ {Node Fact Mem : Type 0} (same_node : Discrete Node)
       (λ y. elim (same_node x y) [ yes e ↦ r.0 | no e ↦ s.0 y ],
         λ y. elim (same_node x y) [ yes e ↦ k | no e ↦ s.1 y ] ++ r.1 y)
 
-  -- The network as a transition system. In a step a node `x` takes a part `m` of its buffer and makes a
-  -- local transition: a "global transition" of the paper (p. 6), with the action `(x, m)`. "If m = ∅,
-  -- we call this global transition a heartbeat transition and otherwise we call it a delivery
-  -- transition" (p. 7).
+  -- The transducer network as a transition system. In a step a node `x` takes a part `m` of its buffer
+  -- and makes a local transition: a "global transition" of the paper (p. 6), with the action `(x, m)`.
+  -- "If m = ∅, we call this global transition a heartbeat transition and otherwise we call it a
+  -- delivery transition" (p. 7).
   abbrev pub transducer_lts : LTS {0, 0}
   transducer_lts = record {
     State = Configuration;

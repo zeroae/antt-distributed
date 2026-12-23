@@ -1171,7 +1171,8 @@ lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_abse
 -- It has one condition that the paper lacks, `HasMonotoneExtension`: if the query is monotone, the
 -- language also has a monotone query that is defined everywhere and agrees with it where it is
 -- defined. Without it the printed theorem is false, by an argument by hand that is not checked in
--- AnTT (see `Impossibility.Calm`). That there are infinitely many data values is the paper's. That
+-- AnTT (see `Impossibility.Calm`). The definition of a language also has a closure condition that is
+-- ours (`Language`, `after_copies`). That there are infinitely many data values is the paper's. That
 -- they can be compared is ours.
 pub calm : {V : Type 0} (same : Discrete V)
     → Infinite V
@@ -1179,8 +1180,8 @@ pub calm : {V : Type 0} (same : Discrete V)
     → Equivalent same L Q
 calm = Calm.calm
 
--- The CALM theorem for a query of the language that is defined everywhere. There is no condition on
--- the query or on the language.
+-- The CALM theorem for a query that is in the language and is defined everywhere. These two take the
+-- place of `HasMonotoneExtension`. The rest is as in `calm`, the closure condition of `Language` too.
 pub calm_total : {V : Type 0} (same : Discrete V)
     → Infinite V
     → {D E : Schema} (L : Language V) (Q : Query V D E) → L.In Q
@@ -1188,10 +1189,11 @@ pub calm_total : {V : Type 0} (same : Discrete V)
     → Equivalent same L Q
 calm_total = Calm.calm_total
 
--- The CALM theorem for all queries, in no particular language: Corollary 13 of the arXiv version, when
--- each input says whether the query is defined on it. There is no other condition on the query. The
--- classical library has it for every query (`lem_gives_calm`), since excluded middle says where a query
--- is defined.
+-- The CALM theorem for all queries, in no particular language, when each input says whether the query
+-- is defined on it. This is Corollary 13 of the arXiv version, but over the journal version's
+-- transducer networks and with the library's `Monotone`. There is no other condition on the query. The
+-- classical library has it for every query (`lem_gives_calm`), since excluded middle says where a
+-- query is defined.
 pub calm_decided : {V : Type 0} (same : Discrete V)
     → Infinite V
     → {D E : Schema} (Q : Query V D E) → ((I : Instance V D) → Dec (Q.Defined I))
@@ -1224,7 +1226,7 @@ coordination_free_iff_printed = PrintedRuns.coordination_free_iff_printed
 
 -- The flooding transducer, for a monotone query `P` that is defined everywhere. Every node sends all
 -- the input facts that it has, keeps those that it gets, and outputs the answer of `P` on what it
--- has. This transducer computes `P` on every network (Theorem 4.10).
+-- has. This transducer computes `P` on every transducer network (Theorem 4.10).
 pub flood_computes :
     {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
     → Monotone P

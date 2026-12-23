@@ -10,7 +10,7 @@
 -- A run of the paper is one of ours. The other way, take the pauses out. In general that needs a
 -- principle that says whether another action comes (`Transition.Unpaused`). Here it needs nothing: in a
 -- fair run each node acts again and again, so there is always a next action.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use SameElements
 from distributed.Impossibility.Heartbeats use output_grows
 from distributed.Impossibility.Query use Instance, Query, Schema
@@ -18,7 +18,7 @@ from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, FairRun, Inputs, Local, Network, Outputs, Spread,
     Transducer, act_at, blank, out_at
 from distributed.Impossibility.TransducerRun use Active, Delivers
-from distributed.Network.Channel use InList, ListSubset
+from distributed.Network.Channel use InList
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Temporal use Fragment
 from distributed.Transition.Unpaused use
@@ -146,11 +146,6 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
           let (k, late, _, e) = state_reached r.0.0 busy j i le in
           subst (λ s. SameElements (out_of s) O) e (settled k late))
 
-    grows : (m n : ℕ) → m ≤ n → ListSubset (out_at same Π N r m) (out_at same Π N r n)
-    grows m n le f h =
-        subst (λ n. InList f (out_at same Π N r n)) {x = m + (n - m)} {y = n} omega
-          (output_grows same Π N r m (n - m) f h)
-
   -- A transducer computes a query over the paper's runs exactly when it does over ours.
   pub computes_iff_printed : (Q : Query V D E) → DistributedlyComputes same Π Q ↔ PrintedComputes Q
   computes_iff_printed Q =
@@ -179,10 +174,10 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) wh
               silent n a (omega (early, before)) on',
             λ j le.
               (λ f h. subst (InList f) (sym at_k) (elim (either (place r.0.0 b j) i) [
-                | inl early ↦ grows N r _ _ early f h
+                | inl early ↦ output_grows same Π N r _ _ early f h
                 | inr late ↦ (settled (place r.0.0 b j) late).0 f h
               ]),
-                grows N r _ _ (pos_grows (look r.0.0 b) k j le))),
+                output_grows same Π N r _ _ (pos_grows (look r.0.0 b) k j le))),
         λ free N I.
           let (H, spread, r, i, silent, settled) = free N I in (H, spread, r.0, i, silent, settled))
     where

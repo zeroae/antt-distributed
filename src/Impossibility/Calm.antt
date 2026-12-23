@@ -8,17 +8,19 @@
 --
 -- The theorem has one condition that the paper lacks (`HasMonotoneExtension`): if Q is monotone, L
 -- also has a monotone query that is defined everywhere and agrees with Q where Q is defined. The
--- definition says why. In two cases there is no condition. One is a query of L that is defined
--- everywhere (`calm_total`). The other is every query, when L is all queries: Corollary 13 of the arXiv
--- version of the paper. For that, each input has to say whether the query is defined on it
--- (`calm_decided`), and with excluded middle each does. The arXiv version's own definition of "monotone"
--- makes the theorem false (`printed_definition_fails`).
+-- definition says why. In two cases the condition holds by itself. One is a query of L that is defined
+-- everywhere (`calm_total`). The other is every query, when L is all queries. That is Corollary 13 of
+-- the arXiv version of the paper, but over the journal version's transducer networks and with the
+-- library's `Monotone`. For it, each input has to say whether the query is defined on it
+-- (`calm_decided`), and with excluded middle each does. The arXiv version's own definition of
+-- "monotone" makes the theorem false (`printed_definition_fails`).
 --
 -- That what is computed so is monotone is stated on its own, for a transducer in no particular
 -- language (`coordination_free_monotone`, Theorem 5.8, and `oblivious_monotone`). The
 -- converse is by the flooding transducer (`Impossibility.Flooding`).
 --
--- Besides the condition, the theorems ask for two things of the data values, and for nothing else:
+-- The definition of a query language (`Language`) also has a closure condition that is ours. Besides
+-- these, the theorems ask for two things of the data values:
 --   1. There are infinitely many (`Infinite`). This is the paper's: "We assume some infinite universe
 --      dom of atomic data values" (p. 3). The proofs take from it the names of two different nodes.
 --   2. They can be compared (`Discrete V`). This is ours, and the paper does not mention it. A step of a
@@ -86,14 +88,15 @@ mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (�
   -- The query that an oblivious transducer computes is monotone.
   --
   -- The paper goes another way: an oblivious transducer that computes a query is coordination-free
-  -- (Proposition 5.7), and then Theorem 5.8 applies. That way is not taken, because the proposition can
-  -- fail for a query that is undefined on some inputs. Coordination-free asks, on every input, for a final
-  -- output before any message is read. Where the query is undefined, nothing says that a larger network
-  -- has the same output as a node alone, so its nodes may output more when messages come.
+  -- (Proposition 5.7), and then Theorem 5.8 applies. That way is not taken, because the proposition
+  -- can fail for a query that is undefined on some inputs. Coordination-free asks, on every input, for
+  -- a final output before any message is read. Where the query is undefined, nothing says that a
+  -- larger transducer network has the same output as a node alone, so its nodes may output more when
+  -- messages come.
   --
   -- The proof runs the transducer on one node, which has all of `I` and only ever has heartbeats. An
-  -- oblivious node cannot tell that network from one with two nodes, where the rest of `J` is at the
-  -- other node.
+  -- oblivious node cannot tell that transducer network from one with two nodes, where the rest of `J`
+  -- is at the other node.
   pub oblivious_monotone : Oblivious same Π → Monotone Q
   unfolding Two flat_map
   oblivious_monotone blind I J d e within f h =
@@ -116,14 +119,18 @@ mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (�
 -- The condition of the theorem, which the paper does not have: the language has a monotone query that
 -- is defined everywhere and agrees with `Q` where `Q` is defined.
 --
--- It is there because a network gives an output on every input, also where `Q` is undefined. So what
--- a transducer computes is defined everywhere, and agrees with `Q` where `Q` is defined. A language
--- can hold a monotone query and no such extension of it, and then the printed theorem is false. The
--- computable queries are such a language. Let `Q` be defined on a directed cycle of n edges when
--- program n halts on input n with 0 or with 1, and let it answer yes for 1. No cycle is a part of a
--- longer one, so `Q` is monotone. A computable query that is defined everywhere and agrees with `Q`
--- would separate the programs that halt with 0 from those that halt with 1, and there is none. This
--- counterexample is an argument by hand and is not checked in AnTT.
+-- It is there because a transducer network gives an output on every input, also where `Q` is
+-- undefined. So what a transducer computes is defined everywhere, and agrees with `Q` where `Q` is
+-- defined. A language can hold a monotone query and no such extension of it, and then the printed
+-- theorem is false. The computable queries are such a language. Let `Q` be defined on a directed cycle
+-- of n edges when program n halts on input n with 0 or with 1, and let it answer yes for 1. No cycle
+-- is a part of a longer one, so `Q` is monotone. A computable query that is defined everywhere and
+-- agrees with `Q` would separate the programs that halt with 0 from those that halt with 1, and there
+-- is none. So no transducer whose queries are computable computes `Q`: its output would be such a
+-- query. That output can be computed on a network of one node, where every step is a heartbeat. The
+-- queries bring in no new data values, so the transducer has finitely many states for one input, and
+-- it can be run until a state comes back. This counterexample is an argument by hand and is not
+-- checked in AnTT.
 abbrev pub HasMonotoneExtension : {V : Type 0} {D E : Schema} → Language V → Query V D E → Type 1
 HasMonotoneExtension {V} {D} {E} L Q = (P : Query V D E) × L.In P × Extends P Q × Monotone P
 
@@ -162,22 +169,24 @@ mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (L
   pub calm : (Monotone Q → HasMonotoneExtension L Q) → Equivalent same L Q
   calm extension =
       ((λ (Π, _, computes, free). coordination_free_monotone same infinite Π Q computes free,
-          λ mono.
-            let (P, in_L, ext, grows) = extension mono in
-            (flood P ext.0, flood_uses a_value P ext.0 L in_L,
-              computes_part same (flood P ext.0) P Q ext (flood_computes same P ext.0 grows),
-              flood_coordination_free same P ext.0 grows)),
+          λ mono. let (Π, uses, computes, free, _) = flooding mono in (Π, uses, computes, free)),
         (λ (Π, _, computes, blind). oblivious_monotone same infinite Π Q computes blind,
-        λ mono.
-          let (P, in_L, ext, grows) = extension mono in
-          (flood P ext.0, flood_uses a_value P ext.0 L in_L,
-            computes_part same (flood P ext.0) P Q ext (flood_computes same P ext.0 grows),
-            flood_oblivious same P ext.0)))
+        λ mono. let (Π, uses, computes, _, blind) = flooding mono in (Π, uses, computes, blind)))
     where
-      a_value : V
-      a_value = (infinite []).0
+      -- The flooding transducer of the extension does for both.
+      flooding :
+          Monotone Q
+          → (Π : Transducer V D E) × Uses Π L
+            × DistributedlyComputes same Π Q
+            × CoordinationFree same Π
+            × Oblivious same Π
+      flooding mono =
+          let (P, in_L, ext, grows) = extension mono in
+          (flood P ext.0, flood_uses (infinite []).0 P ext.0 L in_L,
+            computes_part same (flood P ext.0) P Q ext (flood_computes same P ext.0 grows),
+            flood_coordination_free same P ext.0 grows, flood_oblivious same P ext.0)
 
-  -- For a query of the language that is defined everywhere there is no condition: it extends itself.
+  -- For a query of the language that is defined everywhere the condition holds: it extends itself.
   pub calm_total : L.In Q → Total Q → Equivalent same L Q
   calm_total in_L total = calm λ mono. (Q, in_L, extends_itself Q total, mono)
 
@@ -291,8 +300,9 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Q : Query V D E)
         λ g h. in_union I g (I, λ x i. i, d, h)))
 
 -- The CALM theorem for all queries: "The following are equivalent for any query Q" (arXiv:1012.2858v1,
--- Corollary 13, p. 8), when each input says whether the query is defined on it. There is no other
--- condition on `Q`: the union query is the monotone extension.
+-- Corollary 13, p. 8), over the journal version's transducer networks and with the library's
+-- `Monotone`, when each input says whether the query is defined on it. There is no other condition on
+-- `Q`: the union query is the monotone extension.
 pub calm_decided : {V : Type 0} (same : Discrete V)
     → Infinite V
     → {D E : Schema} (Q : Query V D E) → ((I : Instance V D) → Dec (Q.Defined I))
