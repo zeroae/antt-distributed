@@ -277,7 +277,7 @@ mod _ {ℓ} {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M))
   -- been sent more than once. The step of the run does: it comes with a place in the pool at which
   -- `m` stands (`as_deliver`), and the send is the one that put `m` at that place. So two deliveries
   -- of equal messages may belong to the same send or to different ones, as the run has it. Which send
-  -- it is, is only this definition: `delivery_sender` states that it is an earlier send of `m`.
+  -- it is, is only this definition: `delivery_sender` states that it is a send of `m`.
   pub origin : (i : ℕ) (o : Option (ChannelAct M))
       → StepOrPause (async_channel M) (r.0.state i) o (r.0.state (suc i))
       → Option ((m : M) × Sent i m)
@@ -342,7 +342,7 @@ mod _ {ℓ} {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M))
   send_no_sender a m e =
       run_no_sender channel_numbered a (origin_send a.0 m (r.0.act a.0) (r.0.next a.0) e)
 
-  -- Every delivery of `m` has a sender, and it is an earlier send of `m`.
+  -- Every delivery of `m` has a sender, and it is a send of `m`. By `before_run_order` it is earlier.
   pub delivery_sender : (b : channel_computation.Event) (m : M)
       → r.0.act b.0 ≡ some (deliver m)
       → (a : channel_computation.Event) × (r.0.act a.0 ≡ some (send m))
