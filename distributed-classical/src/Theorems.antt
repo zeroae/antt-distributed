@@ -2,12 +2,16 @@
 
 -- What is proved with excluded middle: each statement, and the name of its proof.
 from distributed.Transition.LTS use LTS
-from distributed.Transition.Temporal use Fragment, Same
+from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
+from distributed.Transition.Temporal use
+    Always, Behavior, Eventually, Fragment, LeadsTo, LiftPred, Same
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Comparable
 use distributed_classical.Omniscience
+use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
 from std.HLevel use Discrete
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- Every run gives an unpaused run, which is a run of Lynch & Tuttle (1989), with the same start and
@@ -16,10 +20,36 @@ pub unpaused_run {ℓ κ} : {M : LTS {ℓ, κ}} (r : Fragment M)
     → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
 unpaused_run = UnpausedRun.unpaused_run
 
+-- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included, with no assumption that he
+-- does not make. `N` and `A` are his actions, relations between two states, and `f` is a state
+-- function. `Square N f` is his `[N]_f`, `Angle A f` is `⟨A⟩_f`, and `SF f A` is `SF_f(A)`, his formula
+-- 18. The three premises are those above the line, and what follows them is
+-- `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`.
+pub lamport_sf1 {ℓ μ ν ξ} :
+    {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
+    (F : Behavior S → Type ξ)
+    → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+    → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+    → ((τ : Behavior S)
+        → Always (LiftPred P) τ
+        → Always (LiftStep (Square N f)) τ
+        → Always F τ
+        → Eventually (LiftPred (EnabledStep (Angle A f))) τ)
+    → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+    → SF f A σ
+    → Always F σ
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+lamport_sf1 = StrongFairness.lamport_sf1
+
 -- The limited principle of omniscience: every sequence of marks has a mark somewhere, or has none.
 -- Give this proof to a theorem of the main library that assumes `LPO`.
 pub lem_gives_lpo : LPO
 lem_gives_lpo = Omniscience.lem_gives_lpo
+
+-- Markov's principle: a sequence of marks that is not without a mark has one somewhere. Give this
+-- proof to a theorem of the main library that assumes `Markov`.
+pub lem_gives_markov : Markov
+lem_gives_markov = Omniscience.lem_gives_markov
 
 -- The elements of any set can be compared: any two of them are equal or not.
 pub lem_compares {ℓ} : {V : Type ℓ} → IsSet V → Discrete V
