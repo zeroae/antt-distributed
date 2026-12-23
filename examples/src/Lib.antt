@@ -5,3 +5,4 @@ pub mod GCounter
 pub mod FencedDedup
 pub mod TrueTimeCert
 pub mod RegisterCap
+pub mod Door

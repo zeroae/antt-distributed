@@ -1,0 +1,68 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 5: A door that opens at last. A push may open the door or leave it shut, and a knock
+-- changes nothing. On a run that is weakly fair to the pushes that open the door, WF1 proves that it
+-- opens. The same steps show how to use the rule on another system.
+-- Demonstrates runs and fairness from `Transition.Temporal`, and WF1 from `Transition.Progress`.
+from Prim.Native.Nat use ℕ
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Progress use weak_leads_to
+from distributed.Transition.Temporal use
+    ByClass, Changing, Fragment, LeadsTo, LiftPred, Run, WeakFair
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub data DoorState : Type 0 where
+  shut : DoorState
+  opened : DoorState
+
+pub data DoorAct : Type 0 where
+  push : DoorAct
+  knock : DoorAct
+
+pub data DoorStep : DoorState → DoorAct → DoorState → Type 0 where
+  push_jams : DoorStep shut push shut
+  push_opens : DoorStep shut push opened
+  knock_keeps : {d : DoorState} → DoorStep d knock d
+
+abbrev pub door_lts : LTS {0, 0}
+door_lts = record { State = DoorState; Action = DoorAct; Init = λ s. s ≡ shut; Step = DoorStep }
+
+-- The pushes that change the state, which is Lamport's choice of the set. Fairness to every push,
+-- which is Lynch and Tuttle's (`ByClass` alone), is not enough: it also holds on the run where each
+-- push leaves the door shut.
+abbrev pub opening_push : DoorState → DoorAct → DoorState → Type 0
+opening_push = Changing {M = door_lts} (λ s. s) (ByClass {M = door_lts} λ a. a ≡ push)
+
+-- WF1 on a run: whenever the door is shut, it is later open.
+pub shut_leads_to_opened : (r : Fragment door_lts)
+    → WeakFair r opening_push
+    → LeadsTo (LiftPred λ s. s ≡ shut) (LiftPred λ s. s ≡ opened) r.state
+shut_leads_to_opened r fair =
+    weak_leads_to r opening_push (λ s. s ≡ shut) (λ s. s ≡ opened)
+      -- Every step leaves the door shut or open.
+      (λ s t a p st. shut_or_opened t)
+      -- A push that changes the state of a shut door opens it.
+      (λ s t a p st k. not_shut t λ e. k.1 (p ∙ sym e))
+      -- Such a push is enabled while the door is shut.
+      (λ s p. (push, opened, ((refl, subst (λ d. DoorStep d push opened) (sym p) push_opens),
+        λ e. shut_not_opened (sym p ∙ e))))
+      fair
+  where
+    shut_not_opened : shut ≡ opened → ⊥
+    shut_not_opened e = cc e
+
+    shut_or_opened : (t : DoorState) → (t ≡ shut) ⊎ (t ≡ opened)
+    shut_or_opened shut = inl refl
+    shut_or_opened opened = inr refl
+
+    not_shut : (t : DoorState) → (t ≡ shut → ⊥) → t ≡ opened
+    not_shut shut ne = absurd (ne refl)
+    not_shut opened ne = refl
+
+-- The door is shut at the start of a run, so it opens at last: at some position it is open.
+pub door_opens_at_last :
+    (r : Run door_lts) → WeakFair r.0 opening_push → (n : ℕ) × (r.0.state n ≡ opened)
+door_opens_at_last r fair =
+    let hit = shut_leads_to_opened r.0 fair 0 r.1 in
+    (hit.0, subst (λ n. r.0.state n ≡ opened) omega hit.1)

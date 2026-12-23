@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Linear-time temporal operators, fairness conditions on state predicates, well-founded liveness,
--- and the runs of a transition system, finite or infinite, with their traces.
--- Follows Lamport (1994), "The Temporal Logic of Actions", Manna & Pnueli (1995), and for runs also
--- Lynch & Tuttle (1989).
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+-- Linear-time temporal operators, well-founded liveness, the runs of a transition system, finite or
+-- infinite, with their traces, and the fairness of a run to a set of transitions.
+-- Follows Lamport (1994), "The Temporal Logic of Actions", Manna & Pnueli (1995), and for runs and
+-- fairness also Lynch & Tuttle (1989).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use
     Exec, InductiveInvariant, LTS, exec_snoc, invariant_sound, nil, step
 from distributed.Transition.Simulation use ObsTrace, observe
@@ -100,47 +100,6 @@ leads_to_trans {P = P} {Q = Q} {R = R} {σ = σ} pq qr n pn =
     let eq = pq n pn in
     let q_at : LiftPred Q (suffix (n + eq.0) σ) = subst Q (ap σ omega) eq.1 in
     let er = qr (n + eq.0) q_at in (eq.0 + er.0, subst R (ap σ omega) er.1)
-
--- Weak fairness of state predicates (after Lamport TLA): if `En` holds eventually always, `Taken`
--- holds infinitely often. Both are predicates on states; nothing ties `Taken` to an action of a
--- transition system.
-abbrev pub StateWeakFairness {ℓ μ ν} :
-    {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
-StateWeakFairness En Taken σ = EventuallyAlways (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
-
--- Strong fairness of state predicates (after Lamport TLA): if `En` holds infinitely often, `Taken`
--- holds infinitely often. Both are predicates on states, as in `StateWeakFairness`.
-abbrev pub StateStrongFairness {ℓ μ ν} :
-    {S : Type ℓ} → (S → Type μ) → (S → Type ν) → Behavior S → Type (μ ⊔ ν)
-StateStrongFairness En Taken σ =
-    InfinitelyOften (LiftPred En) σ → InfinitelyOften (LiftPred Taken) σ
-
--- For the same two state predicates, `StateStrongFairness` implies `StateWeakFairness`.
-pub sf_implies_wf {ℓ μ ν} : {S : Type ℓ} {En : S → Type μ} {Taken : S → Type ν} {σ : Behavior S}
-    → StateStrongFairness En Taken σ
-    → StateWeakFairness En Taken σ
-sf_implies_wf {En = En} {σ = σ} sf ea = sf io
-  where
-    io : InfinitelyOften (LiftPred En) σ
-    io n = (ea.0, subst En (ap σ omega) (ea.1 n))
-
--- Constructive WF1 (contrapositive form, zero axioms): when `P` implies `En`, no state satisfies
--- both `P` and `Taken`, and `StateWeakFairness En Taken` holds of `σ`, then `P` cannot hold at
--- every state of `σ`.
-pub wf_refutes_forever {ℓ μ ν ξ} :
-    {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
-    → StateWeakFairness En Taken σ
-    → ((s : S) → P s → En s)
-    → ((s : S) → P s → Taken s → ⊥)
-    → Always (LiftPred P) σ
-    → ⊥
-wf_refutes_forever {P = P} {En = En} {Taken = Taken} {σ = σ} wf p_en taken_absurd alwaysP =
-    let ea : EventuallyAlways (LiftPred En) σ =
-      (0, λ m. p_en _ (subst P (ap σ omega) (alwaysP m))) in
-    let hit = wf ea 0 in
-    let p_hit : P (σ hit.0) = subst P (ap σ omega) (alwaysP hit.0) in
-    let t_hit : Taken (σ hit.0) = subst Taken (ap σ omega) hit.1 in
-    taken_absurd (σ hit.0) p_hit t_hit
 
 -- Constructive Floyd / Manna-Pnueli well-founded progress theorem:
 -- If every state in `P` either already satisfies `Q` or steps to a state in `P ⊎ Q` with strictly smaller `ℕ` rank,
@@ -325,6 +284,10 @@ Run M = (r : Fragment M) × M.Init (r.state 0)
 abbrev pub EndsAt {ℓ κ} : {M : LTS {ℓ, κ}} → Fragment M → ℕ → Type κ
 EndsAt r e = (n : ℕ) → e ≤ n → r.act n ≡ none
 
+-- The run is infinite: from every position on, it later acts again.
+abbrev pub ActsForever {ℓ κ} : {M : LTS {ℓ, κ}} → Fragment M → Type κ
+ActsForever {M = M} r = (n : ℕ) → (m : ℕ) × (n ≤ m) × ((a : M.Action) × (r.act m ≡ some a))
+
 -- `β` is a trace of `M`: the same sequence as what `obs` shows of the actions of some run.
 abbrev pub RunTrace {ℓ κ ο} :
     {Obs : Type ο} (M : LTS {ℓ, κ}) → (M.Action → Option Obs) → Seq Obs → Type (ℓ ⊔ κ ⊔ ο)
@@ -395,3 +358,146 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
           let n = t.1.1 whole.0 in
           (items t.0.0.act n.0, (t.0.0.state 0, t.0.0.state n.0, t.0.1, run_prefix t.0.0 n.0),
             sym (items_observe_seq obs t.0.0.act n.0) ∙ n.1 ∙ whole.1))
+
+-- ---- Fairness ----
+
+-- A set `K` of transitions is a predicate on an old state, an action and a new state. It is enabled
+-- in the state `s` when one of its transitions starts there.
+abbrev pub Enabled {ℓ κ α} : {S : Type ℓ} {A : Type κ} → (S → A → S → Type α) → S → Type (ℓ ⊔ κ ⊔ α)
+Enabled {S = S} {A = A} K s = (a : A) × (t : S) × K s a t
+
+mod _ {ℓ κ α} {M : LTS {ℓ, κ}} where
+  -- The run takes a transition of `K` at position `n`. A pause is not a transition, so it never
+  -- counts as one.
+  abbrev pub Takes : Fragment M → (M.State → M.Action → M.State → Type α) → ℕ → Type (κ ⊔ α)
+  Takes r K n = (a : M.Action) × (r.act n ≡ some a) × K (r.state n) a (r.state (suc n))
+
+  -- Weak fairness: from every position on, a transition of `K` is later taken, or `K` is at some
+  -- later position not enabled. "Later" includes the position itself. This is Lamport's wording,
+  -- `□(◇ executed ∨ ◇ impossible)` (1994, p. 12).
+  abbrev pub WeakFair : Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  WeakFair r K = (n : ℕ) → (m : ℕ) × (n ≤ m) × (Takes r K m ⊎ (Enabled K (r.state m) → ⊥))
+
+  -- Strong fairness: from every position on, a transition of `K` is later taken, or `K` is not
+  -- enabled from some later position on. In Lamport's wording, `□(◇ executed ∨ ◇□ impossible)`.
+  abbrev pub StrongFair : Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  StrongFair r K =
+      (n : ℕ)
+      → ((m : ℕ) × (n ≤ m) × Takes r K m)
+        ⊎ ((m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → Enabled K (r.state k) → ⊥))
+
+  -- The two papers choose the set differently, and they disagree on a step that leaves the state
+  -- unchanged. Lynch and Tuttle count it, and Lamport does not. Neither fairness implies the other.
+  -- Take a door that a push may open or leave shut. If every push leaves it shut, the run is fair to
+  -- pushing for Lynch and Tuttle, but not for Lamport: a push that changes the state is enabled for
+  -- ever and never taken. Now take a knock, which never changes anything. If nobody ever knocks, the
+  -- run is not fair to knocking for Lynch and Tuttle, but it is for Lamport: no knock that changes
+  -- the state is ever enabled.
+
+  -- Lynch and Tuttle's set: every step by an action of the class `C`, also one that leaves the state
+  -- unchanged.
+  abbrev pub ByClass : (M.Action → Type α) → M.State → M.Action → M.State → Type (ℓ ⊔ α)
+  ByClass C s a t = C a × M.Step s a t
+
+  -- Lamport's set, his `⟨A⟩_f`: the transitions of `K` that change the state function `f`. With the
+  -- identity for `f`, those that change the state.
+  abbrev pub Changing {ν} : {V : Type ν}
+      → (M.State → V)
+      → (M.State → M.Action → M.State → Type α)
+      → M.State
+      → M.Action
+      → M.State
+      → Type (α ⊔ ν)
+  Changing f K s a t = K s a t × (f s ≡ f t → ⊥)
+
+  -- ---- Fairness as the papers print it ----
+
+  -- Transitions of `K` are taken again and again.
+  abbrev pub TakenOften : Fragment M → (M.State → M.Action → M.State → Type α) → Type (κ ⊔ α)
+  TakenOften r K = (n : ℕ) → (m : ℕ) × (n ≤ m) × Takes r K m
+
+  -- Again and again, `K` is not enabled.
+  abbrev pub NotEnabledOften :
+      Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  NotEnabledOften r K = (n : ℕ) → (m : ℕ) × (n ≤ m) × (Enabled K (r.state m) → ⊥)
+
+  -- From some position on, `K` is not enabled.
+  abbrev pub NeverEnabledAgain :
+      Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  NeverEnabledAgain r K = (m : ℕ) × ((k : ℕ) → m ≤ k → Enabled K (r.state k) → ⊥)
+
+  -- Lamport's formula 17, `(□◇⟨A⟩_f) ∨ (□◇¬Enabled ⟨A⟩_f)` (1994, p. 13).
+  abbrev pub LamportWeakFair :
+      Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  LamportWeakFair r K = TakenOften r K ⊎ NotEnabledOften r K
+
+  -- Lamport's formula 18, `(□◇⟨A⟩_f) ∨ (◇□¬Enabled ⟨A⟩_f)` (1994, p. 13).
+  abbrev pub LamportStrongFair :
+      Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  LamportStrongFair r K = TakenOften r K ⊎ NeverEnabledAgain r K
+
+  -- What a fair execution of Lynch and Tuttle (1989, p. 230) owes one class: if it is finite, the
+  -- class is not enabled in its last state; if it is infinite, it has infinitely many events of the
+  -- class, or infinitely many states in which the class is not enabled.
+  abbrev pub LynchTuttleFair :
+      Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  LynchTuttleFair r K =
+      ((e : ℕ) × EndsAt r e × (Enabled K (r.state e) → ⊥)) ⊎ (ActsForever r × LamportWeakFair r K)
+
+  -- After its end a run stays in its last state.
+  pub state_after_end :
+      (r : Fragment M) (e : ℕ) → EndsAt r e → (n : ℕ) → e ≤ n → r.state e ≡ r.state n
+  state_after_end r e ends n le = go (n - e) ∙ ap r.state omega
+    where
+      go : (d : ℕ) → r.state e ≡ r.state (e + d)
+      go zero = ap r.state omega
+      go (suc d) =
+          let pause : r.state (e + d) ≡ r.state (suc (e + d)) =
+            subst (λ o. StepOrPause M (r.state (e + d)) o (r.state (suc (e + d))))
+              (ends (e + d) omega) (r.next (e + d)) in
+          go d ∙ pause ∙ ap r.state omega
+
+  mod _ (r : Fragment M) (K : M.State → M.Action → M.State → Type α) where
+    -- Strong fairness implies weak fairness.
+    pub strong_fair_implies_weak : StrongFair r K → WeakFair r K
+    strong_fair_implies_weak fair n = elim (fair n) [
+      | inl t ↦ (t.0, t.1, inl t.2)
+      | inr d ↦ (d.0, d.1, inr (d.2 d.0 omega))
+    ]
+
+    -- Fairness as the papers print it implies fairness here, with no axiom. Each printed form first
+    -- says which of its two cases holds, for the whole run. Here that may differ from one position
+    -- to the next.
+    pub lamport_weak_implies_weak_fair : LamportWeakFair r K → WeakFair r K
+    lamport_weak_implies_weak_fair (inl t) n = let m = t n in (m.0, m.1, inl m.2)
+    lamport_weak_implies_weak_fair (inr d) n = let m = d n in (m.0, m.1, inr m.2)
+
+    pub lamport_strong_implies_strong_fair : LamportStrongFair r K → StrongFair r K
+    lamport_strong_implies_strong_fair (inl t) n = inl (t n)
+    lamport_strong_implies_strong_fair (inr d) n = inr (d.0 + n, omega, λ k le. d.1 k omega)
+
+    -- For a run that ends, weak and strong fairness say the same: `K` is not enabled in its last
+    -- state.
+    pub weak_fair_finite_iff : (e : ℕ) → EndsAt r e → WeakFair r K ↔ (Enabled K (r.state e) → ⊥)
+    weak_fair_finite_iff e ends =
+        (λ fair en.
+            let f = fair e in
+            elim f.2 [
+              | inl t ↦ absurd (not_both (ends f.0 f.1) t.1)
+              | inr dis ↦ dis (subst (Enabled K) (state_after_end r e ends f.0 f.1) en)
+            ],
+          λ dis n. (e + n, omega,
+            inr λ en. dis (subst (Enabled K) (sym (state_after_end r e ends (e + n) omega)) en)))
+      where
+        not_both : {o : Option M.Action} {a : M.Action} → o ≡ none → o ≡ some a → ⊥
+        not_both p q = cc (p, q)
+
+    pub strong_fair_finite_iff : (e : ℕ) → EndsAt r e → StrongFair r K ↔ (Enabled K (r.state e) → ⊥)
+    strong_fair_finite_iff e ends =
+        (λ fair. (weak_fair_finite_iff e ends).0 (strong_fair_implies_weak fair),
+          λ dis n. inr (e + n, omega,
+            λ k le en. dis (subst (Enabled K) (sym (state_after_end r e ends k omega)) en)))
+
+    pub lynch_tuttle_implies_weak_fair : LynchTuttleFair r K → WeakFair r K
+    lynch_tuttle_implies_weak_fair (inl fin) = (weak_fair_finite_iff fin.0 fin.1).1 fin.2
+    lynch_tuttle_implies_weak_fair (inr inf) = lamport_weak_implies_weak_fair inf.1
