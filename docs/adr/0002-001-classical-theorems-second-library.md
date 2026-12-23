@@ -1,6 +1,6 @@
 # Theorems that need excluded middle live in a second library
 
-Status: Proposed
+Status: Accepted
 
 Some of the papers' theorems may have no constructive proof, and this library's main claim is that it accepts no axiom. What can be proved without axioms goes in the main library, `distributed`. A theorem that needs excluded middle keeps the paper's statement and goes in a second library that builds on `distributed` and accepts AnTT's axiom `Prim.Axiom.lem`. AnTT splits its own real numbers the same way, into `reals` and `reals_classical`.
 
