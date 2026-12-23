@@ -2,8 +2,9 @@
 
 -- Input/output automata, the composition of a countable family of them, and what carries over from a
 -- component to the composition.
--- Follows Lynch & Tuttle (1987, 1989), "An Introduction to Input/Output Automata". The composition
--- is the one of 1989 (pp. 227-228).
+-- Follows Lynch & Tuttle (1987), "Hierarchical Correctness Proofs for Distributed Algorithms", and
+-- (1989), "An Introduction to Input/Output Automata". The composition is the one of 1989
+-- (pp. 227-228).
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from distributed.Transition.FairExtension use Countable
 from distributed.Transition.LTS use LTS, Reachable
@@ -27,6 +28,10 @@ participates absent = false
 participates input = true
 participates output = true
 participates internal = true
+
+-- An action that an automaton does not take part in is absent.
+pub none_absent : (r : ActRole) → participates r ≡ false → r ≡ absent
+none_absent r e = grind_qf
 
 -- Predicate classifying whether an action is external (input or output). What a run shows of these
 -- actions is its external trace (`ExternalTrace` in `Transition.Pasting`).
@@ -52,6 +57,10 @@ abbrev pub to_lts {ℓ κ} : {Act : Type κ} → IOA {ℓ, κ} Act → LTS {ℓ,
 to_lts {Act = Act} A = record { State = A.State; Action = Act; Init = A.Init; Step = A.Step }
 
 -- ---- Compatible families ----
+
+-- Two members of a countable family at the same place of the list are equal.
+pub same_place {ι} : {I : Type ι} (N : Countable I) (i j : I) → (N.1 i).0 ≡ (N.1 j).0 → i ≡ j
+same_place N i j e = cc ((N.1 i).1, (N.1 j).1, ap N.0 e)
 
 -- A countable family of automata is compatible (Lynch & Tuttle 1989, p. 227, "strongly compatible")
 -- when no two share an output, an internal action belongs to one automaton only, and no action
@@ -94,8 +103,8 @@ bools_end (suc (suc n)) le = refl
 
 -- ---- Roles in a composition ----
 
--- The role that two roles of one action make together: an output hides inputs, and an internal
--- action stays internal.
+-- The role that two roles of one action make together: an output of one that is an input of the other
+-- is an output, and an internal action stays internal.
 abbrev pub compose_role : ActRole → ActRole → ActRole
 compose_role absent r = r
 compose_role r absent = r
@@ -279,14 +288,11 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
     not_internal i a has ne e =
         let j = (role_internal a).0 e in
         elim (ℕ_discrete (N.1 j.0).0 (N.1 i).0) [
-          | yes q ↦ ne (subst (λ k. (A k).role a ≡ internal) (same_place j.0 i q) j.1)
+          | yes q ↦ ne (subst (λ k. (A k).role a ≡ internal) (same_place N j.0 i q) j.1)
           | no q ↦
               let gone = C.internal_private j.0 i a (λ h. q (ap (λ k. (N.1 k).0) h)) j.1 in
               false≢true (sym (ap participates gone) ∙ has)
         ]
-      where
-        same_place : (i j : I) → (N.1 i).0 ≡ (N.1 j).0 → i ≡ j
-        same_place i j e = cc ((N.1 i).1, (N.1 j).1, ap N.0 e)
 
     -- `out(S) = ∪ᵢ out(Sᵢ)`: an action is an output of the composition exactly when it is an output
     -- of a component.

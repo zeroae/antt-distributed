@@ -11,8 +11,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Transition.FairExtension use Countable
 from distributed.Transition.IOA use
     ActRole, CompStep, Compatible, IOA, absent, accept, compose, input, internal, is_external,
-    is_local, local_spreads, not_internal, of_component, output, participates, participates_spreads,
-    restrict_act, role_all, role_internal, some_component, to_lts
+    is_local, local_spreads, none_absent, not_internal, of_component, output, participates,
+    participates_spreads, restrict_act, role_all, role_internal, same_place, some_component, to_lts
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Simulation use ObsTrace, observe
 from distributed.Transition.Temporal use
@@ -56,8 +56,9 @@ mod _ {ℓ κ} {Act : Type κ} (X : IOA {ℓ, κ} Act) where
   abbrev pub Schedule : Seq Act → Type (ℓ ⊔ κ)
   Schedule β = RunTrace (to_lts X) (seen participates X) β
 
-  -- `β|X`: the actions of `β` that `X` has (p. 228). An action that `X` does not have becomes a
-  -- pause.
+  -- `β|X`: the actions of `β` that `X` has. An action that `X` does not have becomes a pause. The
+  -- paper of 1989 does not define this for a sequence of actions; the report of 1987 does
+  -- (MIT/LCS/TR-387, pp. 19 and 23).
   abbrev pub share : Seq Act → Seq Act
   share β = observe_seq (restrict_act X) β
 
@@ -89,13 +90,11 @@ mod _ {ℓ κ τ} {Act : Type κ} (X : IOA {ℓ, κ} Act) (F : FairnessClasses {
 
   -- An external trace of a fair run, which the paper calls a fair behavior (p. 230).
   abbrev pub FairExternalTrace : Seq Act → Type (ℓ ⊔ κ ⊔ τ)
-  FairExternalTrace β =
-      (r : Run (to_lts X)) × Same (observe_seq (seen is_external X) r.0.act) β × FairRun r.0
+  FairExternalTrace = FairTrace is_external
 
   -- A schedule of a fair run.
   abbrev pub FairSchedule : Seq Act → Type (ℓ ⊔ κ ⊔ τ)
-  FairSchedule β =
-      (r : Run (to_lts X)) × Same (observe_seq (seen participates X) r.0.act) β × FairRun r.0
+  FairSchedule = FairTrace participates
 
 -- ---- Roles and what is seen ----
 
@@ -129,12 +128,6 @@ local_has absent e = absurd (false≢true e)
 local_has input e = refl
 local_has output e = refl
 local_has internal e = refl
-
-none_absent : (r : ActRole) → participates r ≡ false → r ≡ absent
-none_absent absent e = refl
-none_absent input e = absurd (false≢true (sym e))
-none_absent output e = absurd (false≢true (sym e))
-none_absent internal e = absurd (false≢true (sym e))
 
 -- An action of a run is an action of its automaton.
 has_action {ℓ κ} : {Act : Type κ} (X : IOA {ℓ, κ} Act) (r : Fragment (to_lts X)) (n : ℕ) (a : Act)
@@ -193,13 +186,10 @@ mod _ {ℓ κ} {Act : Type κ} (X : IOA {ℓ, κ} Act) {s t : X.State} {a : Act}
 
 mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act)
     (C : Compatible N A) where
-  same_place : (i j : I) → (N.1 i).0 ≡ (N.1 j).0 → i ≡ j
-  same_place i j e = cc ((N.1 i).1, (N.1 j).1, ap N.0 e)
-
   -- Equal and different components can be told apart, by their places in the list.
   same_or_not : (i j : I) → (i ≡ j) ⊎ (i ≢ j)
   same_or_not i j = elim (ℕ_discrete (N.1 i).0 (N.1 j).0) [
-    | yes e ↦ inl (same_place i j e)
+    | yes e ↦ inl (same_place N i j e)
     | no h ↦ inr λ e. h (ap (λ k. (N.1 k).0) e)
   ]
 
@@ -821,8 +811,7 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
     where
       go : (j : I) (d : Dec ((N.1 i).0 ≡ (N.1 j).0))
           → Follows (acts j) (c.pos j) none (bump d (c.pos j))
-      go j (yes q) =
-          inr (refl, sym (subst (λ k. acts k (c.pos k) ≡ none) (same_place N A C i j q) e))
+      go j (yes q) = inr (refl, sym (subst (λ k. acts k (c.pos k) ≡ none) (same_place N i j q) e))
       go j (no h) = inl (refl, refl)
   free_moves c i (some a) e u = record {
     act = some a;
@@ -841,7 +830,7 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
       go : (j : I) (d : Dec ((N.1 i).0 ≡ (N.1 j).0))
           → Follows (acts j) (c.pos j) (restrict_act (A j) a) (bump d (c.pos j))
       go j (yes q) = inr (refl,
-          subst (λ k. restrict_act (A k) a ≡ acts k (c.pos k)) (same_place N A C i j q)
+          subst (λ k. restrict_act (A k) a ≡ acts k (c.pos k)) (same_place N i j q)
             (if_seen _ a here ∙ sym e))
       go j (no h) = inl (refl,
           if_hidden _ a (

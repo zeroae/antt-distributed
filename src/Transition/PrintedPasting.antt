@@ -8,7 +8,8 @@
 from Prim.Native.Nat use ℕ, ◌≤◌
 from distributed.Transition.FairExtension use Countable
 from distributed.Transition.IOA use
-    ActRole, Compatible, IOA, absent, compose, internal, is_external, output, participates, to_lts
+    ActRole, Compatible, IOA, absent, compose, internal, is_external, none_absent, output,
+    participates, to_lts
 from distributed.Transition.Pasting use
     FairTrace, FairnessClasses, Only, SeesExternal, all_seen, compose_classes, external_seen,
     fair_traces_paste, seen, share, traces_paste
@@ -96,9 +97,6 @@ unfolding mark_both
 both_unmarked (yes p) true e q = absurd (cc e)
 both_unmarked (yes p) false e q = refl
 both_unmarked (no h) b e q = absurd (h q)
-
-none_absent : (r : ActRole) → participates r ≡ false → r ≡ absent
-none_absent r e = grind_qf
 
 mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) where
   -- Place `n` of the list has a mark when it is the place of a component that has the action.
