@@ -82,6 +82,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
   abbrev E : Type (ν ⊔ υ)
   E = State listed (eager v₀)
 
+  -- What a change at node `n` gives at `m`: the new value if they are the same node, the old one if not.
   at_same {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) (new old : A)
       → n ≡ m
       → if_same listed (eager v₀) d new old ≡ new
