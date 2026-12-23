@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Bounded join-semilattices, joins of lists of updates, and state-based CRDT replicas (CvRDTs).
--- Follows Shapiro, Preguiça, Baquero & Zawirski (SSS 2011), "Conflict-Free Replicated Data Types".
+-- Bounded join-semilattices, and joins of lists of their elements.
+-- The monotonic semilattice property of Shapiro, Preguiça, Baquero & Zawirski (SSS 2011) asks for
+-- less than a `JoinSemilattice`: it is `MonotonicSemilattice` in `Consistency.Replicas`.
 from distributed.Network.Channel use InList, ListSubset, here, there
-from distributed.Transition.LTS use Exec, LTS, nil, step
 from std.List use List, [], ◌∷◌
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
@@ -59,19 +59,19 @@ mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
   join_mono {x₂ = x₂} {y₂ = y₂} hx hy =
       join_lub (le_trans hx (le_join_left x₂ y₂)) (le_trans hy (le_join_right x₂ y₂))
 
-  -- Merge a finite list of replica states / updates starting from `bot`.
+  -- The join of a finite list, starting from `bot`.
   unfoldable pub fold_join : List L.A → L.A
   fold_join [] = L.bot
   fold_join (x ∷ xs) = L.join x (fold_join xs)
 
-  -- Every delivered update is dominated by the folded join.
+  -- Every element of the list is at most the folded join.
   pub fold_join_mem : {x : L.A} (xs : List L.A) → InList x xs → le x (fold_join xs)
   unfolding fold_join
   fold_join_mem [] h = elim h [ ]
   fold_join_mem (y ∷ xs) here = le_join_left y (fold_join xs)
   fold_join_mem (y ∷ xs) (there h) = le_trans (fold_join_mem xs h) (le_join_right y (fold_join xs))
 
-  -- The folded join is the least upper bound of all updates in the list.
+  -- The folded join is the least upper bound of all elements of the list.
   pub fold_join_lub :
       (xs : List L.A) {z : L.A} → ((x : L.A) → InList x xs → le x z) → le (fold_join xs) z
   unfolding fold_join
@@ -79,52 +79,14 @@ mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
   fold_join_lub (y ∷ xs) bound =
       join_lub (bound y here) (fold_join_lub xs λ x hx. bound x (there hx))
 
-  -- Growing the set of delivered updates moves monotonically up the semilattice.
+  -- A list with at least the same elements has a join that is at least as large.
   pub fold_join_list_subset :
       (xs ys : List L.A) → ListSubset xs ys → le (fold_join xs) (fold_join ys)
   fold_join_list_subset xs ys sub = fold_join_lub xs λ x hx. fold_join_mem ys (sub x hx)
 
   -- Two lists with the same elements, in any order and with any duplication, have the same join.
-  -- It is a fact about `fold_join`, on which the convergence argument of Shapiro et al. (2011)
-  -- rests; it is not stated about replicas or executions of `cvrdt_lts`.
+  -- It is a fact about `fold_join`. For replicas and their runs, see `Consistency.Replicas`.
   pub fold_join_same_elements :
       (xs ys : List L.A) → ListSubset xs ys → ListSubset ys xs → fold_join xs ≡ fold_join ys
   fold_join_same_elements xs ys sub1 sub2 =
       le_antisymm (fold_join_list_subset xs ys sub1) (fold_join_list_subset ys xs sub2)
-
--- State-based CRDT (CvRDT) replica LTS: local updates are inflationary (`s ≤ s'`) and remote
--- merges take the join `s ⊔ remote`.
-pub data CvRdtAct {ℓ} (A Op : Type ℓ) : Type ℓ where
-  local_op : Op → CvRdtAct A Op
-  merge_remote : A → CvRdtAct A Op
-
-pub record CvRdtSpec {ℓ} (L : JoinSemilattice {ℓ}) (Op : Type ℓ) : Type ℓ where
-  pub apply : L.A → Op → L.A
-  pub inflationary : (s : L.A) (op : Op) → le {L = L} s (apply s op)
-
-pub data CvRdtStep {ℓ} {L : JoinSemilattice {ℓ}} {Op : Type ℓ} (spec : CvRdtSpec L Op)
-    : L.A → CvRdtAct L.A Op → L.A → Type ℓ where
-  cv_local : {s : L.A} {op : Op} → CvRdtStep spec s (local_op op) (spec.apply s op)
-  cv_merge : {s r : L.A} → CvRdtStep spec s (merge_remote r) (L.join s r)
-
-abbrev pub cvrdt_lts {ℓ} : {L : JoinSemilattice {ℓ}} {Op : Type ℓ} → CvRdtSpec L Op → LTS {ℓ, ℓ}
-cvrdt_lts {L = L} {Op = Op} spec = record {
-  State = L.A;
-  Action = CvRdtAct L.A Op;
-  Init = λ s. s ≡ L.bot;
-  Step = CvRdtStep spec;
-}
-
--- Inflationary execution monotonicity: every CvRDT replica moves monotonically up the semilattice.
-pub cvrdt_monotone {ℓ} :
-    {L : JoinSemilattice {ℓ}} {Op : Type ℓ} (spec : CvRdtSpec L Op) {s t : L.A}
-    {xs : List (CvRdtAct L.A Op)}
-    → Exec (cvrdt_lts spec) s xs t
-    → le {L = L} s t
-cvrdt_monotone {L = L} spec nil = le_refl {L = L} _
-cvrdt_monotone {L = L} spec {t = t} (step (cv_local {s = s} {op = op}) rest) =
-    le_trans {L = L} {x = s} {y = spec.apply s op} {z = t} (spec.inflationary s op)
-      (cvrdt_monotone spec rest)
-cvrdt_monotone {L = L} spec {t = t} (step (cv_merge {s = s} {r = r}) rest) =
-    le_trans {L = L} {x = s} {y = L.join s r} {z = t} (le_join_left {L = L} s r)
-      (cvrdt_monotone spec rest)

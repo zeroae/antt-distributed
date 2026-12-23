@@ -1,6 +1,6 @@
 # A replica is correct when it has not crashed for ever
 
-Status: Proposed
+Status: Accepted
 
 Shapiro et al. promise that an update at one correct replica reaches all correct ones, and call a process correct when it is "non-crashed", which is about one moment. Read so, the promise fails in a run where every channel works: a replica makes an update and crashes for ever before it sends anything. Their crashed processes may recover with their memory intact, so a crash is a pause, perhaps for ever. We call a replica correct in a run when it is always up again later. The paper's assumptions on its channels then give eventual delivery.
 

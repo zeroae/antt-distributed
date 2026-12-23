@@ -1,7 +1,7 @@
 {
   "name": "@zeroae/antt-distributed",
   "version": "0.2.0",
-  "description": "Foundational mathematics of distributed systems in AnTT. The library distributed (zero axioms) covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, and network calculus. The library distributed_classical adds theorems that need excluded middle, the one axiom that it accepts.",
+  "description": "Foundational mathematics of distributed systems in AnTT. The library distributed (zero axioms) covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, strong eventual consistency of replicated data types, join-semilattices, PCMs, and network calculus. The library distributed_classical adds theorems that need excluded middle, the one axiom that it accepts.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

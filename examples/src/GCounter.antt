@@ -1,57 +1,185 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Example 1: Grow-Only Counter (G-Counter) state-based CRDT (Shapiro et al., SSS 2011).
--- Demonstrates `Algebra.Semilattice` + `Time.VectorClock` + `Impossibility.Calm`.
-from Prim.Native.Nat use ℕ, ◌≤◌
-from distributed.Algebra.Semilattice use
-    CvRdtSpec, JoinSemilattice, fold_join, fold_join_same_elements
-from distributed.Impossibility.Calm use MonotonePred, monotone_pred_holds_of_larger_fold
-from distributed.Network.Channel use ListSubset
+-- Example 1: The grow-only counter of two replicas, a state-based object (Shapiro et al., SSS 2011).
+-- `gcounter` is complete: the object, its proof of the monotonic semilattice property, and Theorem 1
+-- applied to it. Each of its replicas raises its own entry. In `named_gcounter` the caller names the
+-- entry, and the same execution shows that this counter loses an update. "The count is at least `k`" is
+-- a monotone answer of `gcounter`: true at one replica, it can be relied on at the others.
+-- Demonstrates `Consistency.Replicas` + `Time.VectorClock`.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from distributed.Consistency.Replicas use
+    Correct, Delivered, EventualDelivery, MonotoneAnswer, MonotonicSemilattice, Object, ReplicaAct,
+    Replicas, StateWithCausalHistory, StrongEventualConsistency, Update,
+    delivery_gives_strong_eventual_consistency, do_merge, do_send, do_update, merge, merged,
+    monotone_answer_holds, monotone_answer_spreads, put, replica_lts, send, update, updated
+from distributed.Network.Channel use here
 from distributed.Time.VectorClock use
-    VC, vc_join, vc_join_assoc, vc_join_comm, vc_join_idem, vc_join_zero_left, vc_tick, vc_tick_le,
-    vc_zero
-from std.List use List
-from std.Path use ap, fun_ext, ◌≡◌
+    VC, vc_join, vc_join_left, vc_join_lub, vc_join_right, vc_le, vc_le_refl, vc_le_trans, vc_tick,
+    vc_tick_le, vc_zero
+from distributed.Transition.LTS use Exec, nil, step
+from distributed.Transition.Temporal use Run
+from std.Bool use Bool, Bool-discrete, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
 
--- The G-Counter join-semilattice over `VC = ℕ → ℕ` with pointwise `max` and bottom `vc_zero`.
-abbrev pub gcounter_lat : JoinSemilattice {0}
-gcounter_lat = record {
-  A = VC;
-  bot = vc_zero;
-  join = vc_join;
-  join_assoc = vc_join_assoc;
-  join_comm = vc_join_comm;
-  join_idem = vc_join_idem;
-  join_bot_left = vc_join_zero_left;
+-- The entry of each of the two replicas, `true` and `false`.
+abbrev pub entry : Bool → ℕ
+entry p = cond p 0 1
+
+-- The counter. A state has a number for each entry, an update raises the entry of the replica that
+-- makes it, a merge takes the larger number at each entry, and the one read gives the sum.
+abbrev pub gcounter : Object {0, 0, 0, 0, 0} Bool
+gcounter = record {
+  State = VC;
+  Args = Unit;
+  Read = Unit;
+  Answer = ℕ;
+  start = vc_zero;
+  read = λ s x. s (entry true) + s (entry false);
+  update = λ s p a. vc_tick (entry p) s;
+  merge = vc_join;
 }
 
--- Local increment at replica `p` is inflationary (`le v (vc_tick p v)`).
-pub gcounter_spec : CvRdtSpec gcounter_lat ℕ
-gcounter_spec = record {
-  apply = λ v p. vc_tick p v;
-  inflationary = λ v p. fun_ext λ i. grind (vc_tick_le p v i);
+pub gcounter_semilattice : MonotonicSemilattice gcounter
+gcounter_semilattice = record {
+  le = vc_le;
+  refl_le = vc_le_refl;
+  trans_le = vc_le_trans;
+  antisym = λ h k x. omega (h 0, h 1, k 0, k 1);
+  merge_left = vc_join_left;
+  merge_right = vc_join_right;
+  merge_least = λ {s} {t} {u} h k. (vc_join_lub s t u).1 (h, k);
+  update_grows = λ s p a. vc_tick_le (entry p) s;
 }
 
--- Two lists that hold the same G-Counter states, in any order and with any duplication, fold to the
--- same counter vector.
-pub gcounter_fold_join_same_elements : (xs ys : List VC)
-    → ListSubset xs ys
-    → ListSubset ys xs
-    → fold_join {L = gcounter_lat} xs ≡ fold_join {L = gcounter_lat} ys
-gcounter_fold_join_same_elements xs ys sub1 sub2 =
-    fold_join_same_elements {L = gcounter_lat} xs ys sub1 sub2
+-- Theorem 1 for the counter.
+pub gcounter_strong_eventual_consistency : (r : Run (replica_lts Bool-discrete gcounter))
+    → EventualDelivery Bool-discrete gcounter r.0
+    → StrongEventualConsistency Bool-discrete gcounter r.0
+gcounter_strong_eventual_consistency =
+    delivery_gives_strong_eventual_consistency Bool-discrete gcounter gcounter_semilattice
 
--- "Entry `p` of the counter is at least `k`" is a monotone predicate on counter vectors.
-pub gcounter_threshold_monotone : (p k : ℕ) → MonotonePred gcounter_lat λ v. k ≤ v p
-gcounter_threshold_monotone p k x y hxy hkx =
-    let eq_p : vc_join x y p ≡ y p = ap (λ f. f p) hxy in grind (hkx, eq_p)
+-- "The count is at least `k`", which stays true as the state grows.
+abbrev pub CountAtLeast : ℕ → VC → Type 0
+CountAtLeast k s = k ≤ gcounter.read s tt
 
--- If entry `p` of the join of `xs` is at least `k`, so is entry `p` of the join of any list
--- `global` that holds every element of `xs`.
-pub gcounter_threshold_holds_of_larger_fold : (p k : ℕ) (xs global : List VC)
-    → ListSubset xs global
-    → k ≤ (fold_join {L = gcounter_lat} xs) p
-    → k ≤ (fold_join {L = gcounter_lat} global) p
-gcounter_threshold_holds_of_larger_fold p k xs global sub h =
-    monotone_pred_holds_of_larger_fold gcounter_lat (λ v. k ≤ v p) (gcounter_threshold_monotone p k)
-      xs global sub h
+pub count_at_least_is_monotone : (k : ℕ) → MonotoneAnswer gcounter_semilattice (CountAtLeast k)
+unfolding gcounter_semilattice
+count_at_least_is_monotone k s t le p = omega (p, le 0, le 1)
+
+-- When one replica reads a count of at least `k`, so does every replica that has at least the same
+-- updates, at any two moments.
+pub gcounter_count_at_least_holds :
+    (r : Run (replica_lts Bool-discrete gcounter)) (k : ℕ) (i j : Bool) (n m : ℕ)
+    → ((u : Update Bool Unit)
+        → Delivered gcounter (r.0.state n) i u
+        → Delivered gcounter (r.0.state m) j u)
+    → CountAtLeast k ((r.0.state n).replica i).state
+    → CountAtLeast k ((r.0.state m).replica j).state
+gcounter_count_at_least_holds r k =
+    monotone_answer_holds Bool-discrete gcounter gcounter_semilattice r (CountAtLeast k)
+      (count_at_least_is_monotone k)
+
+-- With eventual delivery, when one correct replica reads a count of at least `k`, every correct
+-- replica does so from some later position on.
+pub gcounter_count_at_least_spreads : (r : Run (replica_lts Bool-discrete gcounter))
+    → EventualDelivery Bool-discrete gcounter r.0
+    → (k : ℕ) (i j : Bool) → Correct Bool-discrete gcounter r.0 i
+    → Correct Bool-discrete gcounter r.0 j
+    → (n : ℕ) → CountAtLeast k ((r.0.state n).replica i).state
+    → (m : ℕ) × (n ≤ m) × ((l : ℕ) → m ≤ l → CountAtLeast k ((r.0.state l).replica j).state)
+gcounter_count_at_least_spreads r delivery k =
+    monotone_answer_spreads Bool-discrete gcounter gcounter_semilattice r delivery (CountAtLeast k)
+      (count_at_least_is_monotone k)
+
+-- The counter whose caller names the entry to raise, as in the vector object of the paper (section
+-- 4.1), so two replicas may raise the same one. All else is as in `gcounter`. The caller may name any
+-- number, but the read adds only the entries of `true` and `false`, 0 and 1. So an update to any other
+-- entry is never counted, even at the replica that makes it and with no merge.
+abbrev pub named_gcounter : Object {0, 0, 0, 0, 0} Bool
+named_gcounter = record {
+  State = VC;
+  Args = ℕ;
+  Read = Unit;
+  Answer = ℕ;
+  start = vc_zero;
+  read = λ s x. s (entry true) + s (entry false);
+  update = λ s p e. vc_tick e s;
+  merge = vc_join;
+}
+
+pub named_gcounter_semilattice : MonotonicSemilattice named_gcounter
+named_gcounter_semilattice = record {
+  le = vc_le;
+  refl_le = vc_le_refl;
+  trans_le = vc_le_trans;
+  antisym = λ h k x. omega (h 0, h 1, k 0, k 1);
+  merge_left = vc_join_left;
+  merge_right = vc_join_right;
+  merge_least = λ {s} {t} {u} h k. (vc_join_lub s t u).1 (h, k);
+  update_grows = λ s p e. vc_tick_le e s;
+}
+
+-- One execution, for any object on two replicas: replica `true` updates with the arguments `a` and
+-- replica `false` with `b`, then `true` sends its state and `false` merges it.
+mod _ (o : Object {0, 0, 0, 0, 0} Bool) (a b : o.Args) where
+  abbrev first_state : Replicas o
+  first_state = record {
+    replica = λ i. record { state = o.start; causal_history = [] };
+    count = λ i. 0;
+    up = λ i. true;
+    sent = [];
+  }
+
+  abbrev after_update : Replicas o → Bool → o.Args → Replicas o
+  after_update c p x = record c {
+    replica = put Bool-discrete p (updated o c p x) c.replica;
+    count = put Bool-discrete p (suc (c.count p)) c.count;
+  }
+
+  abbrev after_send : Replicas o → Bool → Replicas o
+  after_send c p = record c { sent = c.sent ++ [ c.replica p ] }
+
+  abbrev after_merge : Replicas o → Bool → StateWithCausalHistory o → Replicas o
+  after_merge c p m = record c {
+    replica = put Bool-discrete p (merged o (c.replica p) m) c.replica;
+    count = put Bool-discrete p (suc (c.count p)) c.count;
+  }
+
+  abbrev both_updated : Replicas o
+  both_updated = after_update (after_update first_state true a) false b
+
+  abbrev pub last_state : Replicas o
+  last_state = after_merge (after_send both_updated true) false (both_updated.replica true)
+
+  abbrev pub update_update_send_merge : List (ReplicaAct o)
+  update_update_send_merge =
+      [ update true a, update false b, send true, merge false (both_updated.replica true) ]
+
+  -- It starts in an initial state, and each action is a step of the system.
+  pub two_updates_merged :
+      (s : Replicas o) × (replica_lts Bool-discrete o).Init s
+      × Exec (replica_lts Bool-discrete o) s update_update_send_merge last_state
+  two_updates_merged = (first_state, (λ i. refl, λ i. refl, λ i. refl, refl),
+      step (do_update refl)
+        (step (do_update refl) (step (do_send refl) (step (do_merge refl here) nil))))
+
+  -- At its end two updates are delivered at replica `false`: the first one of each replica.
+  abbrev pub TwoDelivered : Type 0
+  TwoDelivered =
+      (last_state.replica false).causal_history
+      ≡ [ record { by = true; number = 1; args = a }, record { by = false; number = 1; args = b } ]
+
+-- Two updates are delivered at replica `false`, and there `gcounter` says 2.
+pub gcounter_counts_both :
+    TwoDelivered gcounter tt tt
+    × (gcounter.read ((last_state gcounter tt tt).replica false).state tt ≡ 2)
+gcounter_counts_both = (refl, refl)
+
+-- In the same execution both callers name entry 0. Two updates are delivered at replica `false`, and
+-- there `named_gcounter` says 1. It has the monotonic semilattice property too, so Theorem 1
+-- holds of it, and its replicas converge. Convergence does not mean that the answer is right.
+pub named_gcounter_loses_one :
+    TwoDelivered named_gcounter 0 0
+    × (named_gcounter.read ((last_state named_gcounter 0 0).replica false).state tt ≡ 1)
+named_gcounter_loses_one = (refl, refl)

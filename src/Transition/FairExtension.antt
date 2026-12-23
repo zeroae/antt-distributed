@@ -370,8 +370,9 @@ mod _ {ℓ κ α β ι} {M : LTS {ℓ, κ}} {Class : Type ι}
 -- ---- From a finite execution ----
 
 mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
-  -- One step in front of a run from any state.
-  front :
+  -- One transition in front of a run from any state. The new run starts in `s`, takes the transition,
+  -- and then does what `r` does, one position later.
+  unfoldable pub front :
       {s u : M.State} {a : M.Action} (r : Fragment M) → r.state 0 ≡ u → M.Step s a u → Fragment M
   front {s} {a} r eq h = record { state = states; act = acts; next = nexts }
     where
@@ -389,7 +390,9 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
 
   mod _ {s u : M.State} {a : M.Action} (r : Fragment M) (eq : r.state 0 ≡ u)
       (h : M.Step s a u) where
-    front_begins : {t : M.State} {xs : List M.Action} (ex : Exec M u xs t) (e : ℕ)
+    -- If `r` begins with a finite execution, the new run begins with the transition and then that
+    -- execution.
+    pub front_begins : {t : M.State} {xs : List M.Action} (ex : Exec M u xs t) (e : ℕ)
         → Begins r ex e
         → Begins (front r eq h) (step h ex) (suc e)
     unfolding front exec_states

@@ -1,0 +1,702 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Replicas of a state-based object, and strong eventual consistency, as Shapiro, Preguiça, Baquero &
+-- Zawirski define them in "Conflict-free Replicated Data Types" (SSS 2011, sections 2.1 to 2.3). The
+-- replicas update, answer reads, send their state, merge a state that was sent, crash, and recover with
+-- their memory intact. Theorem 1 of the paper: every run with eventual delivery, finite or infinite,
+-- of an object with the monotonic semilattice property is strongly eventually consistent. Channels that
+-- work as section 2.1 says give eventual delivery. Two theorems on monotone answers, which are not in
+-- the paper, say what an answer at one replica is worth at the others.
+--
+-- The system takes `same : Discrete Proc`, which compares the names of the processes. The paper has a
+-- finite set of processes, {p₀, …, pₙ₋₁}, whose names can always be compared, so it does not ask for
+-- this. It is needed here because a step changes the replica at one process and keeps all the others,
+-- so the state after it depends on whether a process is the one that acted. The set of processes need
+-- not be finite.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Network.Channel use
+    InList, here, in_append_inv, in_append_left, in_append_right, there
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use Fragment, Run, StepOrPause
+from native.Decide use ℕ_discrete
+from std.Bool use Bool, false, true
+from std.HLevel use Discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ---- The object ----
+
+-- A state-based object `(S, s⁰, q, u, m)`: "The replica at process pᵢ has state sᵢ ∈ S", "the initial
+-- state is s⁰", and there are a query method `q`, here `read`, an update method `u`, and a method `m`
+-- that "serves to merge the state from a remote replica" (p. 3). `Read` holds what can be asked, and
+-- `Args` the arguments of an update.
+--
+-- An update is given the process that makes it, which the paper's `u` is not. An object may ignore it,
+-- and the paper's objects are those that do.
+--
+-- A method can always run. An update with a precondition is one that changes nothing when the
+-- precondition fails.
+pub record Object {π σ ο χ ν} (Proc : Type π)
+    : Type (π ⊔ (σ + 1) ⊔ (ο + 1) ⊔ (χ + 1) ⊔ (ν + 1)) where
+  pub State : Type σ
+  pub Args : Type ο
+  pub Read : Type χ
+  pub Answer : Type ν
+  pub start : State
+  pub read : State → Read → Answer
+  pub update : State → Proc → Args → State
+  pub merge : State → State → State
+
+-- "We define state equivalence s ≡ s′ if all queries return the same result for s and s′" (p. 3).
+abbrev pub Equivalent {π σ ο χ ν} :
+    {Proc : Type π} (o : Object {π, σ, ο, χ, ν} Proc) → o.State → o.State → Type (χ ⊔ ν)
+Equivalent o s t = (x : o.Read) → o.read s x ≡ o.read t x
+
+-- The monotonic semilattice property (Definition 4): the states have a partial order, merging two
+-- states computes their least upper bound, and "State is monotonically non-decreasing across updates".
+-- As in the paper, `antisym` asks of two states that are each at most the other that they are
+-- equivalent, not that they are equal: "We require that x ≤ y ∧ y ≤ x ⇒ x ≡ y" (p. 5). Nothing asks
+-- that `start`, or any other state, is the least one.
+pub record MonotonicSemilattice {π σ ο χ ν} {Proc : Type π} (o : Object {π, σ, ο, χ, ν} Proc)
+    : Type (π ⊔ (σ + 1) ⊔ ο ⊔ χ ⊔ ν) where
+  pub le : o.State → o.State → Type σ
+  pub refl_le : (s : o.State) → le s s
+  pub trans_le : {s t u : o.State} → le s t → le t u → le s u
+  pub antisym : {s t : o.State} → le s t → le t s → Equivalent o s t
+  pub merge_left : (s t : o.State) → le s (o.merge s t)
+  pub merge_right : (s t : o.State) → le t (o.merge s t)
+  pub merge_least : {s t u : o.State} → le s u → le t u → le (o.merge s t) u
+  pub update_grows : (s : o.State) (p : Proc) (a : o.Args) → le s (o.update s p a)
+
+-- ---- The system of replicas ----
+
+-- An update as an event, the paper's `uᵢᵏ(a)`: process `by` made it as its method execution number
+-- `number`, counted from 1, with the arguments `args`. Doing the same thing twice makes two updates,
+-- since their numbers differ.
+pub record Update {π ο} (Proc : Type π) (Args : Type ο) : Type (π ⊔ ο) where
+  pub by : Proc
+  pub number : ℕ
+  pub args : Args
+
+-- `f` with the value at `p` replaced by `x`.
+abbrev pub put {π ξ} :
+    {Proc : Type π} {X : Type ξ} → Discrete Proc → Proc → X → (Proc → X) → Proc → X
+put same p x f i = elim (same p i) [ yes _ ↦ x | no _ ↦ f i ]
+
+mod _ {π σ ο χ ν} {Proc : Type π} (o : Object {π, σ, ο, χ, ν} Proc) where
+  -- A state with its causal history (Definition 1): the updates that it rests on. A replica holds
+  -- one, and what is sent is one. The causal history is there to state the theorems. No step depends
+  -- on it: which steps there are, and the states that they give, are the same whatever it holds.
+  pub record StateWithCausalHistory : Type (π ⊔ σ ⊔ ο) where
+    pub state : o.State
+    pub causal_history : List (Update Proc o.Args)
+
+  -- All the replicas, and the states that were sent.
+  pub record Replicas : Type (π ⊔ σ ⊔ ο) where
+    -- The replica at each process.
+    pub replica : Proc → StateWithCausalHistory
+    -- How many methods each process has executed: reads, updates and merges.
+    pub count : Proc → ℕ
+    -- Whether each process is up, which means that it is not crashed at this moment.
+    pub up : Proc → Bool
+    -- Every state that was ever sent. Nothing leaves this list, so a sent state may arrive many
+    -- times, in any order, or never.
+    pub sent : List StateWithCausalHistory
+
+  pub data ReplicaAct : Type (π ⊔ σ ⊔ ο) where
+    -- Some read. It changes no state, so which read it is makes no difference.
+    read : Proc → ReplicaAct
+    update : Proc → o.Args → ReplicaAct
+    send : Proc → ReplicaAct
+    merge : Proc → StateWithCausalHistory → ReplicaAct
+    crash : Proc → ReplicaAct
+    recover : Proc → ReplicaAct
+
+  -- What the replica at `p` holds after an update there: the update joins the causal history.
+  abbrev pub updated : Replicas → Proc → o.Args → StateWithCausalHistory
+  updated c p a = record {
+    state = o.update (c.replica p).state p a;
+    causal_history =
+        record { by = p; number = suc (c.count p); args = a } ∷ (c.replica p).causal_history;
+  }
+
+  -- What a replica that holds `x` holds after it merges `m`: "the local and remote histories are
+  -- unioned together".
+  abbrev pub merged : StateWithCausalHistory → StateWithCausalHistory → StateWithCausalHistory
+  merged x m = record {
+    state = o.merge x.state m.state;
+    causal_history = m.causal_history ++ x.causal_history;
+  }
+
+  -- Update `u` is delivered at replica `i`: "it is included in the causal history at that replica".
+  abbrev pub Delivered : Replicas → Proc → Update Proc o.Args → Type (π ⊔ ο)
+  Delivered c i u = InList u (c.replica i).causal_history
+
+  -- Replicas `i` and `j` have the same causal history, as a set of updates: the paper's `cᵢ = cⱼ`.
+  abbrev pub SameUpdates : Replicas → Proc → Proc → Type (π ⊔ ο)
+  SameUpdates c i j = (u : Update Proc o.Args) → Delivered c i u ↔ Delivered c j u
+
+  -- Replicas `i` and `j` have equivalent states: all reads agree.
+  abbrev pub Agree : Replicas → Proc → Proc → Type (χ ⊔ ν)
+  Agree c i j = Equivalent o (c.replica i).state (c.replica j).state
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc) where
+  -- A process that is up can execute a method, send its state, or crash. A crashed one can only
+  -- recover, "with its memory intact": neither a crash nor a recovery changes a state. A replica merges
+  -- only a state that was sent.
+  pub data ReplicaStep : Replicas o → ReplicaAct o → Replicas o → Type (π ⊔ σ ⊔ ο) where
+    do_read : {c : Replicas o} {p : Proc}
+        → c.up p ≡ true
+        → ReplicaStep c (read p) (record c { count = put same p (suc (c.count p)) c.count })
+    do_update : {c : Replicas o} {p : Proc} {a : o.Args}
+        → c.up p ≡ true
+        → ReplicaStep c (update p a) (record c {
+          replica = put same p (updated o c p a) c.replica;
+          count = put same p (suc (c.count p)) c.count;
+        })
+    do_send : {c : Replicas o} {p : Proc}
+        → c.up p ≡ true
+        → ReplicaStep c (send p) (record c { sent = c.sent ++ [ c.replica p ] })
+    do_merge : {c : Replicas o} {p : Proc} {m : StateWithCausalHistory o}
+        → c.up p ≡ true
+        → InList m c.sent
+        → ReplicaStep c (merge p m) (record c {
+          replica = put same p (merged o (c.replica p) m) c.replica;
+          count = put same p (suc (c.count p)) c.count;
+        })
+    do_crash : {c : Replicas o} {p : Proc}
+        → c.up p ≡ true
+        → ReplicaStep c (crash p) (record c { up = put same p false c.up })
+    do_recover : {c : Replicas o} {p : Proc}
+        → c.up p ≡ false
+        → ReplicaStep c (recover p) (record c { up = put same p true c.up })
+
+  -- The replicas of `o`, one at each process. At the start each holds the start state and an empty
+  -- causal history, each is up, and nothing was sent.
+  abbrev pub replica_lts : LTS {π ⊔ σ ⊔ ο, π ⊔ σ ⊔ ο}
+  replica_lts = record {
+    State = Replicas o;
+    Action = ReplicaAct o;
+    Init = λ c.
+        ((i : Proc) → c.replica i ≡ record { state = o.start; causal_history = [] })
+        × ((i : Proc) → c.count i ≡ 0)
+        × ((i : Proc) → c.up i ≡ true)
+        × (c.sent ≡ []);
+    Step = ReplicaStep;
+  }
+
+  -- ---- Strong eventual consistency ----
+
+  -- Replica `i` is correct in the run: it is not crashed for ever, so from every position on it is up
+  -- again later. The paper prints "A non-crashed process is said correct" (p. 2), which is about one
+  -- moment. Read so, eventual delivery fails even where every channel works: a replica makes an update,
+  -- and crashes for ever before it sends anything.
+  abbrev pub Correct : Fragment replica_lts → Proc → Type 0
+  Correct r i = (n : ℕ) → (m : ℕ) × (n ≤ m) × ((r.state m).up i ≡ true)
+
+  -- Definition 2, eventual delivery: "An update delivered at some correct replica is eventually
+  -- delivered to all correct replicas: ∀i, j : f ∈ cᵢ ⇒ ◇f ∈ cⱼ."
+  abbrev pub EventualDelivery : Fragment replica_lts → Type (π ⊔ ο)
+  EventualDelivery r =
+      (i j : Proc)
+      → Correct r i
+      → Correct r j
+      → (u : Update Proc o.Args) (n : ℕ) → Delivered o (r.state n) i u
+      → (m : ℕ) × (n ≤ m) × Delivered o (r.state m) j u
+
+  -- The assumption on the channels (section 2.1, p. 3): "we will assume hereafter a fully connected
+  -- communication graph, where every arc is a fair-lossy channel. Infinitely often, the replica at pᵢ
+  -- sends (if it is correct) its current state to pⱼ; replica pⱼ (if it is correct) merges the received
+  -- state into its local state by executing method m." So for two different correct replicas `i` and
+  -- `j`, from every position on, `j` later merges a state that `i` has at that position or later. That
+  -- `j` merges states of `i` infinitely often would say too little, since they could all be old ones.
+  abbrev pub FairChannels : Fragment replica_lts → Type (π ⊔ σ ⊔ ο)
+  FairChannels r =
+      (i j : Proc)
+      → (i ≡ j → ⊥)
+      → Correct r i
+      → Correct r j
+      → (n : ℕ)
+      → (t : ℕ) × (n ≤ t) × ((m : ℕ) × (t ≤ m) × (r.act m ≡ some (merge j ((r.state t).replica i))))
+
+  -- Definition 2, convergence: "Correct replicas that have delivered the same updates eventually reach
+  -- equivalent state: ∀i, j : □cᵢ = cⱼ ⇒ ◇□sᵢ ≡ sⱼ." It is asked from every position on, and of all
+  -- replicas, as the formula is.
+  abbrev pub Convergence : Fragment replica_lts → Type (π ⊔ ο ⊔ χ ⊔ ν)
+  Convergence r =
+      (i j : Proc) (n : ℕ)
+      → ((m : ℕ) → n ≤ m → SameUpdates o (r.state m) i j)
+      → (m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → Agree o (r.state k) i j)
+
+  -- Definition 2, termination: "All method executions terminate." A method is a function, and each
+  -- execution of it is one step. So it says that at every position a process that is up can execute
+  -- each method to its end: a read, any update, and a merge of any state that was sent.
+  abbrev pub Termination : Fragment replica_lts → Type (π ⊔ σ ⊔ ο)
+  Termination r =
+      (n : ℕ) (p : Proc)
+      → (r.state n).up p ≡ true
+      → ((d : Replicas o) × ReplicaStep (r.state n) (read p) d)
+        × ((a : o.Args) → (d : Replicas o) × ReplicaStep (r.state n) (update p a) d)
+        × ((m : StateWithCausalHistory o)
+            → InList m (r.state n).sent
+            → (d : Replicas o) × ReplicaStep (r.state n) (merge p m) d)
+
+  -- Definition 3, strong convergence: "Correct replicas that have delivered the same updates have
+  -- equivalent state: ∀i, j : cᵢ = cⱼ ⇒ sᵢ ≡ sⱼ." It is asked at every position, and of all replicas,
+  -- crashed ones too.
+  abbrev pub StrongConvergence : Fragment replica_lts → Type (π ⊔ ο ⊔ χ ⊔ ν)
+  StrongConvergence r =
+      (i j : Proc) (n : ℕ) → SameUpdates o (r.state n) i j → Agree o (r.state n) i j
+
+  -- Definition 3: "An object is Strongly Eventually Consistent if it is Eventually Consistent and"
+  -- has strong convergence. Eventually consistent is the first three clauses (Definition 2).
+  pub record StrongEventualConsistency (r : Fragment replica_lts) : Type (π ⊔ σ ⊔ ο ⊔ χ ⊔ ν) where
+    pub delivery : EventualDelivery r
+    pub convergence : Convergence r
+    pub termination : Termination r
+    pub strong_convergence : StrongConvergence r
+
+  -- Termination holds of every object and every run, from any state.
+  pub termination : (r : Fragment replica_lts) → Termination r
+  termination r n p up = ((_, do_read up), λ a. (_, do_update up), λ m h. (_, do_merge up h))
+
+-- ---- The invariant ----
+
+in_single {ℓ} : {A : Type ℓ} {x y : A} → InList x [ y ] → x ≡ y
+in_single here = refl
+in_single (there h) = elim h [ ]
+
+mod _ {π} {Proc : Type π} (same : Discrete Proc) where
+  -- What holds of `x` at `p`, and of `f` everywhere, holds of `f` with `x` put at `p`.
+  put_all {μ ξ} : {X : Type ξ} (P : Proc → X → Type μ) (p : Proc) (x : X) (f : Proc → X)
+      → P p x
+      → ((i : Proc) → P i (f i))
+      → (i : Proc) → P i (put same p x f i)
+  put_all P p x f hx hf i = go (same p i)
+    where
+      go : (d : Dec (p ≡ i)) → P i (elim d [ yes _ ↦ x | no _ ↦ f i ])
+      go (yes e) = subst (λ j. P j x) e hx
+      go (no _) = hf i
+
+  put_count :
+      (p : Proc) (count : Proc → ℕ) (q : Proc) → count q ≤ put same p (suc (count p)) count q
+  put_count p count = put_all (λ q n. count q ≤ n) p (suc (count p)) count omega λ q. omega
+
+  -- At `p` itself it is `x`.
+  put_here {ξ} : {X : Type ξ} (p : Proc) (x : X) (f : Proc → X) → put same p x f p ≡ x
+  put_here p x f = go (same p p)
+    where
+      go : (d : Dec (p ≡ p)) → elim d [ yes _ ↦ x | no _ ↦ f p ] ≡ x
+      go (yes _) = refl
+      go (no e) = absurd (e refl)
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) where
+  -- A table of results: for a process and a number, the state that this method execution left, where
+  -- it was an update.
+  abbrev Results : Type (π ⊔ σ)
+  Results = Proc → ℕ → o.State
+
+  -- The invariant. A state with its causal history is sound when the state is a least upper bound of
+  -- the start state and the results of the updates in the causal history.
+  record Sound (res : Results) (count : Proc → ℕ) (x : StateWithCausalHistory o)
+      : Type (π ⊔ σ ⊔ ο) where
+    above_start : sl.le o.start x.state
+    above : (u : Update Proc o.Args) → InList u x.causal_history → sl.le (res u.by u.number) x.state
+    least : (z : o.State)
+        → sl.le o.start z
+        → ((u : Update Proc o.Args) → InList u x.causal_history → sl.le (res u.by u.number) z)
+        → sl.le x.state z
+    counted : (u : Update Proc o.Args) → InList u x.causal_history → u.number ≤ count u.by
+
+  record AllSound (res : Results) (c : Replicas o) : Type (π ⊔ σ ⊔ ο) where
+    replicas : (i : Proc) → Sound res c.count (c.replica i)
+    transit : (m : StateWithCausalHistory o) → InList m c.sent → Sound res c.count m
+
+  -- `res'` has the same results as `res` for the executions counted so far, and may have more.
+  abbrev Extends : Results → (Proc → ℕ) → Results → (Proc → ℕ) → Type (π ⊔ σ)
+  Extends res count res' count' =
+      ((q : Proc) (k : ℕ) → k ≤ count q → res' q k ≡ res q k) × ((q : Proc) → count q ≤ count' q)
+
+  extends_refl : (res : Results) (count : Proc → ℕ) → Extends res count res count
+  extends_refl res count = (λ q k le. refl, λ q. omega)
+
+  sound_later : {res res' : Results} {count count' : Proc → ℕ} {x : StateWithCausalHistory o}
+      → Extends res count res' count'
+      → Sound res count x
+      → Sound res' count' x
+  sound_later {res} {res'} {count} {count'} {x} ext s = record {
+    above_start = s.above_start;
+    above = λ u h.
+        subst (λ y. sl.le y x.state) (sym (ext.0 u.by u.number (s.counted u h))) (s.above u h);
+    least = λ z hz hs.
+        s.least z hz λ u h. subst (λ y. sl.le y z) (ext.0 u.by u.number (s.counted u h)) (hs u h);
+    counted = λ u h. omega (s.counted u h, ext.1 u.by);
+  }
+
+  sound_start : (res : Results) (count : Proc → ℕ)
+      → Sound res count (record { state = o.start; causal_history = [] })
+  sound_start res count = record {
+    above_start = sl.refl_le o.start;
+    above = λ u h. elim h [ ];
+    least = λ z hz hs. hz;
+    counted = λ u h. elim h [ ];
+  }
+
+  -- After a merge: a least upper bound of two least upper bounds is one of everything below them.
+  sound_merged : {res : Results} {count : Proc → ℕ} (x m : StateWithCausalHistory o)
+      → Sound res count x
+      → Sound res count m
+      → Sound res count (merged o x m)
+  sound_merged x m sx sm = record {
+    above_start = sl.trans_le sx.above_start (sl.merge_left x.state m.state);
+    above = λ u h. elim (in_append_inv m.causal_history x.causal_history h) [
+      | inl a ↦ sl.trans_le (sm.above u a) (sl.merge_right x.state m.state)
+      | inr b ↦ sl.trans_le (sx.above u b) (sl.merge_left x.state m.state)
+    ];
+    least = λ z hz hs.
+        sl.merge_least
+          (sx.least z hz λ u h. hs u (in_append_right m.causal_history x.causal_history h))
+          (sm.least z hz λ u h. hs u (in_append_left m.causal_history x.causal_history h));
+    counted = λ u h. elim (in_append_inv m.causal_history x.causal_history h) [
+      | inl a ↦ sm.counted u a
+      | inr b ↦ sx.counted u b
+    ];
+  }
+
+  -- After an update, whose result is in the table under its number.
+  sound_updated :
+      (res : Results) (count : Proc → ℕ) (p : Proc) (a : o.Args) (x : StateWithCausalHistory o)
+      (k : ℕ)
+      → Sound res count x
+      → res p k ≡ o.update x.state p a
+      → k ≤ count p
+      → Sound res count (record {
+        state = o.update x.state p a;
+        causal_history = record { by = p; number = k; args = a } ∷ x.causal_history;
+      })
+  sound_updated res count p a x k sx eq le = record {
+    above_start = sl.trans_le sx.above_start (sl.update_grows x.state p a);
+    above = λ u h. above' u h;
+    least = λ z hz hs. subst (λ y. sl.le y z) eq (hs _ here);
+    counted = λ u h. counted' u h;
+  }
+    where
+      above' : (u : Update Proc o.Args)
+          → InList u (record { by = p; number = k; args = a } ∷ x.causal_history)
+          → sl.le (res u.by u.number) (o.update x.state p a)
+      above' _ here = subst (λ y. sl.le y (o.update x.state p a)) (sym eq) (sl.refl_le _)
+      above' u (there h) = sl.trans_le (sx.above u h) (sl.update_grows x.state p a)
+
+      counted' : (u : Update Proc o.Args)
+          → InList u (record { by = p; number = k; args = a } ∷ x.causal_history)
+          → u.number ≤ count u.by
+      counted' _ here = le
+      counted' u (there h) = sx.counted u h
+
+  -- The table with `s` written down as the result of execution `k` of process `p`.
+  abbrev record_result : Results → Proc → ℕ → o.State → Results
+  record_result res p k s q j = elim (same p q) [
+    | yes _ ↦ elim (ℕ_discrete k j) [ yes _ ↦ s | no _ ↦ res q j ]
+    | no _ ↦ res q j
+  ]
+
+  recorded_new : (res : Results) (p : Proc) (k : ℕ) (s : o.State) → record_result res p k s p k ≡ s
+  recorded_new res p k s = go (same p p) (ℕ_discrete k k)
+    where
+      go : (d : Dec (p ≡ p)) (e : Dec (k ≡ k))
+          → elim d [ yes _ ↦ elim e [ yes _ ↦ s | no _ ↦ res p k ] | no _ ↦ res p k ] ≡ s
+      go (yes _) (yes _) = refl
+      go (yes _) (no b) = absurd (b refl)
+      go (no a) _ = absurd (a refl)
+
+  recorded_old : (res : Results) (p : Proc) (k : ℕ) (s : o.State) (q : Proc) (j : ℕ)
+      → (p ≡ q → k ≡ j → ⊥)
+      → record_result res p k s q j ≡ res q j
+  recorded_old res p k s q j apart = go (same p q) (ℕ_discrete k j)
+    where
+      go : (d : Dec (p ≡ q)) (e : Dec (k ≡ j))
+          → elim d [ yes _ ↦ elim e [ yes _ ↦ s | no _ ↦ res q j ] | no _ ↦ res q j ] ≡ res q j
+      go (yes a) (yes b) = absurd (apart a b)
+      go (yes _) (no _) = refl
+      go (no _) _ = refl
+
+  -- One step keeps everything sound, for a table that may have one more result.
+  sound_step : (res : Results) (c d : Replicas o) (a : ReplicaAct o)
+      → AllSound res c
+      → ReplicaStep same o c a d
+      → (res' : Results) × Extends res c.count res' d.count × AllSound res' d
+  sound_step res c _ _ g (do_read {p = p} up) =
+      let ext : Extends res c.count res (put same p (suc (c.count p)) c.count) =
+        (λ q k le. refl, put_count same p c.count) in
+      (res, ext,
+        record {
+          replicas = λ i. sound_later ext (g.replicas i);
+          transit = λ m h. sound_later ext (g.transit m h);
+        })
+  sound_step res c _ _ g (do_update {p = p} {a = a} up) =
+      let new : o.State = o.update (c.replica p).state p a in
+      let res' : Results = record_result res p (suc (c.count p)) new in
+      let count' : Proc → ℕ = put same p (suc (c.count p)) c.count in
+      let ext : Extends res c.count res' count' =
+        (λ q k le.
+            recorded_old res p (suc (c.count p)) new q k
+              λ e f. absurd (omega (f, subst (λ j. k ≤ c.count j) (sym e) le)),
+          put_count same p c.count) in
+      let old : (i : Proc) → Sound res' count' (c.replica i) =
+        λ i. sound_later ext (g.replicas i) in
+      (res', ext,
+        record {
+          replicas =
+              put_all same (λ i x. Sound res' count' x) p (updated o c p a) c.replica
+                (sound_updated res' count' p a (c.replica p) (suc (c.count p)) (old p)
+                  (recorded_new res p (suc (c.count p)) new)
+                  (omega (put_here same p (suc (c.count p)) c.count)))
+                old;
+          transit = λ m h. sound_later ext (g.transit m h);
+        })
+  sound_step res c _ _ g (do_send {p = p} up) = (res, extends_refl res c.count,
+      record {
+        replicas = g.replicas;
+        transit = λ m h. elim (in_append_inv c.sent [ c.replica p ] h) [
+          | inl a ↦ g.transit m a
+          | inr b ↦ subst (Sound res c.count) (sym (in_single b)) (g.replicas p)
+        ];
+      })
+  sound_step res c _ _ g (do_merge {p = p} {m = m} up hm) =
+      let count' : Proc → ℕ = put same p (suc (c.count p)) c.count in
+      let ext : Extends res c.count res count' = (λ q k le. refl, put_count same p c.count) in
+      let old : (i : Proc) → Sound res count' (c.replica i) = λ i. sound_later ext (g.replicas i) in
+      (res, ext,
+        record {
+          replicas =
+              put_all same (λ i x. Sound res count' x) p (merged o (c.replica p) m) c.replica
+                (sound_merged (c.replica p) m (old p) (sound_later ext (g.transit m hm))) old;
+          transit = λ x h. sound_later ext (g.transit x h);
+        })
+  sound_step res c _ _ g (do_crash up) =
+      (res, extends_refl res c.count, record { replicas = g.replicas; transit = g.transit })
+  sound_step res c _ _ g (do_recover up) =
+      (res, extends_refl res c.count, record { replicas = g.replicas; transit = g.transit })
+
+  -- ---- Theorem 1 ----
+
+  mod _ (r : Run (replica_lts same o)) where
+    abbrev at : ℕ → Replicas o
+    at = r.0.state
+
+    -- One table makes everything sound at position `n`, and each replica at every position before it.
+    abbrev SoundUpTo : ℕ → Type (π ⊔ σ ⊔ ο)
+    SoundUpTo n =
+        (res : Results) × AllSound res (at n)
+        × ((k : ℕ) → k ≤ n → (i : Proc) → Sound res (at n).count ((at k).replica i))
+
+    sound_up_to : (n : ℕ) → SoundUpTo n
+    sound_up_to zero =
+        let res : Results = λ q k. o.start in
+        let first : (i : Proc) → Sound res (at 0).count ((at 0).replica i) =
+          λ i. subst (Sound res (at 0).count) (sym (r.1.0 i)) (sound_start res (at 0).count) in
+        (res, record { replicas = first; transit = λ m h. elim (subst (InList m) r.1.3 h) [ ] },
+          λ k le i.
+            subst (λ j. Sound res (at 0).count ((at j).replica i)) {x = 0} {y = k} omega (first i))
+    sound_up_to (suc n) = go (sound_up_to n) (r.0.act n) (r.0.next n)
+      where
+        kept : (h : SoundUpTo n)
+            → (res' : Results) × Extends h.0 (at n).count res' (at (suc n)).count
+              × AllSound res' (at (suc n))
+            → SoundUpTo (suc n)
+        kept h k = (k.0, k.2,
+            λ j le i. elim (ℕ_discrete j (suc n)) [
+              | yes e ↦
+                  subst (λ x. Sound k.0 (at (suc n)).count ((at x).replica i)) (sym e)
+                    (k.2.replicas i)
+              | no e ↦ sound_later k.1 (h.2 j omega i)
+            ])
+
+        go :
+            SoundUpTo n
+            → (a : Option (ReplicaAct o)) → StepOrPause (replica_lts same o) (at n) a (at (suc n))
+            → SoundUpTo (suc n)
+        go h none eq = kept h (h.0,
+            subst (λ d. Extends h.0 (at n).count h.0 d.count) eq (extends_refl h.0 (at n).count),
+            subst (AllSound h.0) eq h.1)
+        go h (some a) st = kept h (sound_step h.0 (at n) (at (suc n)) a h.1 st)
+
+    -- A replica that has all the updates that another one had, at any two moments, has a state at
+    -- least as large. The two moments may be in either order, and the replicas may be the same.
+    pub more_updates_more_state : (i j : Proc) (n m : ℕ)
+        → ((u : Update Proc o.Args) → Delivered o (r.0.state n) i u → Delivered o (r.0.state m) j u)
+        → sl.le ((r.0.state n).replica i).state ((r.0.state m).replica j).state
+    more_updates_more_state i j n m sub =
+        let h = sound_up_to (n + m) in
+        let si = h.2 n omega i in
+        let sj = h.2 m omega j in si.least _ sj.above_start λ u hu. sj.above u (sub u hu)
+
+    -- Every run has strong convergence, with or without eventual delivery.
+    pub strong_convergence : StrongConvergence same o r.0
+    strong_convergence i j n eq =
+        sl.antisym (more_updates_more_state i j n n λ u. (eq u).0)
+          (more_updates_more_state j i n n λ u. (eq u).1)
+
+    pub convergence : Convergence same o r.0
+    convergence i j n eq = (n, omega, λ k le. strong_convergence i j k (eq k le))
+
+    -- Theorem 1: "Assuming eventual delivery and termination, any state-based object that satisfies
+    -- the monotonic semilattice property is SEC." Termination is proved, not assumed.
+    pub delivery_gives_strong_eventual_consistency :
+        EventualDelivery same o r.0 → StrongEventualConsistency same o r.0
+    delivery_gives_strong_eventual_consistency ed = record {
+      delivery = ed;
+      convergence = convergence;
+      termination = termination same o r.0;
+      strong_convergence = strong_convergence;
+    }
+
+-- ---- What is delivered stays delivered ----
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc) where
+  step_keeps : (c d : Replicas o) (a : ReplicaAct o) (i : Proc) (u : Update Proc o.Args)
+      → ReplicaStep same o c a d
+      → Delivered o c i u
+      → Delivered o d i u
+  step_keeps c _ _ i u (do_read up) h = h
+  step_keeps c _ _ i u (do_update {p = p} {a = a} up) h =
+      put_all same (λ j x. Delivered o c j u → InList u x.causal_history) p (updated o c p a)
+        c.replica (λ k. there k) (λ j k. k) i h
+  step_keeps c _ _ i u (do_send up) h = h
+  step_keeps c _ _ i u (do_merge {p = p} {m = m} up hm) h =
+      put_all same (λ j x. Delivered o c j u → InList u x.causal_history) p
+        (merged o (c.replica p) m) c.replica
+        (λ k. in_append_right m.causal_history (c.replica p).causal_history k) (λ j k. k) i h
+  step_keeps c _ _ i u (do_crash up) h = h
+  step_keeps c _ _ i u (do_recover up) h = h
+
+  mod _ (r : Fragment (replica_lts same o)) where
+    next_keeps : (n : ℕ) (i : Proc) (u : Update Proc o.Args)
+        → Delivered o (r.state n) i u
+        → Delivered o (r.state (suc n)) i u
+    next_keeps n i u h = go (r.act n) (r.next n)
+      where
+        go : (a : Option (ReplicaAct o))
+            → StepOrPause (replica_lts same o) (r.state n) a (r.state (suc n))
+            → Delivered o (r.state (suc n)) i u
+        go none eq = subst (λ c. Delivered o c i u) eq h
+        go (some a) st = step_keeps (r.state n) (r.state (suc n)) a i u st h
+
+    -- An update that is delivered at a replica is delivered there at every later position.
+    pub delivered_stays_delivered : (n m : ℕ) (i : Proc) (u : Update Proc o.Args)
+        → n ≤ m
+        → Delivered o (r.state n) i u
+        → Delivered o (r.state m) i u
+    delivered_stays_delivered n m i u le h =
+        subst (λ k. Delivered o (r.state k) i u) {x = (m - n) + n} {y = m} omega (after (m - n))
+      where
+        after : (d : ℕ) → Delivered o (r.state (d + n)) i u
+        after zero = subst (λ k. Delivered o (r.state k) i u) {x = n} {y = 0 + n} omega h
+        after (suc d) =
+            subst (λ k. Delivered o (r.state k) i u) {x = suc (d + n)} {y = suc d + n} omega
+              (next_keeps (d + n) i u (after d))
+
+    -- ---- Working channels give eventual delivery ----
+
+    merge_delivers : (m : ℕ) (j : Proc) (x : StateWithCausalHistory o) (u : Update Proc o.Args)
+        → r.act m ≡ some (merge j x)
+        → InList u x.causal_history
+        → Delivered o (r.state (suc m)) j u
+    merge_delivers m j x u eq h = go (r.state m) (r.state (suc m)) (
+        subst (λ a. StepOrPause (replica_lts same o) (r.state m) a (r.state (suc m))) eq (r.next m))
+      where
+        go : (c d : Replicas o) → ReplicaStep same o c (merge j x) d → Delivered o d j u
+        go c _ (do_merge up hm) =
+            subst (λ y. InList u y.causal_history)
+              (sym (put_here same j (merged o (c.replica j) x) c.replica))
+              (in_append_left x.causal_history (c.replica j).causal_history h)
+
+    -- The first step of the paper's proof of Theorem 1: "As we assumed earlier a fully connected
+    -- communication graph and that replicas transmit and merge state infinitely often, the conditions
+    -- for eventual delivery are fulfilled" (INRIA RR-7687, pp. 6–7).
+    pub fair_channels_give_eventual_delivery : FairChannels same o r → EventualDelivery same o r
+    fair_channels_give_eventual_delivery fair i j ci cj u n h = elim (same i j) [
+      | yes e ↦ (n, omega, subst (λ k. Delivered o (r.state n) k u) e h)
+      | no e ↦
+          let (t, le, (m, le', merges)) = fair i j e ci cj n in
+          (suc m, omega (le, le'),
+            merge_delivers m j ((r.state t).replica i) u merges
+              (delivered_stays_delivered n t i u le h))
+    ]
+
+    -- With eventual delivery, a finite list of updates arrives as a whole.
+    all_arrive :
+        EventualDelivery same o r
+        → (i j : Proc) → Correct same o r i
+        → Correct same o r j
+        → (n : ℕ) (us : List (Update Proc o.Args))
+        → ((u : Update Proc o.Args) → InList u us → Delivered o (r.state n) i u)
+        → (m : ℕ) × (n ≤ m) × ((u : Update Proc o.Args) → InList u us → Delivered o (r.state m) j u)
+    all_arrive ed i j ci cj n [] h = (n, omega, λ u k. elim k [ ])
+    all_arrive ed i j ci cj n (v ∷ us) h =
+        let one = ed i j ci cj v n (h v here) in
+        let rest = all_arrive ed i j ci cj n us λ u k. h u (there k) in
+        (one.0 + rest.0, omega (one.1, rest.1), λ u k. both one.0 rest.0 one.2 rest.2 u k)
+      where
+        both : (a b : ℕ)
+            → Delivered o (r.state a) j v
+            → ((u : Update Proc o.Args) → InList u us → Delivered o (r.state b) j u)
+            → (u : Update Proc o.Args) → InList u (v ∷ us)
+            → Delivered o (r.state (a + b)) j u
+        both a b hv hs _ here = delivered_stays_delivered a (a + b) j v omega hv
+        both a b hv hs u (there k) = delivered_stays_delivered b (a + b) j u omega (hs u k)
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) (r : Run (replica_lts same o)) where
+  -- Theorem 1 with nothing assumed about delivery: the channels work as section 2.1 says.
+  pub fair_channels_give_strong_eventual_consistency :
+      FairChannels same o r.0 → StrongEventualConsistency same o r.0
+  fair_channels_give_strong_eventual_consistency fair =
+      delivery_gives_strong_eventual_consistency same o sl r
+        (fair_channels_give_eventual_delivery same o r.0 fair)
+
+-- ---- Monotone answers ----
+
+-- `P` stays true as the state grows, for example "the count is at least 10".
+abbrev pub MonotoneAnswer {π σ ο χ ν μ} : {Proc : Type π} {o : Object {π, σ, ο, χ, ν} Proc}
+    → MonotonicSemilattice o
+    → (o.State → Type μ)
+    → Type (σ ⊔ μ)
+MonotoneAnswer {o = o} sl P = (s t : o.State) → sl.le s t → P s → P t
+
+-- The two theorems below are not in the paper, and they are not the CALM theorem, which is about the
+-- queries that a network of nodes can compute without coordination.
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) (r : Run (replica_lts same o)) where
+  -- A monotone answer that holds at one replica holds at every replica that has at least the same
+  -- updates, at any two moments, in either order. Nothing is assumed about delivery, and either replica
+  -- may be crashed. Not in the paper, and not the CALM theorem.
+  pub monotone_answer_holds {μ} : (P : o.State → Type μ)
+      → MonotoneAnswer sl P
+      → (i j : Proc) (n m : ℕ)
+      → ((u : Update Proc o.Args) → Delivered o (r.0.state n) i u → Delivered o (r.0.state m) j u)
+      → P ((r.0.state n).replica i).state
+      → P ((r.0.state m).replica j).state
+  monotone_answer_holds P grows i j n m sub =
+      grows _ _ (more_updates_more_state same o sl r i j n m sub)
+
+  -- With eventual delivery, a monotone answer that holds at one correct replica holds at every correct
+  -- replica from some later position on, and stays true there. Not in the paper, and not the CALM
+  -- theorem.
+  pub monotone_answer_spreads {μ} :
+      EventualDelivery same o r.0
+      → (P : o.State → Type μ) → MonotoneAnswer sl P
+      → (i j : Proc) → Correct same o r.0 i
+      → Correct same o r.0 j
+      → (n : ℕ) → P ((r.0.state n).replica i).state
+      → (m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → P ((r.0.state k).replica j).state)
+  monotone_answer_spreads ed P grows i j ci cj n p =
+      let (m, le, arrived) =
+        all_arrive same o r.0 ed i j ci cj n ((r.0.state n).replica i).causal_history λ u h. h in
+      (m, le,
+        λ k later.
+          monotone_answer_holds P grows i j n k
+            (λ u h. delivered_stays_delivered same o r.0 m k j u later (arrived u h)) p)
