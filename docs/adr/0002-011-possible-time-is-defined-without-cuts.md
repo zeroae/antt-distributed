@@ -1,6 +1,6 @@
 # A possible time vector is defined by clocks and messages, not by cuts
 
-Status: Proposed
+Status: Accepted
 
 Mattern's Theorem 9 says that the consistent cuts and the possible time vectors form isomorphic lattices, and the paper never defines "possible". We call a vector possible when each entry is a value that the process's own clock shows at some moment, zero before its first event, and when it breaks no message's restriction: if the vector has not reached the send, it has not reached the receive. The definition does not mention cuts, so the theorem says something in both directions. The map is the paper's: a cut goes to its time.
 

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Algebraic foundations: join-semilattices and lattices, cuts of a computation, PCMs/escrow conservation,
--- idempotency, and network calculus.
+-- Algebraic foundations: join-semilattices and lattices, cuts of a computation and possible times,
+-- PCMs/escrow conservation, idempotency, and network calculus.
 pub mod Semilattice
 pub mod Cut
 pub mod PCM

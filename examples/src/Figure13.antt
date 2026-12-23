@@ -1,15 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Example 9: Figure 13 of Mattern (1989), with the clocks that are printed there. They follow the
--- clock rule with increment 1, so Theorems 10 and 11 say what can be read off them.
--- Demonstrates `Time.Computation` and `Time.VectorClock`.
+-- clock rule with increment 1, so Theorems 10 and 11 say what can be read off them. Of two vectors
+-- that are no event's clock, one is a possible time and the other is not.
+-- Demonstrates `Time.Computation`, `Time.VectorClock` and `Algebra.Cut`.
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from distributed.Algebra.Cut use
+    ConsistentCut, Possible, Shown, possible_iff_time, possible_n_processes, time
 from distributed.Time.Computation use
     Acyclic, Before, Computation, Independent, Processes, causal, processes_finite_past
 from distributed.Time.HappensBefore use hb_irreflexive, lamport_clock_theorem
 from distributed.Time.VectorClock use
     AdvanceRule, VC, advance_clock, advance_clock_unique, mattern_theorem_10_n_processes,
     mattern_theorem_11_n_processes, vc_lt
+from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap₂, fun_ext, refl, sym, ◌∙◌, ◌≡◌
 
@@ -234,3 +238,32 @@ b1_c3_clocks =
     (mattern_theorem_10_n_processes figure_13 4 within13 acyclic13 (λ _. 1) (λ _. omega) printed13
         printed13_rule b1 c3).0.0
       b1_before_c3
+
+-- ---- Possible times ----
+
+-- The paper calls two ways for time to advance here possible, and both end in this vector:
+-- (0, 0, 0, 0), (0, 1, 0, 0), (0, 1, 0, 1) and (0, 0, 0, 0), (0, 0, 0, 1), (0, 1, 0, 1) (p. 126).
+-- The first events of P2 and P4 have happened, and nothing else.
+pub possible_0101 : Possible figure_13 printed13 (vec 0 1 0 1)
+possible_0101 =
+    possible_n_processes figure_13 printed13 4 within13 (vec 0 1 0 1) shown λ s r m h. grind_qf
+  where
+    shown : (p : ℕ) → Shown figure_13 printed13 p (vec 0 1 0 1 p)
+    shown zero = inl refl
+    shown (suc zero) = inr (b1, refl, refl)
+    shown (suc (suc zero)) = inl refl
+    shown (suc (suc (suc zero))) = inr (d1, refl, refl)
+    shown (suc (suc (suc (suc i)))) = inl refl
+
+-- So it is the time of a consistent cut.
+pub cut_0101 : (X : ConsistentCut figure_13) × (time printed13 X ≡ vec 0 1 0 1)
+cut_0101 =
+    (possible_iff_time figure_13 acyclic13 (processes_finite_past figure_13 4 within13 acyclic13)
+        (λ _. 1) (λ _. omega) printed13 printed13_rule (vec 0 1 0 1)).0
+      possible_0101
+
+-- "However, time (1, 3, 0, 0) can never be observed for the computation depicted in Figure 13, it is
+-- an 'impossible' clock value" (p. 126). The third event of P2 receives a message that P3 sends in its
+-- third event, and in this vector P3 has no event yet.
+pub impossible_1300 : ¬ Possible figure_13 printed13 (vec 1 3 0 0)
+impossible_1300 P = absurd (omega (P.keeps c3 b3 refl omega))

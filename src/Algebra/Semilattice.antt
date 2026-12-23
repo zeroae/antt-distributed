@@ -1,11 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Bounded join-semilattices, joins of lists of their elements, and lattices.
+-- Bounded join-semilattices, joins of lists of their elements, lattices, and isomorphisms of lattices.
 -- The monotonic semilattice property of Shapiro, Preguiça, Baquero & Zawirski (SSS 2011) asks for
 -- less than a `JoinSemilattice`: it is `MonotonicSemilattice` in `Consistency.Replicas`.
 from distributed.Network.Channel use InList, ListSubset, here, there
+from std.Equiv use Iso
 from std.List use List, [], ◌∷◌
-from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A bounded join-semilattice `(A, ⊥, ⊔)`: associative, commutative, idempotent merge with bottom.
 pub record JoinSemilattice {ℓ} : Type (ℓ + 1) where
@@ -101,3 +103,68 @@ pub record MeetLattice {ℓ} : Type (ℓ + 1) where
   pub meet_right : (x y : joins.A) → le {L = joins} (meet x y) y
   pub meet_greatest :
       (x y z : joins.A) → le {L = joins} z x → le {L = joins} z y → le {L = joins} z (meet x y)
+
+-- Two lattices are isomorphic when a map from one to the other is one-to-one and onto (`map` has an
+-- inverse) and keeps the least element, the join and the meet.
+pub record MeetLatticeIso {ℓ κ} (L : MeetLattice {ℓ}) (M : MeetLattice {κ}) : Type (ℓ ⊔ κ) where
+  pub map : Iso L.joins.A M.joins.A
+  pub keeps_bot : map.fun L.joins.bot ≡ M.joins.bot
+  pub keeps_join :
+      (x y : L.joins.A) → map.fun (L.joins.join x y) ≡ M.joins.join (map.fun x) (map.fun y)
+  pub keeps_meet : (x y : L.joins.A) → map.fun (L.meet x y) ≡ M.meet (map.fun x) (map.fun y)
+
+-- A one-to-one map from one lattice onto another that keeps the order both ways is an isomorphism.
+mod _ {ℓ κ} (L : MeetLattice {ℓ}) (M : MeetLattice {κ}) (I : Iso L.joins.A M.joins.A)
+    (order : (x y : L.joins.A) → le {L = L.joins} x y ↔ le {L = M.joins} (I.fun x) (I.fun y)) where
+  below_back :
+      (x : L.joins.A) (z : M.joins.A) → le {L = L.joins} x (I.inv z) → le {L = M.joins} (I.fun x) z
+  below_back x z h = subst (le {L = M.joins} (I.fun x)) (I.rinv z) ((order x (I.inv z)).0 h)
+
+  back_above :
+      (x : L.joins.A) (z : M.joins.A) → le {L = M.joins} (I.fun x) z → le {L = L.joins} x (I.inv z)
+  back_above x z h = (order x (I.inv z)).1 (subst (le {L = M.joins} (I.fun x)) (sym (I.rinv z)) h)
+
+  back_below :
+      (x : L.joins.A) (z : M.joins.A) → le {L = M.joins} z (I.fun x) → le {L = L.joins} (I.inv z) x
+  back_below x z h =
+      (order (I.inv z) x).1 (subst (λ w. le {L = M.joins} w (I.fun x)) (sym (I.rinv z)) h)
+
+  above_back :
+      (x : L.joins.A) (z : M.joins.A) → le {L = L.joins} (I.inv z) x → le {L = M.joins} z (I.fun x)
+  above_back x z h = subst (λ w. le {L = M.joins} w (I.fun x)) (I.rinv z) ((order (I.inv z) x).0 h)
+
+  pub iso_of_order : MeetLatticeIso L M
+  iso_of_order = record {
+    map = I;
+    keeps_bot =
+        le_antisymm {L = M.joins}
+          (below_back L.joins.bot M.joins.bot (bot_le {L = L.joins} (I.inv M.joins.bot)))
+          (bot_le {L = M.joins} (I.fun L.joins.bot));
+    keeps_join = λ x y.
+        let fx = I.fun x in
+        let fy = I.fun y in
+        let xy = L.joins.join x y in
+        let m = M.joins.join fx fy in
+        le_antisymm {L = M.joins}
+          (below_back xy m (
+            join_lub {L = L.joins} (back_above x m (le_join_left {L = M.joins} fx fy))
+              (back_above y m (le_join_right {L = M.joins} fx fy))))
+          (join_lub {L = M.joins} ((order x xy).0 (le_join_left {L = L.joins} x y))
+            ((order y xy).0 (le_join_right {L = L.joins} x y)));
+    keeps_meet = λ x y.
+        let fx = I.fun x in
+        let fy = I.fun y in
+        let xy = L.meet x y in
+        let m = M.meet fx fy in
+        le_antisymm {L = M.joins}
+          (M.meet_greatest fx fy (I.fun xy) ((order xy x).0 (L.meet_left x y))
+            ((order xy y).0 (L.meet_right x y)))
+          (above_back xy m (
+            L.meet_greatest x y (I.inv m) (back_below x m (M.meet_left fx fy))
+              (back_below y m (M.meet_right fx fy))));
+  }
+
+  -- Its map is the one that was given.
+  pub iso_of_order_map : iso_of_order.map ≡ I
+  unfolding iso_of_order
+  iso_of_order_map = refl
