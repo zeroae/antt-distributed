@@ -1,9 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Every finite run of the replicas of a state-based object goes on as a strongly eventually consistent
--- one, whoever has crashed. So the assumption on the channels in "Conflict-free Replicated Data Types"
--- (Shapiro, Preguiça, Baquero & Zawirski, SSS 2011, section 2.1) can always be met, and the theorems of
--- `Consistency.Replicas` that rest on it are about something. The paper does not state this.
+-- With a finite set of processes that has at least one in it, every finite run of the replicas of a
+-- state-based object goes on as a strongly eventually consistent one, whoever has crashed. So for such a
+-- set the assumption on the channels in "Conflict-free Replicated Data Types" (Shapiro, Preguiça, Baquero
+-- & Zawirski, SSS 2011, section 2.1) can always be met, and the theorems of `Consistency.Replicas` that
+-- rest on it are about something. The paper's set of processes is such a set, while `Consistency.Replicas`
+-- allows any set. The paper does not state this.
 --
 -- The run that goes on takes the pairs of processes in turn, one pair in each round: the first process
 -- sends its state, and the second merges it. Nobody crashes or recovers any more. Only
@@ -241,12 +243,12 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
 
   onward_fair : (c : Replicas o) → FairChannels same o (onward c)
   onward_fair c i j apart ci cj n =
-      let live : (p : Proc) → Correct same o (onward c) p → (m : ℕ) → (at c m).0.up p ≡ true =
+      let stays_up : (p : Proc) → Correct same o (onward c) p → (m : ℕ) → (at c m).0.up p ≡ true =
         λ p h m. at_up c m p ∙ sym (at_up c (h 0).0 p) ∙ (h 0).2 in
       let k = turns.1 i j n in
       let s = round_begins c k.0 in
       (s.0, omega (k.1, s.1), (suc s.0, omega,
-        exchange (at c s.0) k.0 i j s.2 k.2 (live i ci s.0) (live j cj s.0)))
+        exchange (at c s.0) k.0 i j s.2 k.2 (stays_up i ci s.0) (stays_up j cj s.0)))
 
   -- ---- After a finite execution ----
 

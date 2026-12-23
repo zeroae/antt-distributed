@@ -258,6 +258,10 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
     pub termination : Termination r
     pub strong_convergence : StrongConvergence r
 
+  -- Termination holds of every object and every run, from any state.
+  pub termination : (r : Fragment replica_lts) → Termination r
+  termination r n p up = ((_, do_read up), λ a. (_, do_update up), λ m h. (_, do_merge up h))
+
 -- ---- The invariant ----
 
 in_single {ℓ} : {A : Type ℓ} {x y : A} → InList x [ y ] → x ≡ y
@@ -539,9 +543,6 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
     pub convergence : Convergence same o r.0
     convergence i j n eq = (n, omega, λ k le. strong_convergence i j k (eq k le))
 
-    pub termination : Termination same o r.0
-    termination n p up = ((_, do_read up), λ a. (_, do_update up), λ m h. (_, do_merge up h))
-
     -- Theorem 1: "Assuming eventual delivery and termination, any state-based object that satisfies
     -- the monotonic semilattice property is SEC." Termination is proved, not assumed.
     pub delivery_gives_strong_eventual_consistency :
@@ -549,7 +550,7 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
     delivery_gives_strong_eventual_consistency ed = record {
       delivery = ed;
       convergence = convergence;
-      termination = termination;
+      termination = termination same o r.0;
       strong_convergence = strong_convergence;
     }
 

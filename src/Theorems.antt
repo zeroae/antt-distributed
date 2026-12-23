@@ -553,7 +553,7 @@ pub bounded_idempotency_protected {ℓ} :
     → o ≡ some e
 bounded_idempotency_protected = Lease.bounded_idempotency_protected
 
--- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
+-- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation & Replicas ----
 
 -- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). A history is a finite list of
 -- invocations and responses, and a pending invocation in it may be answered or left out. Condition

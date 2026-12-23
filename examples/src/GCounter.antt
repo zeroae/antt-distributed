@@ -93,7 +93,9 @@ gcounter_count_at_least_spreads r delivery k =
       (count_at_least_is_monotone k)
 
 -- The counter whose caller names the entry to raise, as in the vector object of the paper (section
--- 4.1), so two replicas may raise the same one. All else is as in `gcounter`.
+-- 4.1), so two replicas may raise the same one. All else is as in `gcounter`. The caller may name any
+-- number, but the read adds only the entries of `true` and `false`, 0 and 1. So an update to any other
+-- entry is never counted, even at the replica that makes it and with no merge.
 abbrev pub named_gcounter : Object {0, 0, 0, 0, 0} Bool
 named_gcounter = record {
   State = VC;

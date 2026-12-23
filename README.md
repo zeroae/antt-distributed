@@ -269,7 +269,7 @@ A history is finite now, so a family of infinitely many operations has no counte
 
 ### Replicated data types
 
-The model of one replica in `Algebra.Semilattice` is replaced by the module `Consistency.Replicas`. The semilattices and the facts on joins of lists stay. To port `spec : CvRdtSpec L Op`, write its two fields as definitions of your own, `apply : L.A → Op → L.A` and `inflationary : (s : L.A) (op : Op) → le {L = L} s (apply s op)`. Then choose what can be read from a state, `read : L.A → Read → Answer`, and write the object and its proof:
+The model of one replica in `Algebra.Semilattice` is replaced by the module `Consistency.Replicas`. The semilattices and the facts on joins of lists stay. To port `spec : CvRdtSpec L Op`, write its two fields as definitions of your own, `abbrev pub apply : L.A → Op → L.A` and `inflationary : (s : L.A) (op : Op) → le {L = L} s (apply s op)`. Then choose what can be read from a state, `abbrev pub read : L.A → Read → Answer`. `object` below is `abbrev pub`, so the checker refuses it if it uses a private definition: write `abbrev pub` before each definition of yours that it names, such as `L`, `Op`, `Read`, `Answer` and `Proc`, the type of the process names. `inflationary` may stay private. Then write the object and its proof:
 
 ```antt
 abbrev pub object : Object Proc
@@ -330,7 +330,7 @@ These are in the repository, not in the npm package.
 | `own_write_then_read_returns_one` | Changed | It is about the list `own_write_then_read v`. Give a proof of `SeqConsistent one_object (λ _. any_process atomic_reg_spec) (own_write_then_read v)`. The conclusion is still `v ≡ 1`. |
 | `own_write`, `touching_stale_read`, `no_history_has_own_write_and_touching_stale_read` | Removed | Histories have no times, so no two operations share an instant. |
 | `bad_cap` | Changed | The claim is the same, about a history that the control itself writes as a list. |
-| `gcounter_spec` | `gcounter`, `gcounter_semilattice` | The object and its proof of the monotonic semilattice property. A replica raises its own entry. For the counter whose caller names the entry, use `named_gcounter` and `named_gcounter_semilattice`. |
+| `gcounter_spec` | `gcounter`, `gcounter_semilattice` | The object and its proof of the monotonic semilattice property. A replica raises its own entry. For the counter whose caller names the entry, use `named_gcounter` and `named_gcounter_semilattice`. Its read adds only entries 0 and 1, so an update to any other entry is not counted. |
 | `gcounter_lat` | Removed | The states of `gcounter` are ordered by `vc_le`. If you need the `JoinSemilattice`, build it from `vc_zero`, `vc_join` and the laws of `vc_join` in `Time.VectorClock`. |
 | `gcounter_fold_join_same_elements` | Removed | For replicas, use `gcounter_strong_eventual_consistency`. For lists, use `fold_join_same_elements` from `Algebra.Semilattice`. |
 | `gcounter_threshold_monotone` | `count_at_least_is_monotone` | It is about the count, the sum of the two entries, and not about one entry. For one entry and `h : vc_le x y`, `h p` is `x p ≤ y p`, so `k ≤ x p` gives `k ≤ y p`. |
