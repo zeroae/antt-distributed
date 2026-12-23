@@ -1,6 +1,6 @@
 # Fair runs exist when each set of transitions can name its next one
 
-Status: Proposed
+Status: Accepted
 
 The proofs of CAP and CALM extend a finite run to a fair one, and neither paper says why that run exists. We prove it under a condition: in each state, each of the countably many sets to which fairness is owed either names one of its transitions or shows that it has none. For CAP this becomes part of what an algorithm is: each task of a node can name a step that it can take now, or knows that it has none, and it may still have several. Gilbert and Lynch do not state this, and the spec says so. The condition keeps CAP in the main library, with no axiom.
 
