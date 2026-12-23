@@ -32,6 +32,24 @@ _Avoid_: Stutter, idle step
 A **Run** with no **Pause** before its last action, which is the form of run that the papers use.
 _Avoid_: Compact run, paper run
 
+### Fairness
+
+**Transition**:
+An old state, an action and a new state that the action can lead to. A **Pause** is not a transition.
+_Avoid_: Step, move
+
+**Enabled**:
+Said of a set of **Transitions** in a state: one of them starts there.
+_Avoid_: Possible, ready
+
+**Weak fairness**:
+What a **Run** owes a set of **Transitions**: from every position on, one of them is later taken, or the set is at some later position not **Enabled**.
+_Avoid_: Justice, state weak fairness
+
+**Strong fairness**:
+What a **Run** owes a set of **Transitions**: from every position on, one of them is later taken, or the set is not **Enabled** from some later position on. It implies **Weak fairness**.
+_Avoid_: Compassion, state strong fairness
+
 ### Histories
 
 **History**:
