@@ -59,7 +59,7 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, Fragment, LeadsTo, LiftPred, StateWeakFairness, StutterRun, items
+    Always, Behavior, Fragment, LeadsTo, LiftPred, Run, StateWeakFairness, items
 from std.Bool use Bool, false, true
 from std.List use List, []
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -105,12 +105,12 @@ pub run_prefix {ℓ κ} :
     {M : LTS {ℓ, κ}} (r : Fragment M) (n : ℕ) → Exec M (r.state 0) (items r.act n) (r.state n)
 run_prefix = Temporal.run_prefix
 
--- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
-pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
+-- An inductive invariant holds at every position of a run (after Lamport 1994), through its pauses
+-- and whether or not it ends.
+pub run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → InductiveInvariant M P
-    → {σ : Behavior M.State} → StutterRun M σ
-    → Always (LiftPred P) σ
-stutter_run_invariant = Temporal.stutter_run_invariant
+    → (r : Run M) (n : ℕ) → P (r.0.state n)
+run_invariant = Temporal.run_invariant
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
 pub leads_to_trans {ℓ μ ν ξ} :

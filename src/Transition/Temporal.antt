@@ -4,11 +4,11 @@
 -- well-founded liveness.
 -- Follows Lamport (1994), "The Temporal Logic of Actions", and Manna & Pnueli (1995).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, exec_snoc, nil
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, exec_snoc, invariant_sound, nil
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use ap, subst, sym, ◌≡◌
+from std.Path use ap, subst, ◌≡◌
 
 -- An infinite behavior is an infinite sequence of states indexed by natural-number steps.
 abbrev pub Behavior {ℓ} : Type ℓ → Type ℓ
@@ -80,25 +80,6 @@ always_induction {S = S} {P = P} {σ = σ} h0 hstep = lift_always {S = S} {P = P
     go : (n : ℕ) → P (σ n)
     go zero = h0
     go (suc n) = hstep n (go n)
-
--- Stuttering-invariant infinite execution of an LTS (Lamport TLA `[Next]_v`).
-pub record StutterRun {ℓ κ} (M : LTS {ℓ, κ}) (σ : Behavior M.State) : Type (ℓ ⊔ κ) where
-  pub init : M.Init (σ 0)
-  pub step : (n : ℕ) → (σ (suc n) ≡ σ n) ⊎ ((a : M.Action) × M.Step (σ n) a (σ (suc n)))
-
--- Stuttering invariance of safety: every inductive invariant holds at every point of every stuttering run.
-pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
-    → InductiveInvariant M P
-    → {σ : Behavior M.State} → StutterRun M σ
-    → Always (LiftPred P) σ
-stutter_run_invariant {M = M} {P = P} inv {σ = σ} run =
-    always_induction {S = M.State} {P = P} {σ = σ} (inv.init_holds _ run.init) step_case
-  where
-    step_case : (n : ℕ) → P (σ n) → P (σ (suc n))
-    step_case n pn = elim (run.step n) [
-      | inl eq ↦ subst P (sym eq) pn
-      | inr st ↦ inv.step_preserves _ _ st.0 pn st.1
-    ]
 
 -- Reflexivity of `LeadsTo` for lifted state predicates.
 pub leads_to_refl {ℓ μ} :
@@ -233,3 +214,10 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
           → Exec M (r.state 0) (add_item (items r.act n) o) (r.state (suc n))
       go none eq ex = subst (Exec M (r.state 0) (items r.act n)) eq ex
       go (some a) st ex = exec_snoc ex st
+
+  -- An inductive invariant holds at every position of a run: the state there is reachable, by the
+  -- actions taken so far.
+  pub run_invariant {μ} :
+      {P : M.State → Type μ} → InductiveInvariant M P → (r : Run M) (n : ℕ) → P (r.0.state n)
+  run_invariant inv r n =
+      invariant_sound inv (r.0.state n) (r.0.state 0, items r.0.act n, r.1, run_prefix r.0 n)
