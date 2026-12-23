@@ -3,7 +3,7 @@
 -- Linearizability (Herlihy & Wing 1990), Sequential Consistency (Lamport 1979),
 -- and locality (after Herlihy & Wing 1990) for histories with distinct linearization points.
 -- Operations are ordered by an injective numbering with natural numbers, so every operation has
--- finitely many operations before it. Such an order gives a run of each object's sequential
+-- finitely many operations before it. Such an order gives a finite run of each object's sequential
 -- specification up to each of its operations (`obj_order_valid_gives_run`).
 -- The theorems are numbered for this module; the numbers are not those of the papers.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
@@ -115,8 +115,8 @@ pub data Increasing {ℓ} {I : Type ℓ} (num : I → ℕ) : List I → Type ℓ
       → Increasing num is
       → Increasing num (i ∷ is)
 
--- The operations on object `x` up to operation `i`, listed in the order of their numbers, as a run
--- of `spec` from its initial state to `s`.
+-- The operations on object `x` up to operation `i`, listed in the order of their numbers, as a
+-- finite run of `spec` from its initial state to `s`.
 pub record ObjRunUpTo {ℓ} {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (x : Obj)
     (spec : SeqSpec Op Resp) (num : I → ℕ) (i : I) (s : spec.State) : Type ℓ where
   pub ops : List I
@@ -154,7 +154,7 @@ increasing_snoc {num = num} {i = i} (inc_cons {i = j} {is = is} head rest) above
     later k (inl hk) = head k hk
     later k (inr eq) = subst (λ z. num j < num z) (sym eq) (above j here)
 
--- One more step goes at the end of a run. `f` reads an item as an operation and a response.
+-- One more step goes at the end of a finite run. `f` reads an item as an operation and a response.
 seq_exec_snoc {ℓ} :
     {I Op Resp : Type ℓ} {spec : SeqSpec Op Resp} (f : I → Op × Resp) (is : List I) {i : I}
     {s t u : spec.State}
@@ -164,10 +164,11 @@ seq_exec_snoc {ℓ} :
 seq_exec_snoc f [] seq_nil h = seq_step h seq_nil
 seq_exec_snoc f (k ∷ is) (seq_step h0 rest) h = seq_step h0 (seq_exec_snoc f is rest h)
 
--- Sequential validity gives runs of the specification. Let `v` be the validity of the operations on
--- `x`, for a numbering that gives distinct numbers to distinct operations on `x`. Then, for each
--- operation `i` on `x`, the operations on `x` numbered at most `num i`, in increasing number and
--- with `i` last, form a run of `spec` from `spec.init` to the post-state that `v` gives `i`.
+-- Sequential validity gives finite runs of the specification. Let `v` be the validity of the
+-- operations on `x`, for a numbering that gives distinct numbers to distinct operations on `x`.
+-- Then, for each operation `i` on `x`, the operations on `x` numbered at most `num i`, in increasing
+-- number and with `i` last, form a finite run of `spec` from `spec.init` to the post-state that `v`
+-- gives `i`.
 -- `Linearizable`, `SeqConsistent` and `ObjLinearizable` each provide the validity and the distinct
 -- numbers. Without distinct numbers no such list need exist: another operation on `x` may have the
 -- number of `i`, and a list in strictly increasing number holds only one of the two.
@@ -180,8 +181,8 @@ pub obj_order_valid_gives_run {ℓ} :
 obj_order_valid_gives_run {I = I} {H = H} {x = x} {spec = spec} {num = num} v inj i hi =
     up_to (suc (num i)) i hi omega
   where
-    -- `i` goes at the end of a run by the operations on `x` numbered below it, if the run ends in
-    -- the pre-state of `i`.
+    -- `i` goes at the end of a finite run by the operations on `x` numbered below it, if the run
+    -- ends in the pre-state of `i`.
     extend : (i : I) (is : List I)
         → (H.ev i).obj ≡ x
         → Increasing num is

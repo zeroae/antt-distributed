@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Master theorem catalog for `antt-distributed`, with zero axioms.
+-- Master theorem catalog for the library `distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
 -- every headline theorem across all six layers, with its exact statement and proof name.
 -- A name says what is stated. Where the statement is only a part of a known result, its comment
@@ -190,9 +190,9 @@ pub stale_token_excluded {ℓ} :
     → ⊥
 stale_token_excluded = Crash.stale_token_excluded
 
--- Granted writes: after any run from an initial state, each write in flight carries a token from 1 up
--- to the number issued. Either the run commits nothing and storage holds the initial value, or
--- storage holds the last write committed, whose token lies in that range too.
+-- Granted writes: after any finite run from an initial state, each write in flight carries a token
+-- from 1 up to the number issued. Either the run commits nothing and storage holds the initial
+-- value, or storage holds the last write committed, whose token lies in that range too.
 pub fenced_writes_granted {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
     → (fenced_lts v0).Init s₀
@@ -201,8 +201,8 @@ pub fenced_writes_granted {ℓ} :
       × ((NoCommit xs × (s.stored ≡ v0)) ⊎ ((tok : ℕ) × LastCommit tok s.stored xs × Granted s tok))
 fenced_writes_granted = Crash.fenced_writes_granted
 
--- Nothing before the first grant: a run from an initial state that ends with no token issued leaves
--- no write in flight, has committed none, and leaves the initial value in storage.
+-- Nothing before the first grant: a finite run from an initial state that ends with no token issued
+-- leaves no write in flight, has committed none, and leaves the initial value in storage.
 pub nothing_committed_before_grant {ℓ} :
     {Val : Type ℓ} {v0 : Val} {s₀ s : FencedState Val} {xs : List (FencedAct Val)}
     → (fenced_lts v0).Init s₀
@@ -307,10 +307,10 @@ pub linearizable_implies_sc {ℓ} :
     → SeqConsistent H specs
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Sequential validity gives runs of the specification: for a numbering that gives distinct numbers
--- to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`) of
--- exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
--- `i` last. Their operations and responses are a run of `spec` from its initial state to the
+-- Sequential validity gives finite runs of the specification: for a numbering that gives distinct
+-- numbers to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`)
+-- of exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
+-- `i` last. Their operations and responses are a finite run of `spec` from its initial state to the
 -- post-state of `i`. The numbering of a linearizable or a sequentially consistent history is such a
 -- numbering for every object.
 pub obj_order_valid_gives_run {ℓ} :

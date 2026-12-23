@@ -83,7 +83,7 @@ ttl_ambiguous_after_expiry e t ge = (ttl_retain, ttl_evict ge)
 
 -- Bounded-window idempotency safety: if a deduplication marker is written with retention `expiry`,
 -- a step of the store at a time `t < expiry` leaves the marker in place. The statement is about one
--- step; a run of them follows by induction.
+-- step; a finite run of them follows by induction.
 pub bounded_idempotency_protected {ℓ} :
     {V : Type ℓ} {e : TtlEntry V} {t : ℕ} {o : Option (TtlEntry V)}
     → t < e.expiry
