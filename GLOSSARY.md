@@ -229,3 +229,19 @@ _Avoid_: Simultaneous
 **Vector clock**:
 What gives each event of a **Computation** a number for every process: the larger of what the event before it in its process has and what the sender of its message has, with its own process's number then advanced by a whole number above zero.
 _Avoid_: Version vector, logical time
+
+**Cut**:
+A finite set of events of a **Computation** that contains, with each event, all earlier events of the same process. It may have no event of some process.
+_Avoid_: Snapshot, global state
+
+**Consistent cut**:
+A **Cut** that contains, with each event, its whole **Causal past**.
+_Avoid_: Causally closed set, consistent snapshot
+
+**Time of a cut**:
+For each process, the largest number that the **Vector clocks** of the events in a **Cut** have for it, and zero if the cut has no event. Mattern calls it the global time.
+_Avoid_: Global time, timestamp of a cut
+
+**Possible time vector**:
+A number for every process, finitely many above zero, such that each process's own clock shows its number at some moment and no message is received before it is sent. These are exactly the times of the **Consistent cuts**.
+_Avoid_: Reachable vector, valid timestamp
