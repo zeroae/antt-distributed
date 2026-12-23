@@ -22,10 +22,11 @@ from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
-from distributed.Consistency.History use SeqSpec
+from distributed.Consistency.History use SeqExec, SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
-    History, Linearizable, SeqConsistent, any_process, inv, res
+    Before, Call, History, Legal, Linearizable, SeqConsistent, WellFormed, any_process, at,
+    complete, events, history_on, inv, res
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
@@ -557,6 +558,41 @@ pub linearizable_implies_sc {ℓ} :
     → Linearizable same specs H
     → SeqConsistent same specs H
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
+
+-- With nothing pending (`complete same H ≡ H`), sequential consistency and linearizability are the
+-- sentences of Herlihy & Wing (1990) with no added responses: `H` is equivalent to a legal sequential
+-- history `S`, and for linearizability `S` also keeps the order of `H`.
+pub sc_with_nothing_pending {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → WellFormed H
+    → complete same H ≡ H
+    → SeqConsistent same specs H
+      ↔ ((S : List (Call Obj Op Resp)) × ((p : ℕ) → at p H ≡ at p (events S)) × Legal same specs S)
+sc_with_nothing_pending = Linearizability.sc_with_nothing_pending
+
+pub linearizable_with_nothing_pending {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → WellFormed H
+    → complete same H ≡ H
+    → Linearizable same specs H ↔ (
+        (S : List (Call Obj Op Resp)) × ((p : ℕ) → at p H ≡ at p (events S))
+        × Legal same specs S
+        × ((a b : ℕ × ℕ) → Before H a b → Before (events S) a b))
+linearizable_with_nothing_pending = Linearizability.linearizable_with_nothing_pending
+
+-- Every specification of the paper is given by a `SeqSpec` (Herlihy & Wing 1990, section 2.1). There
+-- the specification of an object `x` is a prefix-closed set `P` of sequential histories on `x`. If it
+-- holds the empty history, some `SeqSpec` has exactly its members as executions. `history_on x xs` is
+-- the sequential history of the operations `xs`, with nothing pending.
+pub prefix_closed_histories_are_spec {ℓ} :
+    {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op Resp → Type ℓ)
+    → P []
+    → ((H H' : History Obj Op Resp) → P (H ++ H') → P H)
+    → (spec : SeqSpec (ℕ × Op) Resp) × ((xs : List ((ℕ × Op) × Resp))
+        → ((s : spec.State) × SeqExec spec spec.init xs s) ↔ P (history_on x xs))
+prefix_closed_histories_are_spec = Linearizability.prefix_closed_histories_are_spec
 
 -- A linearizable register returns no invented value: in a linearizable history of registers with
 -- initial value `0`, a value that was read is `0`, or some process asked to write it to the same

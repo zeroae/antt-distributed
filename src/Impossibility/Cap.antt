@@ -60,7 +60,8 @@ read_gives_state :
 read_gives_state step_read _ = refl
 read_gives_state step_write e = absurd (cc e)
 
-value_is_state : {s t v : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → r ≡ read_val v → v ≡ s
+pub value_is_state :
+    {s t v : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → r ≡ read_val v → v ≡ s
 value_is_state step_read e = cc e
 value_is_state step_write e = absurd (cc e)
 
@@ -70,19 +71,19 @@ step_keeps_or_writes :
 step_keeps_or_writes step_read = inl refl
 step_keeps_or_writes step_write = inr refl
 
-write_leaves : {s t w : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → o ≡ reg_write w → t ≡ w
+pub write_leaves : {s t w : ℕ} {o : RegOp} {r : RegResp} → RegStep s o r t → o ≡ reg_write w → t ≡ w
 write_leaves step_read e = absurd (cc e)
 write_leaves step_write e = cc e
 
 -- An execution of the register `x` from state `s` to state `t`, over the operations on it in `A`.
-abbrev RegExec :
+abbrev pub RegExec :
     {Obj : Type 0} → Discrete Obj → Obj → ℕ → List (Call Obj RegOp RegResp) → ℕ → Type 0
 RegExec same x s A t = SeqExec (any_process atomic_reg_spec) s (calls_on same x A) t
 
 mod _ {Obj : Type 0} (same : Discrete Obj) (x : Obj) where
   -- An execution of the register `x` ends in the state it starts from, or in a value that one of its
   -- operations wrote.
-  exec_keeps_or_writes : (A : List (Call Obj RegOp RegResp)) {s t : ℕ}
+  pub exec_keeps_or_writes : (A : List (Call Obj RegOp RegResp)) {s t : ℕ}
       → RegExec same x s A t
       → (t ≡ s) ⊎ ((d : Call Obj RegOp RegResp) × InList d A × (d.obj ≡ x) × (d.op ≡ reg_write t))
   exec_keeps_or_writes [] seq_nil = inl refl
@@ -114,7 +115,7 @@ mod _ {Obj : Type 0} (same : Discrete Obj) (x : Obj) where
       ]
 
   -- The first operation of an execution, when it is on `x`, is a step from the state at the start.
-  first_step : (c : Call Obj RegOp RegResp) (B : List (Call Obj RegOp RegResp)) {s t : ℕ}
+  pub first_step : (c : Call Obj RegOp RegResp) (B : List (Call Obj RegOp RegResp)) {s t : ℕ}
       → c.obj ≡ x
       → RegExec same x s (c ∷ B) t
       → (u : ℕ) × RegStep s c.op c.resp u × RegExec same x u B t

@@ -1,20 +1,22 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Example 4: Two register histories that are linearizable, and one that is not, because its read is
--- stale. Each is a list of invocations and responses, in the order in which they happened.
+-- Example 4: Two register histories that are linearizable, one that is not, because its read is
+-- stale, and one of a process that reads its own write. Each is a list of invocations and responses,
+-- in the order in which they happened.
 -- Demonstrates `Consistency.Linearizability` and `Impossibility.Cap`.
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.History use seq_nil, seq_step
+from distributed.Consistency.HistoryParts use at_events_all, at_of_in, in_of_at, inv_in_events
 from distributed.Consistency.Linearizability use
-    History, Linearizable, SeqConsistent, Sequential, any_process, inv, keep_if,
-    linearizable_implies_sc, res, seq_call, seq_done
+    Call, History, Legal, Linearizable, SeqConsistent, Sequential, any_process, at, events, inv,
+    keep_if, linearizable_implies_sc, res, sc_with_nothing_pending, seq_call, seq_done
 from distributed.Impossibility.Cap use
-    RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_after_write, read_val, reg0,
-    reg_read, reg_write, step_read, step_write, write_ok
+    RegExec, RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_after_write, read_val,
+    reg0, reg_read, reg_write, step_read, step_write, value_is_state, write_leaves, write_ok
 from distributed.Network.Channel use InList, here, there
 from native.Decide use ℕ_discrete
-from std.List use [], ◌++◌, ◌∷◌
-from std.Path use refl, ◌≡◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Process 1 writes `1`, and the write returns.
 abbrev pub write_one : History SingleObj RegOp RegResp
@@ -98,3 +100,65 @@ stale_read_after_write_is_not_linearizable L = absurd (cc (
     only_read : (n : ℕ) (o : RegOp) → InList (inv n reg0 o) (read_of 0) → (n ≡ 2) × (o ≡ reg_read)
     only_read n o here = (refl, refl)
     only_read n o (there (there m)) = elim m [ ]
+
+-- Process 1 writes `1`, and then reads the register, which nobody else writes, and gets `v`.
+abbrev pub own_write_then_read : ℕ → History SingleObj RegOp RegResp
+own_write_then_read v = write_one ++ [ inv 1 reg0 reg_read, res 1 reg0 (read_val v) ]
+
+-- Negative check for sequential consistency: it keeps the order of each process, so a process that
+-- wrote `1` and then reads the register, which nobody else writes, gets `1`. Nothing is pending, so
+-- by `sc_with_nothing_pending` the history is equivalent to a legal sequential history. All its
+-- operations are of process 1, so that is the history itself.
+pub own_write_then_read_returns_one : (v : ℕ)
+    → SeqConsistent one_object (λ _. any_process atomic_reg_spec) (own_write_then_read v)
+    → v ≡ 1
+unfolding ℕ_discrete
+own_write_then_read_returns_one v L =
+    read_is_one S (sym (at_events_all 1 S by_1) ∙ sym (same_parts 1)) (legal reg0).1
+  where
+    -- The part on process `p`, whether `p` is 1 or another process.
+    two_calls : (p : ℕ) (is_1 : Dec (1 ≡ p))
+        → Sequential (
+            keep_if is_1 (inv 1 reg0 (reg_write 1)) (
+              keep_if is_1
+                (res 1 reg0 write_ok)
+                (keep_if is_1 (inv 1 reg0 reg_read) (keep_if is_1 (res 1 reg0 (read_val v)) []))))
+    two_calls p (yes _) = seq_call (seq_call seq_done)
+    two_calls p (no _) = seq_done
+
+    sequential_history :
+        (S : List (Call SingleObj RegOp RegResp)) × ((p : ℕ)
+          → at p (own_write_then_read v) ≡ at p (events S))
+        × Legal one_object (λ _. any_process atomic_reg_spec) S
+    sequential_history = (sc_with_nothing_pending (λ p. two_calls p (ℕ_discrete 1 p)) refl).0 L
+
+    S : List (Call SingleObj RegOp RegResp)
+    S = sequential_history.0
+
+    same_parts : (p : ℕ) → at p (own_write_then_read v) ≡ at p (events S)
+    same_parts = sequential_history.1
+
+    legal : Legal one_object (λ _. any_process atomic_reg_spec) S
+    legal = sequential_history.2
+
+    invoked_by_1 :
+        {n : ℕ} {x : SingleObj} {o : RegOp} → InList (inv n x o) (own_write_then_read v) → n ≡ 1
+    invoked_by_1 here = refl
+    invoked_by_1 (there (there here)) = refl
+    invoked_by_1 (there (there (there (there m)))) = elim m [ ]
+
+    by_1 : (c : Call SingleObj RegOp RegResp) → InList c S → c.proc ≡ 1
+    by_1 c m = invoked_by_1 (
+        in_of_at c.proc (own_write_then_read v) (
+          subst (λ l. InList (inv c.proc c.obj c.op) l) (sym (same_parts c.proc))
+            (at_of_in (events S) (inv_in_events S m))))
+
+    read_is_one : (S : List (Call SingleObj RegOp RegResp)) {t : ℕ}
+        → events S ≡ own_write_then_read v
+        → RegExec one_object reg0 0 S t
+        → v ≡ 1
+    read_is_one [] e run = absurd (cc e)
+    read_is_one [ _ ] e run = absurd (cc e)
+    read_is_one [ w, r ] e (seq_step writes (seq_step reads _)) =
+        value_is_state reads (cc e) ∙ write_leaves writes (cc e)
+    read_is_one (_ ∷ _ ∷ _ ∷ _) e run = absurd (cc e)

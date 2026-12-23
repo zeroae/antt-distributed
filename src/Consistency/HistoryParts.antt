@@ -4,11 +4,11 @@
 -- often a process was called and returned in it, and which events of a sequentially consistent
 -- history the operations of its sequential history come from. Theorems on linearizable histories,
 -- such as those on registers in `Impossibility.Cap`, share them.
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Consistency.Linearizability use
-    Call, Event, History, SeqConsistent, answered, at, called, calls_on, complete, events, inv,
-    keep_if, one_if, proc_of, reply, res, returned
+    Call, Event, History, SeqConsistent, Sequential, answered, at, called, calls_on, complete,
+    events, inv, keep_if, one_if, proc_of, reply, res, returned
 from distributed.Network.Channel use InList, here, in_append_inv, in_append_left, there
 from native.Decide use ℕ_discrete
 from native.List use take
@@ -16,7 +16,7 @@ from std.Bool use Bool, cond, false, true
 from std.HLevel use Discrete
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, subst, sym, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Which events a part of a history holds ----
 
@@ -166,6 +166,14 @@ pub one_if_cancel {κ} : {P : Type κ} (d : Dec P) {m n : ℕ} → one_if d m �
 one_if_cancel (yes _) h = omega h
 one_if_cancel (no _) h = h
 
+pub one_if_not {κ} : {P : Type κ} (d : Dec P) (n : ℕ) → ¬ P → one_if d n ≡ n
+one_if_not (yes h) n f = absurd (f h)
+one_if_not (no _) n f = refl
+
+pub one_if_add {κ} : {P : Type κ} (d : Dec P) {l m n : ℕ} → l ≡ m + n → one_if d l ≡ one_if d m + n
+one_if_add (yes _) h = omega h
+one_if_add (no _) h = h
+
 mod _ {ℓ} {Obj Op Resp : Type ℓ} where
   -- A process with a response has returned, and one that has returned has a response.
   pub returned_of_res : {q : ℕ} {y : Obj} {r : Resp} (es : History Obj Op Resp)
@@ -221,6 +229,73 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
   returned_before_call p (c ∷ A) d B (suc (suc k)) h =
       one_if_mono (ℕ_discrete c.proc p)
         (returned_before_call p A d B k (one_if_cancel (ℕ_discrete c.proc d.proc) h))
+
+  -- The part on a process has all its responses, and `complete` keeps them all.
+  pub returned_at : (p : ℕ) (es : History Obj Op Resp) → returned p (at p es) ≡ returned p es
+  returned_at p [] = refl
+  returned_at p (inv q x o ∷ es) = go (ℕ_discrete q p) (returned_at p es)
+    where
+      go : (d : Dec (q ≡ p))
+          → returned p (at p es) ≡ returned p es
+          → returned p (keep_if d (inv q x o) (at p es)) ≡ returned p es
+      go (yes _) ih = ih
+      go (no _) ih = ih
+  returned_at p (res q x r ∷ es) = go (ℕ_discrete q p) (returned_at p es)
+    where
+      go : (d : Dec (q ≡ p))
+          → returned p (at p es) ≡ returned p es
+          → returned p (keep_if d (res q x r) (at p es)) ≡ one_if (ℕ_discrete q p) (returned p es)
+      go (yes _) ih = ap (one_if (ℕ_discrete q p)) ih
+      go (no f) ih = ih ∙ sym (one_if_not (ℕ_discrete q p) (returned p es) f)
+
+  pub returned_complete : (same : Discrete Obj) (p : ℕ) (es : History Obj Op Resp)
+      → returned p (complete same es) ≡ returned p es
+  returned_complete same p [] = refl
+  returned_complete same p (inv q x o ∷ es) =
+      go (answered same q x es) (returned_complete same p es)
+    where
+      go : (b : Bool)
+          → returned p (complete same es) ≡ returned p es
+          → returned p (cond b (inv q x o ∷ complete same es) (complete same es)) ≡ returned p es
+      go true ih = ih
+      go false ih = ih
+  returned_complete same p (res q x r ∷ es) =
+      ap (one_if (ℕ_discrete q p)) (returned_complete same p es)
+
+  pub returned_events : (p : ℕ) (A B : List (Call Obj Op Resp))
+      → returned p (events (A ++ B)) ≡ returned p (events A) + returned p (events B)
+  returned_events p [] B = omega
+  returned_events p (c ∷ A) B = one_if_add (ℕ_discrete c.proc p) (returned_events p A B)
+
+  -- If the added responses alone are sequential for `p`, none of them is for `p`.
+  pub no_reply : (p : ℕ) (rs : List (ℕ × Obj × Resp))
+      → Sequential {Op = Op} (at p (map reply rs))
+      → returned {Op = Op} p (map reply rs) ≡ 0
+  no_reply p [] h = refl
+  no_reply p (r ∷ rs) h = go (ℕ_discrete r.0 p) (λ k. no_reply p rs k) h
+    where
+      go : (d : Dec (r.0 ≡ p))
+          → (Sequential {Op = Op} (at p (map reply rs)) → returned {Op = Op} p (map reply rs) ≡ 0)
+          → Sequential {Op = Op} (keep_if d (reply r) (at p (map reply rs)))
+          → one_if d (returned {Op = Op} p (map reply rs)) ≡ 0
+      go (yes _) ih k = elim k [ ]
+      go (no _) ih k = ih k
+
+  -- When `p` is the process of every operation, the part on `p` is the whole.
+  pub at_events_all : (p : ℕ) (S : List (Call Obj Op Resp))
+      → ((c : Call Obj Op Resp) → InList c S → c.proc ≡ p)
+      → at p (events S) ≡ events S
+  at_events_all p [] all = refl
+  at_events_all p (c ∷ S) all = go (ℕ_discrete c.proc p) (at_events_all p S λ d m. all d (there m))
+    where
+      go : (d : Dec (c.proc ≡ p))
+          → at p (events S) ≡ events S
+          → keep_if d
+              (inv c.proc c.obj c.op)
+              (keep_if d (res c.proc c.obj c.resp) (at p (events S)))
+            ≡ events (c ∷ S)
+      go (yes _) ih = ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) ih
+      go (no f) _ = absurd (f (all c here))
 
 -- ---- The sequential history of a sequentially consistent history ----
 
