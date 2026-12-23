@@ -431,7 +431,7 @@ read_after_write {Value} {v₀} {w} H₁ H₂ {p} {q} {r} differ only_write only
 
 -- ---- The finite theorem ----
 
-mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value)
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node)
     (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) where
   -- Each side answers while it is cut off from the other: a request that arrives after any finite
   -- execution has a response in some continuation in which exactly the messages between the two sides
@@ -447,8 +447,8 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
         × (k : alg.Task) × (r : RegResp Value) × InList (own n k (some r)) ys
 
   -- Every finite execution in which no message is lost has a linearizable history.
-  abbrev pub LinearizableUnlost : Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
-  LinearizableUnlost =
+  abbrev pub LinearizableUnlost : Value → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  LinearizableUnlost v₀ =
       (s t : State listed alg) (xs : List (Act listed alg))
       → NetworkInit listed alg s
       → Exec (network listed alg) s xs t
@@ -459,7 +459,7 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
 mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
     (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) (side : Node → Bool)
     (p q : Node) (on_p : side p ≡ true) (on_q : side q ≡ false)
-    (answers : AnswersCutOff listed v₀ alg side) (safe : LinearizableUnlost listed v₀ alg) where
+    (answers : AnswersCutOff listed alg side) (safe : LinearizableUnlost listed alg v₀) where
   abbrev S : Type (ν ⊔ σ ⊔ μ ⊔ ρ)
   S = State listed alg
 
@@ -577,27 +577,27 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
   unfolding zs
   alone = replay listed alg side false α₂.1 α₂.2 (agree_refl listed alg side)
 
-  A₁ : L
-  A₁ = ask p w ∷ ys
+  write_acts : L
+  write_acts = ask p w ∷ ys
 
-  A₂ : L
-  A₂ = ask q reg_read ∷ zs
+  read_acts : L
+  read_acts = ask q reg_read ∷ zs
 
-  whole_run : Exec (network listed alg) s₀ (A₁ ++ A₂) late.0
-  unfolding A₁ A₂
+  whole_run : Exec (network listed alg) s₀ (write_acts ++ read_acts) late.0
+  unfolding write_acts read_acts
   whole_run = step asks_p (exec_append write_part.1 (step asks_q_late late.1))
 
-  short_run : Exec (network listed alg) s₀ A₂ alone.0
-  unfolding A₂
+  short_run : Exec (network listed alg) s₀ read_acts alone.0
+  unfolding read_acts
   short_run = step asks_q alone.1
 
   -- Neither loses a message.
-  no_loss₁ : (a b : Node) → InList (lose a b) A₁ → ⊥
-  unfolding A₁ ys
+  no_loss₁ : (a b : Node) → InList (lose a b) write_acts → ⊥
+  unfolding write_acts ys
   no_loss₁ a b (there m) = part_mild listed alg side true α₁.1 m
 
-  no_loss₂ : (a b : Node) → InList (lose a b) A₂ → ⊥
-  unfolding A₂ zs
+  no_loss₂ : (a b : Node) → InList (lose a b) read_acts → ⊥
+  unfolding read_acts zs
   no_loss₂ a b (there m) = part_mild listed alg side false α₂.1 m
 
   abbrev clients : Act listed alg → Option (Event (SingleObj {υ}) (RegOp Value) (RegResp Value))
@@ -605,25 +605,25 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
 
   -- The only request of each part.
   first : (n : ℕ) (o : RegOp Value)
-      → InList (inv n reg0 o) (observe clients A₁)
+      → InList (inv n reg0 o) (observe clients write_acts)
       → (n ≡ name listed p) × (o ≡ w)
-  unfolding A₁ ys
+  unfolding write_acts ys
   first n o m = only_request listed alg side true p w α₁.1 m
 
   second : (n : ℕ) (o : RegOp Value)
-      → InList (inv n reg0 o) (observe clients A₂)
+      → InList (inv n reg0 o) (observe clients read_acts)
       → (n ≡ name listed q) × (o ≡ reg_read)
-  unfolding A₂ zs
+  unfolding read_acts zs
   second n o m = only_request listed alg side false q reg_read α₂.1 m
 
-  returned₁ : InList (res (name listed p) reg0 α₁.4) (observe clients A₁)
-  unfolding A₁ ys
+  returned₁ : InList (res (name listed p) reg0 α₁.4) (observe clients write_acts)
+  unfolding write_acts ys
   returned₁ =
       in_observed clients (ask p w ∷ part listed alg side true α₁.1)
         (there (part_keeps listed alg side true α₁.1 on_p α₁.5)) refl
 
-  returned₂ : InList (res (name listed q) reg0 α₂.4) (observe clients A₂)
-  unfolding A₂ zs
+  returned₂ : InList (res (name listed q) reg0 α₂.4) (observe clients read_acts)
+  unfolding read_acts zs
   returned₂ =
       in_observed clients (ask q reg_read ∷ part listed alg side false α₂.1)
         (there (part_keeps listed alg side false α₂.1 on_q α₂.5)) refl
@@ -631,26 +631,24 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
   -- The read that comes after the write has the response of the read alone. So the two values are the
   -- same.
   one_value : v₀ ≡ v₁
-  one_value = same_value (sym initial ∙ written)
+  one_value = read_val_inj (sym initial ∙ written)
     where
-      same_value : read_val v₀ ≡ read_val v₁ → v₀ ≡ v₁
-      same_value e = cc e
-
       initial : α₂.4 ≡ read_val v₀
       initial =
-          read_alone (λ n o m. (second n o m).1) (safe s₀ alone.0 A₂ init short_run no_loss₂)
+          read_alone (λ n o m. (second n o m).1) (safe s₀ alone.0 read_acts init short_run no_loss₂)
             returned₂
 
       written : α₂.4 ≡ read_val v₁
       written =
-          read_after_write (observe clients A₁) (observe clients A₂)
+          read_after_write (observe clients write_acts) (observe clients read_acts)
             (λ e. differ on_p on_q (name_inj listed e)) first second
             (subst (Linearizable one_object λ _. any_process (atomic_reg_spec v₀))
-              (filter_map-append clients A₁ A₂)
-              (safe s₀ late.0 (A₁ ++ A₂) init whole_run λ a b m. elim (in_append_inv A₁ A₂ m) [
-                | inl i ↦ no_loss₁ a b i
-                | inr i ↦ no_loss₂ a b i
-              ]))
+              (filter_map-append clients write_acts read_acts)
+              (safe s₀ late.0 (write_acts ++ read_acts) init whole_run λ a b m.
+                elim (in_append_inv write_acts read_acts m) [
+                  | inl i ↦ no_loss₁ a b i
+                  | inr i ↦ no_loss₂ a b i
+                ]))
             returned₁ returned₂
 
 -- The finite theorem, for any split of the nodes in two sides with a node on each, `p` and `q`. If
@@ -664,27 +662,30 @@ pub cap_finite {ν υ σ μ τ ρ} :
       {p q : Node}
     → side p ≡ true
     → side q ≡ false
-    → AnswersCutOff listed v₀ alg side
-    → LinearizableUnlost listed v₀ alg
+    → AnswersCutOff listed alg side
+    → LinearizableUnlost listed alg v₀
     → ⊥
 cap_finite listed two_values alg side {p} {q} on_p on_q answers safe =
     two_values (one_value listed alg side p q on_p on_q answers safe)
 
 -- ---- From fair runs to finite executions ----
 
-mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value)
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node)
     (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) where
   -- `F` says which runs are fair. All that is used of it is that each finite execution goes on as a
   -- run in `F` in which no request arrives and exactly the messages that we pick are lost.
-  mod _ {φ} (F : Fragment (network listed alg) → Type φ)
-      (goes_on : (lost : Node → Node → Bool) (s t : State listed alg) (xs : List (Act listed alg))
-          (ex : Exec (network listed alg) s xs t)
-        → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
-          × OnlyFrom r e (Quiet listed alg lost)
-          × F r) where
+  abbrev GoesOn {φ} : (Fragment (network listed alg) → Type φ) → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ ⊔ φ)
+  GoesOn F =
+      (lost : Node → Node → Bool) (s t : State listed alg) (xs : List (Act listed alg))
+      (ex : Exec (network listed alg) s xs t)
+      → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
+        × OnlyFrom r e (Quiet listed alg lost)
+        × F r
+
+  mod _ {φ} (F : Fragment (network listed alg) → Type φ) (goes_on : GoesOn F) where
     answers_cut_off : (side : Node → Bool)
         → ((r : Run (network listed alg)) → F r.0 → Available listed alg r.0)
-        → AnswersCutOff listed v₀ alg side
+        → AnswersCutOff listed alg side
     answers_cut_off side available s t u xs n q init ex st =
         let g = goes_on (crossing listed alg side) s u (xs ++ [ ask n q ]) (exec_snoc ex st) in
         let r = g.0 in
@@ -705,13 +706,13 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
         nothing : {x : Act listed alg} → none ≡ some x → ⊥
         nothing e = cc e
 
-    linearizable_unlost :
-        ((r : Run (network listed alg))
-          → F r.0
-          → NothingLost listed alg r.0
-          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
-        → LinearizableUnlost listed v₀ alg
-    linearizable_unlost atomic s t xs init ex kept =
+    linearizable_unlost : (v₀ : Value)
+        → ((r : Run (network listed alg))
+            → F r.0
+            → NothingLost listed alg r.0
+            → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+        → LinearizableUnlost listed alg v₀
+    linearizable_unlost v₀ atomic s t xs init ex kept =
         let g = goes_on (λ a b. false) s t xs ex in
         let r = g.0 in
         let e = g.1 in
@@ -755,11 +756,7 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
   -- The corollary for any reading `F` of "fair" under which each finite execution goes on as a fair
   -- run.
   cap_over {φ} : (F : Fragment (network listed alg) → Type φ)
-      → ((lost : Node → Node → Bool) (s t : State listed alg) (xs : List (Act listed alg))
-            (ex : Exec (network listed alg) s xs t)
-          → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
-            × OnlyFrom r e (Quiet listed alg lost)
-            × F r)
+      → GoesOn listed alg F
       → ((r : Run (network listed alg)) → F r.0 → Available listed alg r.0)
       → ((r : Run (network listed alg))
           → F r.0
@@ -768,8 +765,8 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable
       → ⊥
   cap_over F goes_on available atomic =
       cap_finite listed two_values alg side_of_p p_on_side q_off_side
-        (answers_cut_off listed v₀ alg F goes_on side_of_p available)
-        (linearizable_unlost listed v₀ alg F goes_on atomic)
+        (answers_cut_off listed alg F goes_on side_of_p available)
+        (linearizable_unlost listed alg F goes_on v₀ atomic)
 
   -- Corollary 1.1: "It is impossible in the asynchronous network model to implement a read/write data
   -- object that guarantees the following properties: Availability, in all fair executions; Atomic

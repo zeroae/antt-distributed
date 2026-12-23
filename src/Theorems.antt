@@ -678,12 +678,13 @@ no_client_commit_oracle = Rpc.no_client_commit_oracle
 
 -- In the asynchronous network every node runs an algorithm, and from each node to each node there is a
 -- queue of messages, which may lose its first message as a step of its own. Every finite run of an
--- algorithm goes on as a fair run with no new request, in which from then on
--- exactly the messages of the queues that `lost` picks are lost (`Quiet`). The run begins with the
--- given execution `ex` itself, whose last state is at position `e` (`Begins`). Fair is weakly fair to
--- each task of each node and to each queue (`Fair`). The nodes are any countable set. In each state,
--- each task names a step that it can take or shows that it has none (`does` in `Algorithm`): that
--- condition is ours.
+-- algorithm goes on as a fair run with no new request, in which from then on exactly the messages of the
+-- queues that `lost` picks are lost (`Quiet`). The run begins with the given execution `ex` itself, whose
+-- last state is at position `e` (`Begins`). Fair is weakly fair to each task of each node and to each
+-- queue (`Fair`). The nodes are any countable set. In each state, each task names a step that it can take
+-- or shows that it has none (`does` in `Algorithm`): that condition is ours. What it is for such a run to
+-- be available and to be linearizable is stated in layer 6, by the CAP theorems: `available_is` and
+-- `linearizable_run_is`.
 pub goes_on_fairly {ν υ σ μ τ ρ} :
     {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
     (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (lost : Node → Node → Bool)
@@ -1254,9 +1255,8 @@ rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- The CAP theorem of Gilbert & Lynch (SIGACT News 2002) is about an algorithm that every node of the
 -- asynchronous network runs. The network may lose messages. The next two entries state the two
--- properties that the paper asks of an algorithm. A run is available when each
--- request `q` to a node `n` is later followed by a response of `n`. An algorithm is available when each
--- of its fair runs is.
+-- properties that the paper asks of an algorithm. A run is available when each request `q` to a node `n`
+-- is later followed by a response of `n`. An algorithm is available when each of its fair runs is.
 pub available_is {ν υ σ μ τ ρ} :
     {Node : Type ν} {Op Ans : Type υ} (listed : Countable Node)
     (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node Op Ans) (r : Fragment (network listed alg))

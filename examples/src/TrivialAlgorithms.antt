@@ -4,8 +4,8 @@
 -- properties that Gilbert and Lynch (2002) ask for together, so neither property is empty. By the CAP
 -- theorem each lacks the other one when the network has two nodes and the register two values.
 -- "The trivial system that ignores all requests" (section 3.2.1) is linearizable in every run. The
--- service that returns the initial value "in response to every request" (section 3.2.3) is available in
--- every fair run, whatever is lost.
+-- algorithm that returns the initial value "in response to every request" (section 3.2.3) is available in
+-- every fair run, whatever is lost. It answers no request twice, and nothing that nobody asked.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use seq_nil
 from distributed.Consistency.Linearizability use
@@ -23,13 +23,13 @@ from distributed.Transition.Temporal use
     ByClass, Enabled, Fragment, Run, StepOrPause, Takes, add_item, items, observe_item, observe_seq
 from native.Decide use ℕ_discrete
 from std.Bool use Bool, cond, false, true
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.List use [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use Empty, inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value) where
-  -- ---- The service that always answers with the initial value ----
+  -- ---- The algorithm that always answers with the initial value ----
 
   -- The response to a request: a read gets the initial value, whatever was written.
   abbrev pub answer : RegOp Value → RegResp Value
@@ -42,15 +42,16 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
 
   -- Such a node can tell whether it has a request to answer. This is what `does` asks of a task.
   pub can_reply : (l : Option (RegOp Value))
-      → (List (Node × ⊥) × ((ans : Option (RegResp Value)) × Option (RegOp Value) × Reply l ans))
+      → ((ans : Option (RegResp Value)) × Reply l ans)
         ⊎ ((ans : Option (RegResp Value)) → Reply l ans → ⊥)
   can_reply none = inr λ ans d. nothing d.1
     where
       nothing : {q : RegOp Value} → none ≡ some q → ⊥
       nothing e = cc e
-  can_reply (some q) = inl ([], (some (answer q), none, (q, refl, refl)))
+  can_reply (some q) = inl (some (answer q), (q, refl, refl))
 
-  -- A node keeps the request that it has to answer. It never sends a message.
+  -- A node keeps the request that it has to answer, and forgets it when it answers. So it answers no
+  -- request twice. It never sends a message.
   abbrev pub eager : Algorithm {ν, υ, υ, 0, 0, υ} Node (RegOp Value) (RegResp Value)
   eager = record {
     Local = Option (RegOp Value);
@@ -60,13 +61,13 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
     Start = λ n l. l ≡ none;
     Asked = λ n l q l'. l' ≡ some q;
     Gets = λ n l a m l'. Empty;
-    Does = λ n k l out ans l'. Reply l ans;
+    Does = λ n k l out ans l'. Reply l ans × (l' ≡ none);
     starts = λ n. (none, refl);
     asked = λ n l q. (some q, refl);
     gets = λ n l a m. absurd m;
     does = λ n k l. elim (can_reply l) [
-      | inl d ↦ inl (d.0, d.1.0, d.1.1, d.1.2)
-      | inr f ↦ inr λ out ans l' d. f ans d
+      | inl d ↦ inl ([], d.0, none, (d.1, refl))
+      | inr f ↦ inr λ out ans l' d. f ans d.0
     ];
   }
 
@@ -113,7 +114,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       go none st = inr (subst (λ s. Holds s n) st h)
       go (some (ask m q)) (_, l, a, eq) = inr (move eq (at_n (same_member listed m n) l h (q, a)))
       go (some (own m k ans)) (out, l, d, eq) =
-          elim (own_step k ans l (same_member listed m n) d.2 h) [
+          elim (own_step k ans l (same_member listed m n) d.0.2 h) [
             | inl a ↦ inl a
             | inr h' ↦ inr (move eq h')
           ]
@@ -171,8 +172,8 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       replied (ask _ _) c st = absurd (cc c)
       replied (own m k ans) c st =
           let same_node : m ≡ n = cc c in
-          (k, answer st.2.0,
-            ap (λ m. some (own m k ans)) same_node ∙ ap (λ o. some (own n k o)) st.2.2)
+          (k, answer st.2.0.0,
+            ap (λ m. some (own m k ans)) same_node ∙ ap (λ o. some (own n k o)) st.2.0.2)
       replied (deliver _ _) c st = absurd (cc c)
       replied (lose _ _) c st = absurd (cc c)
 
@@ -195,10 +196,10 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
             queue = send listed eager s n [];
           } in
           let st : NetworkStep listed eager s (own n tt (some (answer h.0))) t =
-            ([], none, (h.0, h.1, refl), refl) in
+            ([], none, ((h.0, h.1, refl), refl), refl) in
           absurd (stuck (own n tt (some (answer h.0)), t, (refl, st)))
 
-  -- ---- The system that ignores all requests ----
+  -- ---- The algorithm that ignores all requests ----
 
   -- A node has nothing to remember, sends no message and has no task, so it never responds.
   abbrev pub silent : Algorithm {ν, υ, 0, 0, 0, 0} Node (RegOp Value) (RegResp Value)
@@ -363,7 +364,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
 
 mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
     (two_values : v₀ ≢ v₁) {p q : Node} (two_nodes : p ≢ q) where
-  -- The system that ignores all requests is linearizable, so by Theorem 1 it is not available.
+  -- The algorithm that ignores all requests is linearizable, so by Theorem 1 it is not available.
   pub silent_not_available :
       ((r : Run (network listed (silent listed v₀)))
         → Fair listed (silent listed v₀) r.0
@@ -373,8 +374,8 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀
       cap_theorem_1 listed two_values two_nodes (silent listed v₀) available
         λ r _. silent_linearizable listed v₀ r
 
-  -- The service that always answers with the initial value is available, so by Corollary 1.1 it is not
-  -- linearizable, not even in the fair runs in which no message is lost.
+  -- The algorithm that always answers with the initial value is available, so by Corollary 1.1 it is
+  -- not linearizable, not even in the fair runs in which no message is lost.
   pub eager_not_linearizable :
       ((r : Run (network listed (eager listed v₀)))
         → Fair listed (eager listed v₀) r.0

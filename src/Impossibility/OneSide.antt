@@ -8,6 +8,7 @@
 -- another. They say it of the whole first run, since no request reaches that side in it. But nodes may
 -- act without a request, so only the part of the other side is taken here.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Consistency.HistoryParts use in_keep_if
 from distributed.Consistency.Linearizability use inv, keep_if, reg0
 from distributed.Consistency.NetworkHistory use seen
 from distributed.Network.Algorithm use
@@ -280,12 +281,6 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countabl
   replay b (lose a c ∷ xs) (step h rest) agree = replay b xs rest (again_lose a c h.0 h.1 agree)
 
 -- ---- What the clients see of it ----
-
-in_keep_if {κ ℓ} : {P : Type κ} {A : Type ℓ} (d : Dec P) {a b : A} {rest : List A}
-    → InList a (keep_if d b rest)
-    → InList a (b ∷ rest)
-in_keep_if (yes _) h = h
-in_keep_if (no _) h = there h
 
 mod _ {κ ο} {A : Type κ} {B : Type ο} (f : A → Option B) where
   -- What is observed of a list is what is observed of its members.

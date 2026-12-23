@@ -27,8 +27,8 @@ from std.Logic use Empty, inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- What the nodes do. `Op` holds the requests of clients, and `Ans` the responses. The relations may
--- allow several steps, so a node may choose.
+-- What the nodes do. `Op` holds the requests of clients, and `Ans` the responses. A request to a node is
+-- what the glossary calls an invocation. The relations may allow several steps, so a node may choose.
 pub record Algorithm {ν υ σ μ τ ρ} (Node : Type ν) (Op Ans : Type υ)
     : Type (ν ⊔ υ ⊔ ((σ ⊔ μ ⊔ τ ⊔ ρ) + 1)) where
   -- The states of a node, and the messages.
