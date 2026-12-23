@@ -200,9 +200,9 @@ linearizable_implies_sc L = L.l1
 
 -- A linearizable run: the events that a finite or infinite run shows, with pauses between them, are
 -- linearizable when each finite beginning, with the pauses left out, is a linearizable history. For a
--- run `r` of any system, and `obs` that gives the event which an action shows, if it shows one, the
--- sequence is `observe_seq obs r.act`. Herlihy and Wing define linearizable for finite histories only,
--- so the extension to runs is not theirs.
+-- `Run` `r` of any system, and `obs` that gives the event which an action shows, if it shows one, the
+-- sequence is `observe_seq obs r.0.act`. Herlihy and Wing define linearizable for finite histories
+-- only, so the extension to runs is not theirs.
 abbrev pub RunLinearizable {ℓ} : {Obj Op Resp : Type ℓ}
     → Discrete Obj
     → (Obj → SeqSpec (ℕ × Op) Resp)
@@ -435,10 +435,10 @@ history_on_append x (a ∷ xs) ys =
     ap (λ l. inv a.0.0 x a.0.1 ∷ res a.0.0 x a.1 ∷ l) (history_on_append x xs ys)
 
 -- In the paper, the specification of an object `x` is a prefix-closed set `P` of sequential histories
--- on `x`. Each such set that holds the empty history is given by a `SeqSpec`, whose executions are
--- exactly the members of `P`. This is about the members with nothing pending. A set may also hold
--- histories that end in a pending invocation, but no definition here or in the paper reads them: the
--- sequential history of a linearizable one has nothing pending.
+-- on `x`. For each such set that holds the empty history there is a `SeqSpec` whose executions are
+-- exactly the members of `P` with nothing pending. A set may also hold histories that end in a pending
+-- invocation. No definition here reads them. The paper's "legal" does, but its linearizability does
+-- not depend on them, since the sequential history of a linearizable one has nothing pending.
 pub prefix_closed_histories_are_spec {ℓ} :
     {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op Resp → Type ℓ)
     → P []

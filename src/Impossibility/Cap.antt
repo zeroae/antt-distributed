@@ -2,8 +2,8 @@
 
 -- The sequential specification of a read/write register, and what linearizability says of the reads
 -- in a history of registers: a read returns the initial value or a value that some process asked to
--- write, and a read that is invoked after a write returned, with no other request, returns what was
--- written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. It is not
+-- write, and a read that is invoked after a write returned, with no other invocation, returns what
+-- was written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. It is not
 -- here: nodes, messages, partitions and availability are not modeled.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
@@ -189,8 +189,8 @@ abbrev pub one_object : Discrete SingleObj
 one_object x y = yes (all_reg0 x y)
 
 -- A stale read is refused. The history is `H₁` and then `H₂`. In `H₁` process `p` asks to write `w`,
--- with no other request, and has a response. In `H₂` another process `q` asks to read, with no other
--- request. Then in a linearizable history the response of `q` is `w`.
+-- with no other invocation, and has a response. In `H₂` another process `q` asks to read, with no other
+-- invocation. Then in a linearizable history the response of `q` is `w`.
 pub read_after_write : {w : ℕ} (H₁ H₂ : History SingleObj RegOp RegResp) {p q : ℕ} {r r' : RegResp}
     → ¬ (p ≡ q)
     → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
