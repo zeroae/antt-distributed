@@ -11,8 +11,8 @@ from distributed.Time.Computation use
     Acyclic, Before, Computation, FinitePast, Processes, UpTo, processes_finite_past
 from distributed.Time.HappensBefore use hb_local
 from distributed.Time.VectorClock use
-    AdvanceRule, VC, before_entry_lt, clock_or_zero, knows, mattern_theorem_10,
-    merged, vc_advance_at, vc_join, vc_join_left, vc_join_lub, vc_join_right, vc_le, vc_le_antisymm,
+    AdvanceRule, VC, before_entry_lt, clock_or_zero, knows, mattern_theorem_10, merged,
+    vc_advance_at, vc_join, vc_join_left, vc_join_lub, vc_join_right, vc_le, vc_le_antisymm,
     vc_le_refl, vc_le_trans, vc_zero
 from native.Bridge use le_prop
 from native.Decide use dec_le, dec_lt, ℕ_discrete
