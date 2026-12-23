@@ -128,6 +128,40 @@ _Avoid_: Commit point, effect time
 Said of a property of **Histories**: a history has it exactly when, for each object, the part of the history on that object has it.
 _Avoid_: Compositional, modular
 
+### Queries and coordination
+
+**Query**:
+A function from finite databases to finite databases that treats all data values alike. It may be undefined on some inputs.
+_Avoid_: Program, function
+
+**Monotone query**:
+A **Query** whose answer only grows when its input grows, between any two inputs on which it is defined.
+_Avoid_: Positive query
+
+**Query language**:
+A class of **Queries** that contains the unions of conjunctive queries, and in which a query may read one relation as the union of several.
+_Avoid_: Logic, fragment
+
+**Transducer**:
+What each node of a **Transducer network** runs: **Queries**, defined everywhere, that say what the node outputs, stores, forgets and sends when it reads its input, its memory and the messages it gets.
+_Avoid_: Program, node automaton
+
+**Transducer network**:
+A finite connected graph whose nodes all run the same **Transducer**. A node sends each message to all its neighbours, and messages arrive in any order and are never lost. It is not a **Network** in the sense above.
+_Avoid_: Network, cluster
+
+**Spread**:
+The input of a **Transducer network**: which facts of a database each node starts with. Each fact is at some node, and may be at several. The paper calls it a horizontal partition.
+_Avoid_: Partition, shard
+
+**Coordination-free**:
+Said of a **Transducer**: on every **Transducer network** and every input, some **Spread** and some fair **Run** reach the final output before any message is read.
+_Avoid_: Communication-free, message-free
+
+**Oblivious**:
+Said of a **Transducer** that reads neither the name of its own node nor the names of the others.
+_Avoid_: Anonymous, uniform
+
 ### Causality and clocks
 
 **Computation**:
