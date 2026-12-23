@@ -84,6 +84,9 @@ from distributed.Transition.Pasting use
     ExternalTrace, FairExternalTrace, FairRun, FairSchedule, FairnessClasses, Only, SameRun,
     Schedule, SeesExternal, compose_classes, project, seen, share
 use distributed.Transition.PrintedFairness
+use distributed.Transition.PrintedPasting
+from distributed.Transition.PrintedPasting use
+    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace, lpo_gives_compatible
 use distributed.Transition.Progress
 from distributed.Transition.Progress use
     Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
@@ -292,6 +295,40 @@ pub fair_run_iff {ι ℓ κ τ} :
     → FairRun (compose N A C) (compose_classes N A C F) r
       ↔ ((i : I) → FairRun (A i) (F i) (project N A C r i))
 fair_run_iff = Pasting.fair_run_iff
+
+-- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed, its four equations in one theorem:
+-- `Behs`, `Scheds`, `Fairbehs` and `Fairscheds` of a composition are the products of those of its
+-- components. The runs have no pause before their end, fair is the paper's definition (p. 230) for
+-- each class (`LynchTuttleFair`), and the family meets the paper's own conditions (p. 227): the third
+-- is that no action is in infinitely many components, and no number is asked for
+-- (`LynchTuttleCompatible`). The family comes with its list (`Countable`). All this is proved from
+-- the limited principle of omniscience (`LPO`), an assumption that the paper does not have. The
+-- classical library has the theorem without it (`proposition7`).
+pub lpo_gives_proposition7 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (lpo : LPO)
+    (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+    → let S = compose N A (lpo_gives_compatible N A lpo C) in
+      ((β : Seq Act)
+        → Only S is_external β
+        → UnpausedTrace S is_external β
+          ↔ ((i : I) → UnpausedTrace (A i) is_external (share (A i) β)))
+      × ((β : Seq Act)
+          → Only S participates β
+          → UnpausedTrace S participates β
+            ↔ ((i : I) → UnpausedTrace (A i) participates (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only S is_external β
+          → UnpausedFairTrace S
+              (compose_classes N A (lpo_gives_compatible N A lpo C) F)
+              is_external β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) is_external (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only S participates β
+          → UnpausedFairTrace S
+              (compose_classes N A (lpo_gives_compatible N A lpo C) F)
+              participates β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) participates (share (A i) β)))
+lpo_gives_proposition7 = PrintedPasting.lpo_gives_proposition7
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
 pub leads_to_trans {ℓ μ ν ξ} :

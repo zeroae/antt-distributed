@@ -84,7 +84,7 @@ mod _ {ℓ κ τ} {Act : Type κ} (X : IOA {ℓ, κ} Act) (F : FairnessClasses {
   FairRun r = (c : F.Class) → WeakFair r (ByClass {M = to_lts X} (F.In c))
 
   -- What `vis` shows of some fair run.
-  abbrev FairTrace : (ActRole → Bool) → Seq Act → Type (ℓ ⊔ κ ⊔ τ)
+  abbrev pub FairTrace : (ActRole → Bool) → Seq Act → Type (ℓ ⊔ κ ⊔ τ)
   FairTrace vis β = (r : Run (to_lts X)) × Same (observe_seq (seen vis X) r.0.act) β × FairRun r.0
 
   -- An external trace of a fair run, which the paper calls a fair behavior (p. 230).
@@ -1418,7 +1418,7 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
   mod _ (vis : ActRole → Bool) (V : SeesExternal vis) (β : Seq Act)
       (ours : Only (compose N A C) vis β) where
     -- Propositions 1 and 3 together, for any test of what is seen.
-    traces_paste :
+    pub traces_paste :
         RunTrace (to_lts (compose N A C)) (seen vis (compose N A C)) β
         ↔ ((i : I) → RunTrace (to_lts (A i)) (seen vis (A i)) (share (A i) β))
     traces_paste =
@@ -1426,7 +1426,7 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
           λ t. let R = runs_paste {κ} vis V β ours (λ i. (t i).0) λ i. (t i).1 in (R.0, R.1))
 
     -- Propositions 4 and 6 together.
-    fair_traces_paste {τ} : (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i))
+    pub fair_traces_paste {τ} : (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i))
         → FairTrace (compose N A C) (compose_classes N A C F) vis β
           ↔ ((i : I) → FairTrace (A i) (F i) vis (share (A i) β))
     fair_traces_paste F =

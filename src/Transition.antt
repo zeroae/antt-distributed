@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Operational semantics: labeled transition systems, simulations, I/O automata, temporal logic,
--- runs and their fairness, rules for progress, fair extensions, pasting runs of automata, and what
--- fair runs take for granted.
+-- runs and their fairness, rules for progress, fair extensions, pasting runs of automata, also as
+-- printed, and what fair runs take for granted.
 pub mod LTS
 pub mod Simulation
 pub mod IOA
@@ -12,4 +12,5 @@ pub mod Unpaused
 pub mod PrintedFairness
 pub mod FairExtension
 pub mod Pasting
+pub mod PrintedPasting
 pub mod DependentChoice
