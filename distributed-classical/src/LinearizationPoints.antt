@@ -1,14 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Linearizable histories and linearization points for any set of object names. The main library asks
--- that the names can be compared, which neither Herlihy and Wing (1990) nor Sela, Herlihy and Petrank
--- (2021) do. Excluded middle compares the elements of any set, so here the names only have to form a
--- set.
+-- Linearizable histories, linearization points, and Theorem 1 of Herlihy and Wing, that
+-- linearizability is local, for any set of object names. The main library asks that the names can be
+-- compared, which neither Herlihy and Wing (1990) nor Sela, Herlihy and Petrank (2021) do. Excluded
+-- middle compares the elements of any set, so here the names only have to form a set.
 from Prim.Native.Nat use ℕ
 from distributed.Consistency.History use SeqSpec
 use distributed.Consistency.Linearizability
-from distributed.Consistency.Linearizability use History
+from distributed.Consistency.Linearizability use History, WellFormed, on
 use distributed.Consistency.LinearizationPoints
+from distributed.Consistency.Locality use locality
 from distributed_classical.Comparable use lem_compares
 from std.Logic use ◌↔◌
 
@@ -36,3 +37,12 @@ pub linearizable_iff_points {ℓ} :
     {H : History Obj Op Resp}
     → Linearizable set specs H ↔ Pointed set specs H
 linearizable_iff_points = LinearizationPoints.linearizable_iff_points
+
+-- Theorem 1 of Herlihy and Wing (1990): a well-formed history is linearizable if and only if, for each
+-- object, its part on that object is.
+pub locality_for_any_names {ℓ} :
+    {Obj Op Resp : Type ℓ} (set : IsSet Obj) (specs : Obj → SeqSpec (ℕ × Op) Resp)
+    (H : History Obj Op Resp)
+    → WellFormed H
+    → Linearizable set specs H ↔ ((x : Obj) → Linearizable set specs (on (lem_compares set) x H))
+locality_for_any_names set = locality (lem_compares set)

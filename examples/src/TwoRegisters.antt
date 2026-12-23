@@ -1,0 +1,116 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 10: Two registers `x` and `y`, verified one at a time. A process writes to `x` and never
+-- returns, and another reads the new value from `x` and then the initial value from `y`. The part of the
+-- history on each register is proved linearizable by itself, by linearization points. Theorem 1 of
+-- Herlihy and Wing (1990), that linearizability is local, then gives the whole history.
+-- Demonstrates `Consistency.Locality`.
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.History use SeqSpec, seq_nil, seq_step
+from distributed.Consistency.Linearizability use
+    Call, History, Linearizable, Sequential, WellFormed, any_process, inv, keep_if, on, res,
+    seq_call, seq_done, seq_open
+from distributed.Consistency.LinearizationPoints use
+    Turns, act, linearizable_iff_points, point, turns_call, turns_done, turns_open
+from distributed.Consistency.Locality use locality
+from distributed.Impossibility.Cap use
+    RegOp, RegResp, atomic_reg_spec, read_val, reg_read, reg_write, step_read, step_write, write_ok
+from native.Decide use ℕ_discrete
+from std.HLevel use Discrete
+from std.List use [], ◌∷◌
+from std.Path use refl, sym, ◌≡◌
+
+pub data Register : Type 0 where
+  x : Register
+  y : Register
+
+pub differ : ¬ (x ≡ y)
+differ e = absurd (cc e)
+
+abbrev pub same_register : Discrete Register
+same_register x x = yes refl
+same_register y y = yes refl
+same_register x y = no differ
+same_register y x = no λ e. differ (sym e)
+
+-- Each object has its own specification. Here both are registers that start at 0.
+abbrev pub specs : Register → SeqSpec (ℕ × RegOp) RegResp
+specs x = any_process atomic_reg_spec
+specs y = any_process atomic_reg_spec
+
+-- Process 1 invokes a write of `1` to `x` and has no response. Then process 2 reads `1` from `x` and
+-- `0` from `y`.
+abbrev pub two_registers : History Register RegOp RegResp
+two_registers = [ inv 1 x (reg_write 1), inv 2 x reg_read, res 2 x (read_val 1), inv 2 y reg_read,
+    res 2 y (read_val 0) ]
+
+abbrev write_x : Call Register RegOp RegResp
+write_x = record { proc = 1; obj = x; op = reg_write 1; resp = write_ok }
+
+abbrev read_x : Call Register RegOp RegResp
+read_x = record { proc = 2; obj = x; op = reg_read; resp = read_val 1 }
+
+abbrev read_y : Call Register RegOp RegResp
+read_y = record { proc = 2; obj = y; op = reg_read; resp = read_val 0 }
+
+-- The part on `x`. The write has a linearization point though it is pending, and the read has one
+-- after it.
+pub x_is_linearizable : Linearizable same_register specs (on same_register x two_registers)
+x_is_linearizable = linearizable_iff_points.1 record {
+  steps = [ act (inv 1 x (reg_write 1)), point write_x, act (inv 2 x reg_read), point read_x,
+      act (res 2 x (read_val 1)) ];
+  of_history = refl;
+  turns = λ p. turns p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+  legal = elim [ x ↦ (1, seq_step step_write (seq_step step_read seq_nil)) | y ↦ (0, seq_nil) ];
+}
+  where
+    turns : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Turns (
+            keep_if is_1 (act (inv 1 x (reg_write 1))) (
+              keep_if is_1 (point write_x) (
+                keep_if is_2
+                  (act (inv 2 x reg_read))
+                  (keep_if is_2 (point read_x) (keep_if is_2 (act (res 2 x (read_val 1))) [])))))
+    turns p (yes a) (yes b) = absurd (omega (a, b))
+    turns p (yes _) (no _) = turns_open
+    turns p (no _) (yes _) = turns_call turns_done
+    turns p (no _) (no _) = turns_done
+
+-- The part on `y`, where only process 2 does anything.
+pub y_is_linearizable : Linearizable same_register specs (on same_register y two_registers)
+y_is_linearizable = linearizable_iff_points.1 record {
+  steps = [ act (inv 2 y reg_read), point read_y, act (res 2 y (read_val 0)) ];
+  of_history = refl;
+  turns = λ p. turns p (ℕ_discrete 2 p);
+  legal = elim [ x ↦ (0, seq_nil) | y ↦ (0, seq_step step_read seq_nil) ];
+}
+  where
+    turns : (p : ℕ) (is_2 : Dec (2 ≡ p))
+        → Turns (
+            keep_if is_2
+              (act (inv 2 y reg_read))
+              (keep_if is_2 (point read_y) (keep_if is_2 (act (res 2 y (read_val 0))) [])))
+    turns p (yes _) = turns_call turns_done
+    turns p (no _) = turns_done
+
+-- The write is the last thing that process 1 invokes, so the history is well formed.
+two_registers_well_formed : WellFormed two_registers
+two_registers_well_formed p = go (ℕ_discrete 1 p) (ℕ_discrete 2 p)
+  where
+    go : (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Sequential (
+            keep_if is_1 (inv 1 x (reg_write 1)) (
+              keep_if is_2 (inv 2 x reg_read) (
+                keep_if is_2
+                  (res 2 x (read_val 1))
+                  (keep_if is_2 (inv 2 y reg_read) (keep_if is_2 (res 2 y (read_val 0)) [])))))
+    go (yes a) (yes b) = absurd (omega (a, b))
+    go (yes _) (no _) = seq_open
+    go (no _) (yes _) = seq_call (seq_call seq_done)
+    go (no _) (no _) = seq_done
+
+-- By Theorem 1, the two proofs together give the whole.
+pub two_registers_are_linearizable : Linearizable same_register specs two_registers
+two_registers_are_linearizable =
+    (locality same_register specs two_registers two_registers_well_formed).1
+      (elim [ x ↦ x_is_linearizable | y ↦ y_is_linearizable ])

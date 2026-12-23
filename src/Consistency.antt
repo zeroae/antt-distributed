@@ -1,11 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Consistency and isolation models: histories, linearizability and linearization points,
--- axiomatic isolation, read models, and strong eventual consistency of replicas.
+-- Consistency and isolation models: histories, linearizability, linearization points and
+-- locality, axiomatic isolation, read models, and strong eventual consistency of replicas.
 pub mod History
 pub mod Linearizability
 pub mod HistoryParts
 pub mod LinearizationPoints
+pub mod Locality
 pub mod Axiomatic
 pub mod Store
 pub mod Replicas
