@@ -195,11 +195,12 @@ pub proposition2 {ι ℓ κ} :
         × ((i : I) → EqualRun (projection place apart A C R.0 i) (r i).0)
 proposition2 = Pasting.proposition2
 
--- Proposition 4 of Lynch & Tuttle (1989, p. 231) over the paper's runs, and its converse: a run of the
--- composition is fair exactly when its projection on each component is. Fair is the paper's definition
--- (p. 230) for each class (`LynchTuttleFairRun`). It holds of any run, so of each unpaused one. For
--- fair schedules and fair external traces, the proposition is one direction of the last two parts of
--- `proposition7`.
+-- Proposition 4 of Lynch & Tuttle (1989, p. 231) over the paper's runs, and its converse: a run of
+-- the composition is fair exactly when its projection on each component is. Fair is the paper's
+-- definition (p. 230) for each class (`LynchTuttleFairRun`). It holds of any run, so of each
+-- unpaused one. For fair schedules and fair external traces, the proposition follows from this and
+-- the last part of `proposition1`: the projection of a fair run that shows `β` is fair and shows
+-- the share of `β`.
 pub proposition4 {ι ℓ κ τ} :
     {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
     (A : I → IOA {ℓ, κ} Act) (C : LynchTuttleCompatible place A)

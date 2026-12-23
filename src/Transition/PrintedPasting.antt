@@ -131,10 +131,14 @@ mod _ {ℓ} {A : Type ℓ} where
       begin (suc n) =
           let ih = begin n in ap (λ l. add_item l (α n)) ih ∙ ap (add_item (items β n)) (here n ih)
 
--- The action, if there is one, of an action with its state.
-action_of {ℓ κ} : {S : Type ℓ} {A : Type κ} → Option (A × S) → Option A
-action_of none = none
-action_of (some p) = some p.0
+-- The action of an action with its state.
+abbrev just_action {ℓ κ} : {S : Type ℓ} {A : Type κ} → A × S → Option A
+just_action p = some p.0
+
+action_kept {ℓ κ} :
+    {S : Type ℓ} {A : Type κ} (o : Option A) (s : S) → observe_item just_action (with_state o s) ≡ o
+action_kept none s = refl
+action_kept (some a) s = refl
 
 mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
   -- One run is the other: at each position the same state, and the same action or a pause.
@@ -162,36 +166,24 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
   -- Runs that are the same up to pauses have the same actions in order.
   same_run_acts : (r q : Fragment M) → SameRun r q → Same r.act q.act
   same_run_acts r q h =
-      subst (λ α. Same α q.act) (fun_ext λ n. action (r.act n) (r.state (suc n)))
-        (subst (Same (observe_seq act_of (steps r)))
-          (fun_ext λ n. action (q.act n) (q.state (suc n))) (same_observe act_of h.1))
-    where
-      act_of : M.Action × M.State → Option M.Action
-      act_of p = some p.0
-
-      action : (o : Option M.Action) (s : M.State) → observe_item act_of (with_state o s) ≡ o
-      action none s = refl
-      action (some a) s = refl
+      subst (λ α. Same α q.act) (fun_ext λ n. action_kept (r.act n) (r.state (suc n)))
+        (subst (Same (observe_seq just_action (steps r)))
+          (fun_ext λ n. action_kept (q.act n) (q.state (suc n))) (same_observe just_action h.1))
 
   -- Two unpaused runs that are the same up to pauses are the same run. So the paper's projection is
   -- the only unpaused run that is the same as `project` up to pauses.
   pub unpaused_same_run :
       (r q : Fragment M) → Unpaused r.act → Unpaused q.act → SameRun r q → EqualRun r q
-  unfolding action_of
   unpaused_same_run r q unr unq h = (states, acts)
     where
       both : (n : ℕ) → steps r n ≡ steps q n
       both = unpaused_same (steps_unpaused r unr) (steps_unpaused q unq) h.1
 
-      action : (o : Option M.Action) (s : M.State) → action_of (with_state o s) ≡ o
-      action none s = refl
-      action (some a) s = refl
-
       acts : (n : ℕ) → r.act n ≡ q.act n
       acts n =
-          sym (action (r.act n) (r.state (suc n)))
-          ∙ ap action_of (both n)
-          ∙ action (q.act n) (q.state (suc n))
+          sym (action_kept (r.act n) (r.state (suc n)))
+          ∙ ap (observe_item just_action) (both n)
+          ∙ action_kept (q.act n) (q.state (suc n))
 
       states : (n : ℕ) → r.state n ≡ q.state n
       states zero = h.0
@@ -436,14 +428,17 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
 
 -- ---- Propositions 1, 2, 4 and 5 as printed ----
 
+-- Each is proved from the limited principle of omniscience (`LPO`), an assumption that the paper does
+-- not have.
+
 mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) where
-  -- Proposition 1 (p. 228) for executions and finite executions. The projection of a run on a
-  -- component is an unpaused run of the component, finite when the run is. It has the steps of the run
-  -- in which the component takes part, in order, and no other (`SameRun` with `project`), and shows
-  -- the component's share of what the run shows. The run is any run, and so any unpaused one.
-  -- The rest of Proposition 1, for schedules and external traces, follows. When a run shows `β`, its
-  -- projection shows the share of `β`, and is finite when the run is. With `participates` for `vis`
-  -- that is `scheds` and `finscheds`, and with `is_external` it is `behs` and `finbehs`.
+  -- Proposition 1 (p. 228), from `LPO`, for runs and finite runs. The projection of a run on a
+  -- component is an unpaused run of the component, finite when the run is. It has the steps of the
+  -- run in which the component takes part, in order, and no other (`SameRun` with `project`), and
+  -- shows the component's share of what the run shows. The run is any run, and so any unpaused one.
+  -- The rest of Proposition 1, for schedules and external traces, follows. When a run shows `β`,
+  -- its projection shows the share of `β`, and is finite when the run is. With `participates` for
+  -- `vis` that is `scheds` and `finscheds`, and with `is_external` it is `behs` and `finbehs`.
   pub lpo_gives_proposition1 : (lpo : LPO) (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
       → let C' = lpo_gives_compatible N A lpo C in
         let S = compose N A C' in
@@ -470,37 +465,12 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
           same_trans (same_observe (seen vis (A i)) (same_run_acts p q same))
             (project_shows N A C' vis V r.0 shows i))
 
-  -- Propositions 2 and 5 together, for a run of each component that is or is not fair.
-  lpo_gives_unpaused_paste : (lpo : LPO) (C : Compatible N A) (vis : ActRole → Bool)
-      → SeesExternal vis
-      → (β : Seq Act) → Only (compose N A C) vis β
-      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
-      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
-      → (R : Run (to_lts (compose N A C))) × Unpaused R.0.act
-        × Same (observe_seq (seen vis (compose N A C)) R.0.act) β
-        × ((i : I) → EqualRun (lpo_gives_projection N A C lpo R.0 i) (r i).0)
-  lpo_gives_unpaused_paste lpo C vis V β ours r un shows =
-      let P = runs_paste {ι, ℓ, κ, κ} N A C vis V β ours r shows in
-      let look = ahead lpo P.0.0.act in
-      let R = unpaused P.0.0 look in
-      let same = unpaused_is_same P.0.0 look in
-      ((R, P.0.1), unpaused_unpaused P.0.0 look,
-        same_trans (same_observe (seen vis (compose N A C)) (same_run_acts R P.0.0 same)) P.1,
-        λ i.
-          let p = lpo_gives_projection N A C lpo R i in
-          let q = project N A C P.0.0 i in
-          unpaused_same_run p (r i).0 (projection_unpaused N A C lpo R i) (un i) (
-            same_run_trans p q (r i).0
-              (same_run_trans p (project N A C R i) q (projection_same N A C lpo R i)
-                (project_same_run N A C R P.0.0 same i))
-              (P.2 i)))
-
-  -- Proposition 2 (p. 229). Given are an unpaused run of each component, and a sequence `β` of actions
-  -- of the composition whose share for each component is what its run shows. Then an unpaused run of
-  -- the composition shows `β`, and its projection on each component is the run given: the same states
-  -- and the same actions at each position. With `participates` for `vis` (`all_seen`) it is the
-  -- paper's form for all actions, `acts` and `sched`, and with `is_external` (`external_seen`) the one
-  -- for external actions, `ext` and `beh`.
+  -- Proposition 2 (p. 229), from `LPO`. Given are an unpaused run of each component, and a sequence
+  -- `β` of actions of the composition whose share for each component is what its run shows. Then an
+  -- unpaused run of the composition shows `β`, and its projection on each component is the run
+  -- given: the same states and the same actions at each position. With `participates` for `vis`
+  -- (`all_seen`) it is the paper's form for all actions, `acts` and `sched`, and with `is_external`
+  -- (`external_seen`) the one for external actions, `ext` and `beh`.
   pub lpo_gives_proposition2 : (lpo : LPO) (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
       → let C' = lpo_gives_compatible N A lpo C in
         let S = compose N A C' in
@@ -512,13 +482,29 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
         → (R : Run (to_lts S)) × Unpaused R.0.act
           × Same (observe_seq (seen vis S) R.0.act) β
           × ((i : I) → EqualRun (lpo_gives_projection N A C' lpo R.0 i) (r i).0)
-  lpo_gives_proposition2 lpo C = lpo_gives_unpaused_paste lpo (lpo_gives_compatible N A lpo C)
+  lpo_gives_proposition2 lpo C vis V β ours r un shows =
+      let C' = lpo_gives_compatible N A lpo C in
+      let P = runs_paste {ι, ℓ, κ, κ} N A C' vis V β ours r shows in
+      let look = ahead lpo P.0.0.act in
+      let R = unpaused P.0.0 look in
+      let same = unpaused_is_same P.0.0 look in
+      ((R, P.0.1), unpaused_unpaused P.0.0 look,
+        same_trans (same_observe (seen vis (compose N A C')) (same_run_acts R P.0.0 same)) P.1,
+        λ i.
+          let p = lpo_gives_projection N A C' lpo R i in
+          let q = project N A C' P.0.0 i in
+          unpaused_same_run p (r i).0 (projection_unpaused N A C' lpo R i) (un i) (
+            same_run_trans p q (r i).0
+              (same_run_trans p (project N A C' R i) q (projection_same N A C' lpo R i)
+                (project_same_run N A C' R P.0.0 same i))
+              (P.2 i)))
 
-  -- Proposition 4 (p. 231) and its converse: an unpaused run of the composition is fair exactly when
-  -- its projection on each component is. Fair is the paper's definition for each class
+  -- Proposition 4 (p. 231) and its converse, from `LPO`: an unpaused run of the composition is fair
+  -- exactly when its projection on each component is. Fair is the paper's definition for each class
   -- (`LynchTuttleFairRun`). No pause has to be ruled out, so it holds of any run. The rest of
-  -- Proposition 4, for fair schedules and fair external traces, is one direction of the last two parts
-  -- of `lpo_gives_proposition7`.
+  -- Proposition 4, for fair schedules and fair external traces, follows from this and the last part
+  -- of `lpo_gives_proposition1`: the projection of a fair run that shows `β` is fair and shows the
+  -- share.
   pub lpo_gives_proposition4 {τ} : (lpo : LPO) (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
       → let C' = lpo_gives_compatible N A lpo C in
         (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts (compose N A C')))
@@ -544,8 +530,8 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
           → Type (ι ⊔ ℓ ⊔ κ)
       whole C' c = ByClass {M = to_lts (compose N A C')} ((F c.0).In c.1)
 
-  -- Proposition 5 (p. 231): Proposition 2 with fair runs. When the run given of each component is
-  -- fair, the run of the composition is.
+  -- Proposition 5 (p. 231), from `LPO`: Proposition 2 with fair runs. When the run given of each
+  -- component is fair, the run of the composition is.
   pub lpo_gives_proposition5 {τ} : (lpo : LPO) (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
       → let C' = lpo_gives_compatible N A lpo C in
         let S = compose N A C' in

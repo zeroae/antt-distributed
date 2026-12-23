@@ -288,8 +288,9 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
 
   -- ---- From the composition to a component ----
 
-  -- The projection of a run of the composition on component `i`, `α|Aᵢ` (p. 228): its state is the
-  -- component's part of the state, and it pauses where the component does not have the action.
+  -- The projection of a run of the composition on component `i`: its state is the component's part
+  -- of the state, and it pauses where the component does not have the action. The paper's `α|Aᵢ`
+  -- (p. 228) has no such pauses: it is `lpo_gives_projection` of `Transition.PrintedPasting`.
   abbrev pub project : Fragment (to_lts (compose N A C)) → (i : I) → Fragment (to_lts (A i))
   project r i = record {
     state = λ n. r.state n i;
