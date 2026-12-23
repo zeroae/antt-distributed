@@ -14,13 +14,14 @@
 -- `LinearizationPoints` defines a linearizable history for any set of names.
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
+from distributed.Network.Channel use InList, here, there
 from distributed.Transition.Temporal use Seq, items
 from native.Decide use ℕ_discrete
 from native.List use take
 from std.Bool use Bool, cond, false, true
 from std.HLevel use Discrete
 from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
-from std.Logic use ◌↔◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- An invocation names a process, an object and an operation. A response names a process, an object
@@ -447,17 +448,425 @@ history_on_append x [] ys = refl
 history_on_append x (a ∷ xs) ys =
     ap (λ l. inv a.0.0 x a.0.1 ∷ res a.0.0 x a.1 ∷ l) (history_on_append x xs ys)
 
+-- ---- The paper's specifications, pending invocations included ----
+
+-- What the paper asks of the specification `P` of an object `x` (section 2.1): `P` is a prefix-closed
+-- set of sequential histories on `x`. Such a history may end in an invocation with no response.
+-- The paper does not say that `P` holds the empty history. By prefix closure that only leaves out the
+-- set with no history at all, and it has to be left out: an object on which nothing was done has the
+-- empty history, so with that set no history would be legal, not even the empty one. A `SeqSpec` has
+-- a state to start in, so the empty history always belongs to it.
+pub record SpecSet {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op Resp → Type ℓ)
+    : Type ℓ where
+  pub empty : P []
+  pub closed : (H H' : History Obj Op Resp) → P (H ++ H') → P H
+  pub sequential : (H : History Obj Op Resp) → P H → Sequential H
+  pub on_object :
+      (H : History Obj Op Resp) → P H → (e : Event Obj Op Resp) → InList e H → obj_of e ≡ x
+
+-- A `SeqSpec` together with the operations that may be left pending in each of its states. The
+-- `SeqSpec` alone cannot say this, since its executions are lists of operations that returned.
+pub record PendingSpec {ℓ} (Op Resp : Type ℓ) : Type (ℓ + 1) where
+  pub seq : SeqSpec Op Resp
+  pub may_pend : seq.State → Op → Type ℓ
+  -- An operation that can return can also be pending: its invocation comes before its response, and
+  -- the set is prefix-closed.
+  pub before_return : {s t : seq.State} {o : Op} {r : Resp} → seq.step s o r t → may_pend s o
+
+-- The histories of such a specification, for the object `x`: the history of an execution, or that
+-- history and then one invocation that may be left pending in the state that the execution reaches.
+abbrev pub HistoryOf {ℓ} :
+    {Obj Op Resp : Type ℓ} → Obj → PendingSpec (ℕ × Op) Resp → History Obj Op Resp → Type ℓ
+HistoryOf {Op = Op} {Resp = Resp} x S H =
+    (xs : List ((ℕ × Op) × Resp)) × (s : S.seq.State) × SeqExec S.seq S.seq.init xs s
+    × ((H ≡ history_on x xs)
+        ⊎ ((a : ℕ × Op) × S.may_pend s a × (H ≡ history_on x xs ++ [ inv a.0 x a.1 ])))
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) where
+  -- A sequential history on `x` is a list of operations, and perhaps one invocation after them.
+  sequential_on : {H : History Obj Op Resp}
+      → Sequential H
+      → ((e : Event Obj Op Resp) → InList e H → obj_of e ≡ x)
+      → (xs : List ((ℕ × Op) × Resp)) × ((H ≡ history_on x xs)
+          ⊎ ((a : ℕ × Op) × (H ≡ history_on x xs ++ [ inv a.0 x a.1 ])))
+  sequential_on seq_done all = ([], inl refl)
+  sequential_on (seq_open {p} {x = y} {o}) all =
+      ([], inr ((p, o), ap (λ z. [ inv p z o ]) (all (inv p y o) here)))
+  sequential_on (seq_call {p} {x = y} {o} {r} {es} h) all =
+      go (sequential_on h λ e m. all e (there (there m)))
+    where
+      y-is-x : y ≡ x
+      y-is-x = all (inv p y o) here
+
+      go :
+          (xs : List ((ℕ × Op) × Resp)) × ((es ≡ history_on x xs)
+              ⊎ ((a : ℕ × Op) × (es ≡ history_on x xs ++ [ inv a.0 x a.1 ])))
+          → (xs : List ((ℕ × Op) × Resp)) × ((inv p y o ∷ res p y r ∷ es ≡ history_on x xs)
+              ⊎ ((a : ℕ × Op) × (inv p y o ∷ res p y r ∷ es
+                    ≡ history_on x xs ++ [ inv a.0 x a.1 ])))
+      go (xs, inl e) = (((p, o), r) ∷ xs, inl (rw (y-is-x, e) refl))
+      go (xs, inr (a, e)) = (((p, o), r) ∷ xs, inr (a, rw (y-is-x, e) refl))
+
+  -- ---- Each set of the paper is given by such a specification ----
+
+  -- The state of `spec_of_set` is what has happened so far.
+  state_is_done :
+      {P : List ((ℕ × Op) × Resp) → Type ℓ} {s t : List ((ℕ × Op) × Resp)}
+      (xs : List ((ℕ × Op) × Resp))
+      → SeqExec (spec_of_set P) s xs t
+      → t ≡ s ++ xs
+  state_is_done [] seq_nil = sym (append-nil _)
+  state_is_done {s} (a ∷ xs) (seq_step (e, _) rest) =
+      state_is_done xs rest ∙ ap (λ l. l ++ xs) e ∙ append_assoc s [ a ] xs
+
+  -- The specification of a set: a list of operations may be done if its history is in the set, and an
+  -- operation may be left pending if the history that ends in its invocation is in the set.
+  abbrev spec_of_histories :
+      {P : History Obj Op Resp → Type ℓ} → SpecSet x P → PendingSpec (ℕ × Op) Resp
+  spec_of_histories {P} h = record {
+    seq = spec_of_set λ xs. P (history_on x xs);
+    may_pend = λ s a. P (history_on x s ++ [ inv a.0 x a.1 ]);
+    before_return = λ {s} {t} {o} {r} st.
+        h.closed (history_on x s ++ [ inv o.0 x o.1 ]) [ res o.0 x r ] (
+          subst P
+            (ap (history_on x) st.0
+              ∙ history_on_append x s [ (o, r) ]
+              ∙ sym (append_assoc (history_on x s) [ inv o.0 x o.1 ] [ res o.0 x r ]))
+            st.1);
+  }
+
 -- In the paper, the specification of an object `x` is a prefix-closed set `P` of sequential histories
--- on `x`. For each such set that holds the empty history there is a `SeqSpec` whose executions are
--- exactly the members of `P` with nothing pending. A set may also hold histories that end in a pending
--- invocation. No definition here reads them. The paper's "legal" does, but its linearizability does
--- not depend on them, since the sequential history of a linearizable one has nothing pending.
+-- on `x` (`SpecSet`). For each such set there is a specification whose histories are exactly the
+-- members of `P`, those that end in a pending invocation included.
 pub prefix_closed_histories_are_spec {ℓ} :
     {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op Resp → Type ℓ)
-    → P []
-    → ((H H' : History Obj Op Resp) → P (H ++ H') → P H)
-    → (spec : SeqSpec (ℕ × Op) Resp) × ((xs : List ((ℕ × Op) × Resp))
-        → ((s : spec.State) × SeqExec spec spec.init xs s) ↔ P (history_on x xs))
-prefix_closed_histories_are_spec x P empty closed =
-    prefix_closed_set_is_spec (λ xs. P (history_on x xs)) empty
-      λ xs ys h. closed (history_on x xs) (history_on x ys) (subst P (history_on_append x xs ys) h)
+    → SpecSet x P
+    → (S : PendingSpec (ℕ × Op) Resp) × ((H : History Obj Op Resp) → HistoryOf x S H ↔ P H)
+prefix_closed_histories_are_spec {Op = Op} {Resp = Resp} x P h = (spec_of_histories x h,
+    λ H. (into H, λ m. out H m (sequential_on x (h.sequential H m) (h.on_object H m))))
+  where
+    into : (H : _) → HistoryOf x (spec_of_histories x h) H → P H
+    into H (xs, s, run, inl e) =
+        subst P (sym e) (execution_in_set (λ xs. P (history_on x xs)) xs h.empty run)
+    into H (xs, s, run, inr (a, m, e)) =
+        subst P (ap (λ l. history_on x l ++ [ inv a.0 x a.1 ]) (state_is_done x xs run) ∙ sym e) m
+
+    runs : (xs : List ((ℕ × Op) × Resp))
+        → P (history_on x xs)
+        → SeqExec (spec_of_set λ xs. P (history_on x xs)) [] xs xs
+    runs xs m =
+        let run =
+          member_executes (λ xs. P (history_on x xs))
+            (λ xs ys m.
+              h.closed (history_on x xs) (history_on x ys) (subst P (history_on_append x xs ys) m))
+            [] xs m in
+        subst (λ t. SeqExec (spec_of_set λ xs. P (history_on x xs)) [] xs t)
+          (state_is_done x xs run.1) run.1
+
+    out : (H : _)
+        → P H
+        → (xs : List ((ℕ × Op) × Resp)) × ((H ≡ history_on x xs)
+            ⊎ ((a : ℕ × Op) × (H ≡ history_on x xs ++ [ inv a.0 x a.1 ])))
+        → HistoryOf x (spec_of_histories x h) H
+    out H m (xs, inl e) = (xs, xs, runs xs (subst P e m), inl e)
+    out H m (xs, inr (a, e)) =
+        let m' = subst P e m in
+        (xs, xs, runs xs (h.closed (history_on x xs) [ inv a.0 x a.1 ] m'), inr (a, m', e))
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) (S : PendingSpec (ℕ × Op) Resp) where
+  -- ---- And each such specification gives a set of the paper ----
+
+  -- What may stand after the operations, in the state `s`: nothing, or an invocation.
+  abbrev Ending : S.seq.State → History Obj Op Resp → History Obj Op Resp → Type ℓ
+  Ending s H K = (H ≡ K) ⊎ ((a : ℕ × Op) × S.may_pend s a × (H ≡ K ++ [ inv a.0 x a.1 ]))
+
+  -- `HistoryOf`, from any state.
+  abbrev HistoryFrom : S.seq.State → History Obj Op Resp → Type ℓ
+  HistoryFrom s₀ H =
+      (xs : List ((ℕ × Op) × Resp)) × (s : S.seq.State) × SeqExec S.seq s₀ xs s
+      × Ending s H (history_on x xs)
+
+  one_more : {s₀ s₁ : S.seq.State} {a : ℕ × Op} {r : Resp} {H : History Obj Op Resp}
+      → S.seq.step s₀ a r s₁
+      → HistoryFrom s₁ H
+      → HistoryFrom s₀ (inv a.0 x a.1 ∷ res a.0 x r ∷ H)
+  one_more {a} {r} st (xs, s, run, inl e) =
+      ((a, r) ∷ xs, s, seq_step st run, inl (ap (λ l. inv a.0 x a.1 ∷ res a.0 x r ∷ l) e))
+  one_more {a} {r} st (xs, s, run, inr (b, m, e)) =
+      ((a, r) ∷ xs, s, seq_step st run, inr (b, m, ap (λ l. inv a.0 x a.1 ∷ res a.0 x r ∷ l) e))
+
+  -- By cases on the execution and on how much of the history is kept.
+  beginning : {s₀ s : S.seq.State} (H H' : History Obj Op Resp) (xs : List ((ℕ × Op) × Resp))
+      → SeqExec S.seq s₀ xs s
+      → Ending s (H ++ H') (history_on x xs)
+      → HistoryFrom s₀ H
+  beginning [] H' xs run end = ([], _, seq_nil, inl refl)
+  beginning (e ∷ H) H' [] seq_nil (inl k) = absurd (cc k)
+  beginning [ e ] H' [] seq_nil (inr (a, m, k)) = ([], _, seq_nil, inr (a, m, cc k))
+  beginning (e ∷ f ∷ H) H' [] seq_nil (inr (a, m, k)) = absurd (cc k)
+  beginning [ e ] H' ((a, r) ∷ xs) (seq_step st run) (inl k) =
+      ([], _, seq_nil, inr (a, S.before_return st, cc k))
+  beginning [ e ] H' ((a, r) ∷ xs) (seq_step st run) (inr (b, m, k)) =
+      ([], _, seq_nil, inr (a, S.before_return st, cc k))
+  beginning {s₀} (e ∷ f ∷ H) H' ((a, r) ∷ xs) (seq_step {t = t} st run) (inl k) =
+      subst (HistoryFrom s₀) (cc k) (one_more st (beginning {s₀ = t} H H' xs run (inl (cc k))))
+  beginning {s₀} (e ∷ f ∷ H) H' ((a, r) ∷ xs) (seq_step {t = t} st run) (inr (b, m, k)) =
+      subst (HistoryFrom s₀) (cc k)
+        (one_more st (beginning {s₀ = t} H H' xs run (inr (b, m, cc k))))
+
+  sequential_of : (xs : List ((ℕ × Op) × Resp)) {K : History Obj Op Resp}
+      → Sequential K
+      → Sequential (history_on x xs ++ K)
+  sequential_of [] h = h
+  sequential_of (a ∷ xs) h = seq_call (sequential_of xs h)
+
+  all_on : (xs : List ((ℕ × Op) × Resp)) {K : History Obj Op Resp}
+      → ((e : Event Obj Op Resp) → InList e K → obj_of e ≡ x)
+      → (e : Event Obj Op Resp) → InList e (history_on x xs ++ K)
+      → obj_of e ≡ x
+  all_on [] h e m = h e m
+  all_on (a ∷ xs) h _ here = refl
+  all_on (a ∷ xs) h _ (there here) = refl
+  all_on (a ∷ xs) h e (there (there m)) = all_on xs h e m
+
+  -- So the form describes the paper's sets and nothing else.
+  pub histories_of_spec_are_prefix_closed : SpecSet x (HistoryOf x S)
+  histories_of_spec_are_prefix_closed = record {
+    empty = ([], S.seq.init, seq_nil, inl refl);
+    closed = λ H H' (xs, s, run, end). beginning H H' xs run end;
+    sequential = is_sequential;
+    on_object = is_on;
+  }
+    where
+      is_sequential : (H : History Obj Op Resp) → HistoryOf x S H → Sequential H
+      is_sequential H (xs, s, run, inl e) =
+          subst Sequential (append-nil _ ∙ sym e) (sequential_of xs seq_done)
+      is_sequential H (xs, s, run, inr (a, m, e)) =
+          subst Sequential (sym e) (sequential_of xs seq_open)
+
+      is_on : (H : History Obj Op Resp)
+          → HistoryOf x S H
+          → (e : Event Obj Op Resp) → InList e H
+          → obj_of e ≡ x
+      is_on H (xs, s, run, inl k) e m =
+          all_on xs {K = []} (λ e m. elim m [ ]) e (subst (InList e) (k ∙ sym (append-nil _)) m)
+      is_on H (xs, s, run, inr (a, _, k)) e m = all_on xs only e (subst (InList e) k m)
+        where
+          only : (e : Event Obj Op Resp) → InList e [ inv a.0 x a.1 ] → obj_of e ≡ x
+          only _ here = refl
+          only _ (there m) = elim m [ ]
+
+  -- ---- What a member says ----
+
+  same_operations :
+      (xs ys : List ((ℕ × Op) × Resp)) → history_on {Obj = Obj} x xs ≡ history_on x ys → xs ≡ ys
+  same_operations [] [] e = refl
+  same_operations [] (b ∷ ys) e = absurd (cc e)
+  same_operations (a ∷ xs) [] e = absurd (cc e)
+  same_operations (a ∷ xs) (b ∷ ys) e = cc (same_operations xs ys (cc e), e)
+
+  not_pending : (xs ys : List ((ℕ × Op) × Resp)) (a : ℕ × Op)
+      → history_on {Obj = Obj} x xs ≡ history_on x ys ++ [ inv a.0 x a.1 ]
+      → ⊥
+  not_pending [] [] a e = cc e
+  not_pending [] (b ∷ ys) a e = cc e
+  not_pending (c ∷ xs) [] a e = cc e
+  not_pending (c ∷ xs) (b ∷ ys) a e = not_pending xs ys a (cc e)
+
+  same_pending : (xs ys : List ((ℕ × Op) × Resp)) (a b : ℕ × Op)
+      → history_on {Obj = Obj} x xs ++ [ inv a.0 x a.1 ] ≡ history_on x ys ++ [ inv b.0 x b.1 ]
+      → (xs ≡ ys) × (a ≡ b)
+  same_pending [] [] a b e = (refl, cc e)
+  same_pending [] (d ∷ ys) a b e = absurd (cc e)
+  same_pending (c ∷ xs) [] a b e = absurd (cc e)
+  same_pending (c ∷ xs) (d ∷ ys) a b e =
+      let ih = same_pending xs ys a b (cc e) in (cc (ih.0, e), ih.1)
+
+  -- A history with nothing pending belongs to the set exactly when its operations are an execution of
+  -- the `SeqSpec`. So what may be left pending has no part in it.
+  pub history_is_execution : (xs : List ((ℕ × Op) × Resp))
+      → HistoryOf x S (history_on x xs) ↔ ((s : S.seq.State) × SeqExec S.seq S.seq.init xs s)
+  history_is_execution xs = (to, λ (s, run). (xs, s, run, inl refl))
+    where
+      to : HistoryOf x S (history_on x xs) → (s : S.seq.State) × SeqExec S.seq S.seq.init xs s
+      to (ys, s, run, inl e) =
+          (s, subst (λ l. SeqExec S.seq S.seq.init l s) (sym (same_operations xs ys e)) run)
+      to (ys, s, run, inr (a, _, e)) = absurd (not_pending xs ys a e)
+
+  -- A history that ends in a pending invocation belongs to it exactly when its operations are an
+  -- execution, to a state in which that invocation may be left pending.
+  pub pending_history_is_execution : (xs : List ((ℕ × Op) × Resp)) (a : ℕ × Op)
+      → HistoryOf x S (history_on x xs ++ [ inv a.0 x a.1 ])
+        ↔ ((s : S.seq.State) × SeqExec S.seq S.seq.init xs s × S.may_pend s a)
+  pending_history_is_execution xs a = (to, λ (s, run, m). (xs, s, run, inr (a, m, refl)))
+    where
+      to :
+          HistoryOf x S (history_on x xs ++ [ inv a.0 x a.1 ])
+          → (s : S.seq.State) × SeqExec S.seq S.seq.init xs s × S.may_pend s a
+      to (ys, s, run, inl e) = absurd (not_pending ys xs a (sym e))
+      to (ys, s, run, inr (b, m, e)) =
+          let (l, k) = same_pending xs ys a b e in
+          (s, subst (λ l. SeqExec S.seq S.seq.init l s) (sym l) run, subst (S.may_pend s) (sym k) m)
+
+-- ---- Linearizability with the paper's specifications ----
+
+-- `Linearizable` as the paper words it, for the specification `P x` of each object `x`: the
+-- sequential history is a history like any other, and it is legal when its part on each object `x`
+-- belongs to `P x`. L2 is the corrected one here too.
+pub record LinearizableBySets {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj)
+    (P : Obj → History Obj Op Resp → Type ℓ) (H : History Obj Op Resp) : Type ℓ where
+  pub replies : List (ℕ × Obj × Resp)
+  pub well_formed : WellFormed (H ++ map reply replies)
+  pub order : History Obj Op Resp
+  pub sequential : Sequential order
+  pub equivalent : (p : ℕ) → at p (complete same (H ++ map reply replies)) ≡ at p order
+  pub legal : (x : Obj) → P x (on same x order)
+  pub l2 : (a b : ℕ × ℕ) → Before (H ++ map reply replies) a b → Before order a b
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
+  -- A sequential history is a list of operations, and perhaps one invocation after them.
+  as_operations : {S : History Obj Op Resp}
+      → Sequential S
+      → (cs : List (Call Obj Op Resp)) × ((S ≡ events cs)
+          ⊎ ((p : ℕ) × (x : Obj) × (o : Op) × (S ≡ events cs ++ [ inv p x o ])))
+  as_operations seq_done = ([], inl refl)
+  as_operations (seq_open {p} {x} {o}) = ([], inr (p, x, o, refl))
+  as_operations (seq_call {p} {x} {o} {r} {es} h) = go (as_operations h)
+    where
+      c : Call Obj Op Resp
+      c = record { proc = p; obj = x; op = o; resp = r }
+
+      go :
+          (cs : List (Call Obj Op Resp)) × ((es ≡ events cs)
+              ⊎ ((q : ℕ) × (y : Obj) × (o : Op) × (es ≡ events cs ++ [ inv q y o ])))
+          → (cs : List (Call Obj Op Resp)) × ((inv p x o ∷ res p x r ∷ es ≡ events cs)
+              ⊎ ((q : ℕ) × (y : Obj) × (o' : Op) × (inv p x o ∷ res p x r ∷ es
+                    ≡ events cs ++ [ inv q y o' ])))
+      go (cs, inl e) = (c ∷ cs, inl (ap (λ l. inv p x o ∷ res p x r ∷ l) e))
+      go (cs, inr (q, y, o', e)) = (c ∷ cs, inr (q, y, o', ap (λ l. inv p x o ∷ res p x r ∷ l) e))
+
+  events_sequential : (cs : List (Call Obj Op Resp)) → Sequential (events cs)
+  events_sequential [] = seq_done
+  events_sequential (c ∷ cs) = seq_call (events_sequential cs)
+
+  -- A history without its pending invocations is not empty if an invocation in it was answered.
+  answer_is_kept : (p : ℕ) (x : Obj) (X : History Obj Op Resp)
+      → answered same p x X ≡ true
+      → complete same X ≡ []
+      → ⊥
+  answer_is_kept p x [] a e = cc a
+  answer_is_kept p x (res q y r ∷ X) a e = cc e
+  answer_is_kept p x (inv q y o ∷ X) a e = go (answered same q y X) (answer_is_kept p x X a) e
+    where
+      go : (b : Bool)
+          → (complete same X ≡ [] → ⊥)
+          → cond b (inv q y o ∷ complete same X) (complete same X) ≡ []
+          → ⊥
+      go true rec e = cc e
+      go false rec e = rec e
+
+  -- So it does not end in an invocation.
+  no_open_end : (X Y : History Obj Op Resp) {p : ℕ} {x : Obj} {o : Op}
+      → complete same X ≡ Y ++ [ inv p x o ]
+      → ⊥
+  no_open_end [] [] e = cc e
+  no_open_end [] (_ ∷ Y) e = cc e
+  no_open_end (res q y r ∷ X) [] e = cc e
+  no_open_end (res q y r ∷ X) (_ ∷ Y) {p} {x} {o} e = no_open_end X Y {p = p} {x = x} {o = o} (cc e)
+  no_open_end (inv q y o' ∷ X) Y {p} {x} {o} e =
+      go (answered same q y X) refl (λ Y e. no_open_end X Y e) Y e
+    where
+      go : (b : Bool)
+          → answered same q y X ≡ b
+          → ((Y : History Obj Op Resp) → complete same X ≡ Y ++ [ inv p x o ] → ⊥)
+          → (Y : History Obj Op Resp)
+          → cond b (inv q y o' ∷ complete same X) (complete same X) ≡ Y ++ [ inv p x o ]
+          → ⊥
+      go true a rec [] e = answer_is_kept q y X a (cc e)
+      go true a rec (_ ∷ Y) e = rec Y (cc e)
+      go false a rec Y e = rec Y e
+
+  -- A sequential history that is equivalent to one without pending invocations has none.
+  nothing_open : (K : History Obj Op Resp) {S : History Obj Op Resp}
+      → Sequential S
+      → ((p : ℕ) → at p (complete same K) ≡ at p S)
+      → (cs : List (Call Obj Op Resp)) × (S ≡ events cs)
+  nothing_open K {S} h equivalent = go (as_operations h)
+    where
+      last : (p : ℕ) (x : Obj) (o : Op) → at {Resp = Resp} p [ inv p x o ] ≡ [ inv p x o ]
+      last p x o = kept (ℕ_discrete p p)
+        where
+          kept :
+              (d : Dec (p ≡ p)) → keep_if {A = Event Obj Op Resp} d (inv p x o) [] ≡ [ inv p x o ]
+          kept (yes _) = refl
+          kept (no f) = absurd (f refl)
+
+      go :
+          (cs : List (Call Obj Op Resp)) × ((S ≡ events cs)
+              ⊎ ((p : ℕ) × (x : Obj) × (o : Op) × (S ≡ events cs ++ [ inv p x o ])))
+          → (cs : List (Call Obj Op Resp)) × (S ≡ events cs)
+      go (cs, inl e) = (cs, e)
+      go (cs, inr (p, x, o, e)) = absurd (
+          no_open_end (at p K) (at p (events cs)) (
+            sym (at_complete same p K)
+            ∙ equivalent p
+            ∙ ap (at p) e
+            ∙ at_append p (events cs) [ inv p x o ]
+            ∙ ap (λ l. at p (events cs) ++ l) (last p x o)))
+
+  -- The part on `x` of a list of operations.
+  on_events : (x : Obj) (cs : List (Call Obj Op Resp))
+      → on same x (events cs) ≡ history_on x (calls_on same x cs)
+  on_events x [] = refl
+  on_events x (c ∷ cs) = go (same c.obj x) (on_events x cs)
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → on same x (events cs) ≡ history_on x (calls_on same x cs)
+          → keep_if d
+              (inv c.proc c.obj c.op)
+              (keep_if d (res c.proc c.obj c.resp) (on same x (events cs)))
+            ≡ history_on x (keep_if d ((c.proc, c.op), c.resp) (calls_on same x cs))
+      go (yes h) ih =
+          ap (λ y. inv c.proc y c.op ∷ res c.proc y c.resp ∷ on same x (events cs)) h
+          ∙ ap (λ l. inv c.proc x c.op ∷ res c.proc x c.resp ∷ l) ih
+      go (no _) ih = ih
+
+-- What may be left pending changes nothing in linearizability. If `S x` gives the set `P x` for each
+-- object `x`, as in `prefix_closed_histories_are_spec`, then a history is linearizable with the sets
+-- of the paper exactly when it is `Linearizable` with the `SeqSpec` of each. The reason is that the
+-- sequential history of a linearizable one has nothing pending.
+pub linearizable_by_sets {ℓ} :
+    {Obj Op Resp : Type ℓ} (same : Discrete Obj) (P : Obj → History Obj Op Resp → Type ℓ)
+    (S : Obj → PendingSpec (ℕ × Op) Resp)
+    → ((x : Obj) (H : History Obj Op Resp) → HistoryOf x (S x) H ↔ P x H)
+    → (H : History Obj Op Resp) → LinearizableBySets same P H ↔ Linearizable same (λ x. (S x).seq) H
+linearizable_by_sets {Obj} {Op} {Resp} same P S gives H = (to, from_ours)
+  where
+    to : LinearizableBySets same P H → Linearizable same (λ x. (S x).seq) H
+    to L =
+        let (cs, e) = nothing_open same (H ++ map reply L.replies) L.sequential L.equivalent in
+        record {
+          l1 = record {
+            replies = L.replies;
+            well_formed = L.well_formed;
+            order = cs;
+            equivalent = λ p. L.equivalent p ∙ ap (at p) e;
+            legal = λ x. (history_is_execution x (S x) (calls_on same x cs)).0 (
+                (gives x (history_on x (calls_on same x cs))).1
+                  (subst (P x) (ap (on same x) e ∙ on_events same x cs) (L.legal x)));
+          };
+          l2 = λ a b h. subst (λ l. Before l a b) e (L.l2 a b h);
+        }
+
+    from_ours : Linearizable same (λ x. (S x).seq) H → LinearizableBySets same P H
+    from_ours L = record {
+      replies = L.l1.replies;
+      well_formed = L.l1.well_formed;
+      order = events L.l1.order;
+      sequential = events_sequential same L.l1.order;
+      equivalent = L.l1.equivalent;
+      legal = λ x. subst (P x) (sym (on_events same x L.l1.order)) (
+          (gives x (history_on x (calls_on same x L.l1.order))).0
+            ((history_is_execution x (S x) (calls_on same x L.l1.order)).1 (L.l1.legal x)));
+      l2 = L.l2;
+    }

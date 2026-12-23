@@ -120,6 +120,10 @@ _Avoid_: Open operation, incomplete operation, crashed operation
 An invocation in a **History** together with the response that matches it. A **Pending invocation** is not an operation.
 _Avoid_: Call, request
 
+**Specification**:
+What an object may do when its operations are done one at a time: a prefix-closed set of sequential **Histories** on it, which holds the empty one. Its members may end in a **Pending invocation**.
+_Avoid_: Contract, semantics
+
 **Linearization point**:
 A place in a **History** at which an invocation can be taken to have its effect: after the invocation, and before its response if it has one.
 _Avoid_: Commit point, effect time

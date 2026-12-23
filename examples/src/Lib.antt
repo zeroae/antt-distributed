@@ -12,3 +12,4 @@ pub mod CrashBeforeSend
 pub mod Figure13
 pub mod TwoRegisters
 pub mod TrivialAlgorithms
+pub mod WaitForLock
