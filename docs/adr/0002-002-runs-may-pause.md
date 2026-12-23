@@ -14,4 +14,4 @@ The papers say that a run is either finite or infinite. An infinite run of two c
 - Every run in the papers' form is a run here, so a theorem about every run covers the papers' runs.
 - A theorem that says a run exists gives one that may have pauses. The classical library has the theorem that turns it into a run in the papers' form, with the same start, the same actions in order, and the same fairness.
 - `Run` replaces the published `StutterRun`, which has no sequence of actions of its own. `Exec` stays, for the finite beginnings of a run.
-- Vector clocks do not use runs. A run puts all events in one order, and Mattern's theorems are about a partial order.
+- The clock theorems are not stated over runs. A run puts all events in one order, and Mattern's theorems are about a partial order. A run still gives the events that they are about, so they apply to it ([ADR-0002-008](0002-008-clocks-over-events-with-finite-past.md)).
