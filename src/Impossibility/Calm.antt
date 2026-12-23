@@ -19,8 +19,8 @@
 -- language (`coordination_free_monotone`, Theorem 5.8, and `oblivious_monotone`). The
 -- converse is by the flooding transducer (`Impossibility.Flooding`).
 --
--- The definition of a query language (`Language`) also has a closure condition that is ours. Besides
--- these, the theorems ask for two things of the data values:
+-- The definition of a query language (`Language`) also has a closure condition that the paper needs and
+-- does not state. Besides these, the theorems ask for two things of the data values:
 --   1. There are infinitely many (`Infinite`). This is the paper's: "We assume some infinite universe
 --      dom of atomic data values" (p. 3). The proofs take from it the names of two different nodes.
 --   2. They can be compared (`Discrete V`). This is ours, and the paper does not mention it. A step of a

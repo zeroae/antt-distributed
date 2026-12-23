@@ -1393,9 +1393,10 @@ lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_abse
 -- It has one condition that the paper lacks, `HasMonotoneExtension`: if the query is monotone, the
 -- language also has a monotone query that is defined everywhere and agrees with it where it is
 -- defined. Without it the printed theorem is false, by an argument by hand that is not checked in
--- AnTT (see `Impossibility.Calm`). The definition of a language also has a closure condition that is
--- ours (`Language`, `after_copies`). That there are infinitely many data values is the paper's. That
--- they can be compared is ours.
+-- AnTT (see `Impossibility.Calm`). The definition of a language also has a closure condition that
+-- the paper needs and does not state: a query may read its relations under other names inside a larger
+-- schema (`Language`, `after_renaming`). That there are infinitely many data values is the paper's.
+-- That they can be compared is ours.
 pub calm : {V : Type 0} (same : Discrete V)
     → Infinite V
     → {D E : Schema} (L : Language V) (Q : Query V D E) → (Monotone Q → HasMonotoneExtension L Q)
@@ -1446,9 +1447,10 @@ pub coordination_free_iff_printed :
     → CoordinationFree same Π ↔ PrintedCoordinationFree same Π
 coordination_free_iff_printed = PrintedRuns.coordination_free_iff_printed
 
--- The flooding transducer, for a monotone query `P` that is defined everywhere. Every node sends all
--- the input facts that it has, keeps those that it gets, and outputs the answer of `P` on what it
--- has. This transducer computes `P` on every transducer network (Theorem 4.10).
+-- The flooding transducer, for a monotone query `P` that is defined everywhere. Each time a node
+-- acts, it sends and stores all the input facts that it has, and outputs the answer of `P` on those
+-- that were in its memory before. This transducer computes `P` on every transducer network (Theorem
+-- 4.10).
 pub flood_computes :
     {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
     → Monotone P
@@ -1463,7 +1465,7 @@ pub flood_oblivious :
 flood_oblivious = Flooding.flood_oblivious
 
 -- For a monotone query the flooding transducer is coordination-free (Proposition 5.2): when every
--- node starts with the whole input, one heartbeat gives the whole answer.
+-- node starts with the whole input, two heartbeats of one node give the whole answer.
 pub flood_coordination_free :
     {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
     → Monotone P

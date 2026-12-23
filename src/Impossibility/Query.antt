@@ -6,8 +6,8 @@
 -- list of facts, and two lists with the same facts stand for one instance. A query may be undefined
 -- on some instances, and is monotone when its answer only grows as its input grows. A query language
 -- is a class of queries that contains the unions of conjunctive queries, and in which a query may
--- read one relation as the union of several.
-from Prim.Native.Nat use suc, zero, ℕ
+-- read its relations under other names inside a larger schema.
+from Prim.Native.Nat use ℕ
 from distributed.Impossibility.FiniteSet use
     SameElements, append_same, in_map, map_same, same_elements_refl, same_elements_sym,
     same_elements_trans
@@ -15,7 +15,7 @@ from distributed.Network.Channel use InList, ListSubset, in_append_left, in_appe
 from native.Decide use ℕ_discrete
 from native.List use length, length-map
 from std.HLevel use hedberg, Σ_prop, Σ_prop_path
-from std.List use List, List-discrete, [], map, ◌++◌, ◌∷◌
+from std.List use List, List-discrete, map, ◌++◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
 from std.Path use ap, subst, ◌∙◌, ◌≡◌
 from std.Sum use discrete
@@ -225,47 +225,50 @@ Expresses {V} {D} {E} u Q =
 
 -- ---- Query languages ----
 
--- The variables 0, …, k - 1.
-abbrev pub upto : ℕ → List ℕ
-upto zero = []
-upto (suc k) = zero ∷ map suc (upto k)
+-- The relations of `D` under other names inside the schema `D'`. Two relations never get one name, and
+-- `D'` may have more relations.
+pub record Renaming (D D' : Schema) : Type 0 where
+  pub name : D.Rel → D'.Rel
+  pub same_arity : (R : D.Rel) → D.arity R ≡ D'.arity (name R)
+  pub apart : (R S : D.Rel) → name R ≡ name S → R ≡ S
 
--- Each rule of `u` only copies a relation: `R(0, …, k - 1) ← S(0, …, k - 1)`. Several rules may copy
--- into the same `R`, and then `R` is the union of the relations that they read.
-abbrev pub Copies : (D E : Schema) → UCQ D E → Type 0
-Copies D E u =
-    (r : Rule D E)
-    → InList r u
-    → (r.head.1 ≡ upto (length r.head.1)) × ((a : Fact ℕ D) × (r.body ≡ [ a ]) × (a.1 ≡ r.head.1))
+-- The fact `R(ā)` under the other name of `R`.
+abbrev pub under : {V : Type 0} {D D' : Schema} → Renaming D D' → Fact V D → Fact V D'
+under n f = (n.name f.0, f.1, f.2 ∙ n.same_arity f.0)
+
+-- `P` reads the relations of `D` under their names in `D'`, and nothing else: it is defined everywhere,
+-- and its answer has the facts of `D` that its input has under those names.
+abbrev pub ReadsUnder : {V : Type 0} {D D' : Schema} → Renaming D D' → Query V D' D → Type 0
+ReadsUnder {V} {D} {D'} n P =
+    Total P
+    × ((I : Instance V D') (d : P.Defined I) (g : Fact V D)
+        → InList g (P.answer I d) ↔ InList (under {D = D} {D' = D'} n g) I)
 
 -- Theorems 4.10 and 5.9 are for "a query language containing UCQ" (pp. 14 and 20). A language here is
 -- a class of queries, not of texts, with two closure conditions:
 --   1. `has_ucq` is the paper's: each query that a union of conjunctive queries expresses is in it.
---   2. `after_copies` is ours: a query of the language may read one relation as the union of several.
---      The library's flooding transducer needs it (`Impossibility.Flooding`), since its output query
---      reads the input, the messages and the memory of a node in one step. The paper needs less. There a
---      node gathers its input and its messages in memory, and the output query reads only "the part of
---      the input already accumulated in memory" (p. 14). So a query only has to read its relations under
---      other names, inside a larger schema. The paper does not state that.
+--   2. `after_renaming`: a query of the language may read its relations under other names inside a larger
+--      schema. The paper needs this and does not state it. In its proof of Theorem 4.10 the output query
+--      reads "the part of the input already accumulated in memory" (p. 14), so it is a query on the input
+--      relations that reads them under the names of memory relations, among all that a node reads.
 -- The seven languages that the paper lists (p. 4), Datalog and first-order logic among them, have
 -- both. That is an argument by hand and is not checked in AnTT.
 pub record Language (V : Type 0) : Type 1 where
   pub In : {D E : Schema} → Query V D E → Type 0
   pub has_ucq : {D E : Schema} (u : UCQ D E) (Q : Query V D E) → Expresses u Q → In Q
-  pub after_copies : {D D' E : Schema} (u : UCQ D D') (P : Query V D D') (Q : Query V D' E)
-      → Copies D D' u
-      → Expresses u P
+  pub after_renaming : {D D' E : Schema} (n : Renaming D D') (P : Query V D' D) (Q : Query V D E)
+      → ReadsUnder n P
       → In Q
       → In (after Q P)
 
 -- The language of all queries.
 abbrev pub every_query : {V : Type 0} → Language V
-every_query = record { In = λ Q. Unit; has_ucq = λ u Q x. tt; after_copies = λ u P Q c x i. tt }
+every_query = record { In = λ Q. Unit; has_ucq = λ u Q x. tt; after_renaming = λ n P Q x i. tt }
 
 -- The language of the queries that are defined everywhere.
 abbrev pub total_queries : {V : Type 0} → Language V
 total_queries = record {
   In = λ Q. Total Q;
   has_ucq = λ u Q x. x.0;
-  after_copies = λ u P Q c x t I. (x.0 I, t (P.answer I (x.0 I)));
+  after_renaming = λ n P Q x t I. (x.0 I, t (P.answer I (x.0 I)));
 }
