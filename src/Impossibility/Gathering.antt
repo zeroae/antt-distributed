@@ -182,6 +182,39 @@ mod _ (D E : Schema) where
       ∙ ap (λ l. l ++ flat_map g (map (right_fact A B) J)) (flat_map_of_map g (left_fact A B) I)
       ∙ ap (λ l. flat_map (λ x. g (left_fact A B x)) I ++ l) (flat_map_of_map g (right_fact A B) J)
 
+  -- What a node reads has five parts, and a union over it is the union over each of them.
+  split_reads :
+      {V : Type 0} (g : Fact V Seen → List (Fact V D)) (I m M : Instance V D) (o : Instance V E)
+      (sys : Instance V System)
+      → flat_map g (
+          beside D (Both E (Both D (Both D System))) I (
+            beside E
+              (Both D (Both D System))
+              o
+              (beside D (Both D System) m (beside D System M sys))))
+        ≡ flat_map (λ f. g (in_input f)) I
+          ++ (flat_map (λ (f : Fact V E). g (inr (inl f.0), f.1, f.2)) o
+              ++ (flat_map (λ f. g (in_message f)) m
+                  ++ (flat_map (λ f. g (in_memory f)) M
+                      ++ flat_map
+                          (λ (f : Fact V System). g (inr (inr (inr (inr f.0))), f.1, f.2))
+                          sys)))
+  split_reads {V} g I m M o sys =
+      let R3 = Both D System in
+      let R2 = Both D R3 in
+      let R1 = Both E R2 in
+      let g1 : Fact V R1 → List (Fact V D) = λ x. g (right_fact D R1 x) in
+      let g2 : Fact V R2 → List (Fact V D) = λ x. g1 (right_fact E R2 x) in
+      let g3 : Fact V R3 → List (Fact V D) = λ x. g2 (right_fact D R3 x) in
+      let K3 = beside D System M sys in
+      let K2 = beside D R3 m K3 in
+      split D R1 g I (beside E R2 o K2)
+      ∙ ap (λ l. flat_map (λ f. g (in_input f)) I ++ l)
+          (split E R2 g1 o K2
+            ∙ ap (λ l. flat_map (λ (f : Fact V E). g1 (left_fact E R2 f)) o ++ l)
+                (split D R3 g2 m K3
+                  ∙ ap (λ l. flat_map (λ f. g (in_message f)) m ++ l) (split D System g3 M sys)))
+
   -- With the input `I`, the messages `m` and the memory `M`, the node has the facts of all three.
   pub gathered : {V : Type 0} (I m M : Instance V D) (o : Instance V E) (sys : Instance V System)
       → flat_map meant (
@@ -192,30 +225,13 @@ mod _ (D E : Schema) where
               (beside D (Both D System) m (beside D System M sys))))
         ≡ I ++ (m ++ M)
   gathered {V} I m M o sys =
-      let R3 = Both D System in
-      let R2 = Both D R3 in
-      let R1 = Both E R2 in
-      let g1 : Fact V R1 → List (Fact V D) = λ x. meant (right_fact D R1 x) in
-      let g2 : Fact V R2 → List (Fact V D) = λ x. g1 (right_fact E R2 x) in
-      let g3 : Fact V R3 → List (Fact V D) = λ x. g2 (right_fact D R3 x) in
-      let e3 : flat_map g3 (beside D System M sys) ≡ M =
-        split D System g3 M sys
-        ∙ ap (λ l. l ++ flat_map {B = Fact V D} (λ x. []) sys) (flat_map_single M)
-        ∙ ap (λ l. M ++ l) (flat_map_none {B = Fact V D} sys)
-        ∙ append-nil M in
-      let e2 : flat_map g2 (beside D R3 m (beside D System M sys)) ≡ m ++ M =
-        split D R3 g2 m _
-        ∙ ap (λ l. l ++ flat_map g3 (beside D System M sys)) (flat_map_single m)
-        ∙ ap (λ l. m ++ l) e3 in
-      let e1 : flat_map g1 (beside E R2 o (beside D R3 m (beside D System M sys))) ≡ m ++ M =
-        split E R2 g1 o _
-        ∙ ap (λ l. l ++ flat_map g2 (beside D R3 m (beside D System M sys)))
-            (flat_map_none {B = Fact V D} o)
-        ∙ e2 in
-      split D R1 meant I _
-      ∙ ap (λ l. l ++ flat_map g1 (beside E R2 o (beside D R3 m (beside D System M sys))))
-          (flat_map_single I)
-      ∙ ap (λ l. I ++ l) e1
+      split_reads meant I m M o sys
+      ∙ (λ i.
+          flat_map_single I i
+          ++ (flat_map_none {B = Fact V D} o i
+              ++ (flat_map_single m i
+                  ++ (flat_map_single M i ++ flat_map_none {B = Fact V D} sys i))))
+      ∙ ap (λ l. I ++ (m ++ l)) (append-nil M)
 
   -- With the memory `M`, whatever else it reads, the node has the facts of `M` in its memory.
   pub remembered_is :
@@ -228,24 +244,12 @@ mod _ (D E : Schema) where
               (beside D (Both D System) m (beside D System M sys))))
         ≡ M
   remembered_is {V} I m M o sys =
-      let R3 = Both D System in
-      let R2 = Both D R3 in
-      let R1 = Both E R2 in
-      let g1 : Fact V R1 → List (Fact V D) = λ x. kept (right_fact D R1 x) in
-      let g2 : Fact V R2 → List (Fact V D) = λ x. g1 (right_fact E R2 x) in
-      let g3 : Fact V R3 → List (Fact V D) = λ x. g2 (right_fact D R3 x) in
-      let K3 = beside D System M sys in
-      let K2 = beside D R3 m K3 in
-      let K1 = beside E R2 o K2 in
-      split D R1 kept I K1
-      ∙ ap (λ l. l ++ flat_map g1 K1) (flat_map_none {B = Fact V D} I)
-      ∙ split E R2 g1 o K2
-      ∙ ap (λ l. l ++ flat_map g2 K2) (flat_map_none {B = Fact V D} o)
-      ∙ split D R3 g2 m K3
-      ∙ ap (λ l. l ++ flat_map g3 K3) (flat_map_none {B = Fact V D} m)
-      ∙ split D System g3 M sys
-      ∙ ap (λ l. l ++ flat_map {B = Fact V D} (λ x. []) sys) (flat_map_single M)
-      ∙ ap (λ l. M ++ l) (flat_map_none {B = Fact V D} sys)
+      split_reads kept I m M o sys
+      ∙ (λ i.
+          flat_map_none {B = Fact V D} I i
+          ++ (flat_map_none {B = Fact V D} o i
+              ++ (flat_map_none {B = Fact V D} m i
+                  ++ (flat_map_single M i ++ flat_map_none {B = Fact V D} sys i))))
       ∙ append-nil M
 
   -- ---- The memory holds the input relations under other names ----

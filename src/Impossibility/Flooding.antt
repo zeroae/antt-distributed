@@ -81,34 +81,41 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
   seen_is I s m sys = gathered D E I m s.1 s.0 sys
 
   -- The input facts that a node has in its memory when it acts.
-  abbrev in_memory :
+  abbrev memory_read :
       Instance V D → Local same (flood P total) → Instance V D → Instance V System → Instance V D
-  in_memory I s m sys = (remembered D E).answer (reads same (flood P total) I s m sys) tt
+  memory_read I s m sys = (remembered D E).answer (reads same (flood P total) I s m sys) tt
 
   memory_is :
       (I : Instance V D) (s : Local same (flood P total)) (m : Instance V D)
       (sys : Instance V System)
-      → in_memory I s m sys ≡ s.1
+      → memory_read I s m sys ≡ s.1
   memory_is I s m sys = remembered_is D E I m s.1 s.0 sys
+
+  same_list : {I J K : Instance V D} → I ≡ K → J ≡ K → SameElements I J
+  same_list {I} p q = subst (SameElements I) (p ∙ sym q) (same_elements_refl I)
 
   -- It "does not read the relations Id and All".
   pub flood_oblivious : Oblivious same (flood P total)
   flood_oblivious =
-      let g : (I : Instance V D) (s : Local same (flood P total)) (m : Instance V D)
+      let seen : (I : Instance V D) (s : Local same (flood P total)) (m : Instance V D)
             (sys sys' : Instance V System)
           → SameElements (all_seen I s m sys) (all_seen I s m sys') =
-        λ I s m sys sys'.
-          subst (λ l. SameElements (all_seen I s m sys) l)
-            (seen_is I s m sys ∙ sym (seen_is I s m sys')) (same_elements_refl _) in
-      let k : (I : Instance V D) (s : Local same (flood P total)) (m : Instance V D)
-            (sys sys' : Instance V System)
-          → SameElements (in_memory I s m sys) (in_memory I s m sys') =
-        λ I s m sys sys'.
-          subst (λ l. SameElements (in_memory I s m sys) l)
-            (memory_is I s m sys ∙ sym (memory_is I s m sys')) (same_elements_refl _) in
-      (λ I s m sys sys' d e. P.same_answer _ _ (k I s m sys sys') d.1 e.1,
-        λ I s m sys sys' d e. g I s m sys sys', λ I s m sys sys' d e. same_elements_refl [],
-        λ I s m sys sys' d e. g I s m sys sys')
+        λ I s m sys sys'. same_list (seen_is I s m sys) (seen_is I s m sys') in
+      (λ I s m sys sys' d e.
+          P.same_answer _ _ (same_list (memory_is I s m sys) (memory_is I s m sys')) d.1 e.1,
+        λ I s m sys sys' d e. seen I s m sys sys', λ I s m sys sys' d e. same_elements_refl [],
+        λ I s m sys sys' d e. seen I s m sys sys')
+
+  -- A node that has `M` in its memory and inserts `A` has all of both afterwards.
+  updated_has : {M A : Instance V D} → ListSubset (M ++ A) (update same (flood P total) M A [])
+  updated_has {M} {A} f h =
+      let fact = same_fact {D = D} same in
+      in_difference fact (M ++ difference fact A [])
+        (elim (in_append_inv M A h) [
+          | inl l ↦ in_append_left M _ l
+          | inr r ↦ in_append_right M _ (in_difference fact A r λ i. elim i [ ])
+        ])
+        λ i. elim i [ ]
 
   mod _ (mono : Monotone P) (N : Network V) (I : Instance V D) (H : Inputs same (flood P total) N)
       (spread : Spread same (flood P total) N I H) where
@@ -135,7 +142,7 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
 
     -- What node `x` has in its memory in the configuration `s`. Its output query runs on this.
     abbrev memory_at : conf → N.Node → Instance V D → Instance V D
-    memory_at s x m = in_memory (H x) (s.0 x) m (system same (flood P total) N x)
+    memory_at s x m = memory_read (H x) (s.0 x) m (system same (flood P total) N x)
 
     memory_at_is : (s : conf) (x : N.Node) (m : Instance V D) → memory_at s x m ≡ (s.0 x).1
     memory_at_is s x m = memory_is (H x) (s.0 x) m (system same (flood P total) N x)
@@ -164,16 +171,6 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
           | inl l ↦ m f l
           | inr r ↦ a f (in_difference_inv fact A r).0
         ]
-
-    updated_has : {M A : Instance V D} → ListSubset (M ++ A) (update same (flood P total) M A [])
-    updated_has {M} {A} f h =
-        let fact = same_fact {D = D} same in
-        in_difference fact (M ++ difference fact A [])
-          (elim (in_append_inv M A h) [
-            | inl l ↦ in_append_left M _ l
-            | inr r ↦ in_append_right M _ (in_difference fact A r λ i. elim i [ ])
-          ])
-          λ i. elim i [ ]
 
     -- What a node that has `K` sends over a link, or over no link.
     abbrev sent : Bool → Instance V D → Instance V D
@@ -409,7 +406,7 @@ mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total :
       -- What the node has after its first heartbeat.
       let s = beats same (flood P total) I sys 1 in
       let stored : ListSubset I s.1 = λ f i.
-        updated_has mono N I H spread {M = []} {A = all_seen I ([], []) [] sys} f
+        updated_has {M = []} {A = all_seen I ([], []) [] sys} f
           (subst (InList f) (sym (seen_is I ([], []) [] sys)) (in_append_left I _ i)) in
       let full : ListSubset (P.answer I (total I)) (out_at same (flood P total) N r e) = λ g h.
         in_flat_map (λ x. ((r.0.0.state e).0 x).0) (N.every x)

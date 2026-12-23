@@ -10,14 +10,14 @@ A query that is undefined on some inputs is monotone when I ⊆ J gives Q(I) ⊆
 
 A query language is a class of queries that contains the unions of conjunctive queries, and in which a query may read its relations under other names inside a larger schema. The paper needs the second half and does not state it: a node gathers its input and its messages in its memory, and the output query reads the input relations there, under the names of the memory relations. The library's flooding transducer does the same.
 
-The owner decided on 2026-12-23 that a query language is asked for no more than this ([#73](https://github.com/zeroae/antt-distributed/issues/73)). Before, the second half was that a query may read one relation as the union of several, since the library's flooding transducer read the input, the messages and the memory in one step.
+The owner decided on 2026-12-23 that a query language is asked for no more than this ([#73](https://github.com/zeroae/antt-distributed/issues/73)).
 
 ## Considered Options
 
 - **Only the two cases, with no general theorem.** Shorter, but it says nothing about a query that is undefined on some inputs in a restricted language.
 - **Only queries that are defined everywhere.** The simplest statement, but the paper's queries may be undefined.
 - **No languages, only the class of all queries,** as in the arXiv version. Then the theorem no longer says that a query of a language is computed by a transducer of that language.
-- **A query may read one relation as the union of several.** Then the flooding transducer can output its query on all that a node has in one step, and the answer comes one step earlier. But the theorem then asks more of a language than the paper's proof does.
+- **A query may read one relation as the union of several.** This was the second half before. Then the flooding transducer can output its query on all that a node has in one step, and the answer comes one step earlier. But the theorem then asks more of a language than the paper's proof does.
 
 ## Consequences
 

@@ -1447,9 +1447,10 @@ pub coordination_free_iff_printed :
     → CoordinationFree same Π ↔ PrintedCoordinationFree same Π
 coordination_free_iff_printed = PrintedRuns.coordination_free_iff_printed
 
--- The flooding transducer, for a monotone query `P` that is defined everywhere. Every node sends all
--- the input facts that it has, stores them, and outputs the answer of `P` on what it has in its
--- memory. This transducer computes `P` on every transducer network (Theorem 4.10).
+-- The flooding transducer, for a monotone query `P` that is defined everywhere. Each time a node
+-- acts, it sends and stores all the input facts that it has, and outputs the answer of `P` on those
+-- that were in its memory before. This transducer computes `P` on every transducer network (Theorem
+-- 4.10).
 pub flood_computes :
     {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
     → Monotone P
