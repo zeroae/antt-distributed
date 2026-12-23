@@ -11,3 +11,4 @@ pub mod Pasting
 pub mod Comparable
 pub mod LinearizationPoints
 pub mod Calm
+pub mod Cap

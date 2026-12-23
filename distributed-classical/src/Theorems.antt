@@ -4,8 +4,11 @@
 from Prim.Native.Nat use suc, ℕ
 from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History, WellFormed, on
+from distributed.Consistency.NetworkHistory use LinearizableRun
 from distributed.Impossibility.Calm use Equivalent
+from distributed.Impossibility.Cap use RegOp, RegResp, atomic_reg_spec
 from distributed.Impossibility.Query use Infinite, Query, Schema, every_query
+from distributed.Network.Algorithm use Algorithm, Available, NothingLost, PrintedFair, network
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
 from distributed.Transition.IOA use IOA, is_external, participates
@@ -16,9 +19,10 @@ from distributed.Transition.PrintedPasting use
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
 from distributed.Transition.Temporal use
     Always, Behavior, ByClass, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo,
-    LiftPred, LynchTuttleFair, Same, Seq, StrongFair, WeakFair
+    LiftPred, LynchTuttleFair, Run, Same, Seq, StrongFair, WeakFair
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Calm
+use distributed_classical.Cap
 use distributed_classical.Comparable
 use distributed_classical.FairExtension
 use distributed_classical.LinearizationPoints
@@ -31,7 +35,7 @@ use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
 from std.HLevel use Discrete
 from std.List use List
-from std.Logic use ◌↔◌, ◌⊎◌
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -232,3 +236,39 @@ pub lem_gives_calm : {V : Type 0} (set : IsSet V)
     → Infinite V
     → {D E : Schema} (Q : Query V D E) → Equivalent (Comparable.lem_compares set) every_query Q
 lem_gives_calm = Calm.lem_gives_calm
+
+-- Corollary 1.1 of Gilbert & Lynch (SIGACT News 2002): no algorithm for a read/write register is
+-- available in all fair runs, and linearizable, which the paper calls atomic, in the fair runs in which
+-- no message is lost. The network has a queue of messages from each node to each node, which may lose
+-- its first message as a step. The runs are those of Lynch & Tuttle (1989): there is no pause before
+-- the end, and fair is their definition (p. 230) for each task of each node and for each queue
+-- (`PrintedFair`). The register holds values of any set, and `v₀` at first. The definitions of an
+-- algorithm, of available and of linearizable are those of the main library. One condition in
+-- `Algorithm` is ours: in each state each task names a step that it can take, or shows that it has none.
+pub cap_corollary_1_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value))
+    → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → PrintedFair listed alg r.0
+        → NothingLost listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+cap_corollary_1_1 = Cap.cap_corollary_1_1
+
+-- Theorem 1 of Gilbert & Lynch (2002), the CAP theorem, over the same runs: no algorithm for a
+-- read/write register is available and linearizable in all fair runs, those in which messages are lost
+-- included.
+pub cap_theorem_1 {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → {p q : Node} → p ≢ q
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value))
+    → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+    → ((r : Run (network listed alg))
+        → PrintedFair listed alg r.0
+        → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+    → ⊥
+cap_theorem_1 = Cap.cap_theorem_1

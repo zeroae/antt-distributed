@@ -611,26 +611,26 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
   -- ---- Lemma 18 ----
 
   -- From a fair run to the form that Lynch and Tuttle print. `f` starts in the last state of a
-  -- finite execution, takes only transitions of the sets, and is weakly fair to each. Take out its
-  -- pauses and put the execution in front. It is proved from the limited principle of omniscience
-  -- (`LPO`).
-  pub lpo_gives_lynch_tuttle_after {α ι} :
+  -- finite execution, takes only transitions in `G`, and is weakly fair to each of the sets `K`.
+  -- Take out its pauses and put the execution in front. The added part still takes only transitions
+  -- in `G`. It is proved from the limited principle of omniscience (`LPO`).
+  pub lpo_gives_lynch_tuttle_after {α β ι} :
       LPO
-      → {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α) {s t : M.State}
-        {xs : List M.Action} (ex : Exec M s xs t) (f : Fragment M)
+      → {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+        (G : M.State → M.Action → M.State → Type β) {s t : M.State} {xs : List M.Action}
+        (ex : Exec M s xs t) (f : Fragment M)
       → f.state 0 ≡ t
-      → OnlyFrom f 0 (λ s a t. (c : Class) × K c s a t)
+      → OnlyFrom f 0 G
       → ((c : Class) → WeakFair f (K c))
       → (r : Fragment M) × (e : ℕ) × Begins r ex e
-        × OnlyFrom r e (λ s a t. (c : Class) × K c s a t)
+        × OnlyFrom r e G
         × Unpaused r.act
         × ((c : Class) → LynchTuttleFair r (K c))
-  lpo_gives_lynch_tuttle_after lpo {Class} K ex f start only fair =
-      let J = λ (s : M.State) (a : M.Action) (t : M.State). (c : Class) × K c s a t in
+  lpo_gives_lynch_tuttle_after lpo K G ex f start only fair =
       let (u, unpaused, start', _, keeps, keeps_only) = lpo_gives_unpaused_run lpo f in
-      let only' = keeps_only J λ n a. only n a omega in
+      let only' = keeps_only G λ n a. only n a omega in
       let (r, e, begins, added, stays, stays_unpaused) =
-        exec_then K J ex u (start' ∙ start) λ n a le. only' n a in
+        exec_then K G ex u (start' ∙ start) λ n a le. only' n a in
       (r, e, begins, added, stays_unpaused unpaused,
         λ c. lpo_gives_lynch_tuttle_fair lpo r (K c) ((stays c).0 ((keeps (K c)).0 (fair c))))
 
@@ -653,10 +653,8 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
   lpo_gives_lynch_tuttle_extension lpo {Class} C listed decide {t} ex =
       let K = λ (c : Class). ByClass {M = M} (C c) in
       let (f, start, only, fair) = fair_from K M.Step listed (λ s t a h. h) offers t in
-      let (r, e, begins, added, unpaused, fair') =
-        lpo_gives_lynch_tuttle_after lpo K ex f start (λ n a le on. (only n a le on).1)
-          λ c. (fair c).0 in
-      (r, e, begins, λ n a le on. let (c, k) = added n a le on in (c, k.0), unpaused, fair')
+      lpo_gives_lynch_tuttle_after lpo K (λ s a t. (c : Class) × C c a) ex f start
+        (λ n a le on. let (_, (c, k)) = only n a le on in (c, k.0)) λ c. (fair c).0
     where
       offers : (c : Class) (s : M.State) → Offers (ByClass {M = M} (C c)) M.Step s
       offers c s = elim (decide c s) [

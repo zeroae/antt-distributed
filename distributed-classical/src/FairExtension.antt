@@ -207,7 +207,9 @@ pub choice_gives_fair_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
         × ((c : Class) → LynchTuttleFair r (K c))) ∥₁
 choice_gives_fair_extension choice setS setA K setK steps listed {t} ex =
     ∥∥₁_map (choice_gives_fair_from K choice setS setA setK steps listed t)
-      λ (f, start, only, fair). lpo_gives_lynch_tuttle_after lem_gives_lpo K ex f start only fair
+      λ (f, start, only, fair).
+        lpo_gives_lynch_tuttle_after lem_gives_lpo K (λ s a t. (c : _) × K c s a t) ex f start only
+          fair
 
 -- Lemma 18 of Lynch & Tuttle (1987, p. 33), for a countable family of classes of actions. The paper
 -- does not say that it uses dependent choice, which is an assumption here. No class has to say

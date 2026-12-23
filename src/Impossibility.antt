@@ -1,8 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Impossibility and separation results: what a linearizable register may return, absence in lagging
--- reads, and which queries a transducer network computes without coordination, with the queries and
+-- Impossibility and separation results: the CAP theorem and the lemma that one side of a network cannot
+-- tell what the other did, what a linearizable register may return, absence in lagging reads, and which queries a transducer network computes without coordination, with the queries and
 -- the transducer networks that this is about.
+pub mod OneSide
 pub mod Cap
 pub mod Ambiguity
 pub mod FiniteSet

@@ -16,9 +16,11 @@
 -- `Consistency.Linearizability` ask for it.
 from Prim.Native.Nat use ℕ, ◌<◌
 from distributed.Transition.FairExtension use
-    Begins, Countable, Offers, OnlyFrom, extends_fairly, pairs, same_member, sums
+    Begins, Countable, Offers, OnlyFrom, extends_fairly, fair_from, lpo_gives_lynch_tuttle_after,
+    pairs, same_member, sums
 from distributed.Transition.LTS use Exec, LTS
-from distributed.Transition.Temporal use ByClass, Fragment, WeakFair
+from distributed.Transition.Temporal use ByClass, Fragment, LynchTuttleFair, WeakFair
+from distributed.Transition.Unpaused use LPO, Unpaused
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Empty, inl, inr, ◌⊎◌
@@ -164,6 +166,12 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countabl
   abbrev pub Fair : Fragment network → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
   Fair r = (c : Class) → WeakFair r (ByClass {M = network} (TurnOf c))
 
+  -- A fair run in the form that Lynch & Tuttle print (1989, p. 230): it has no pause before its end,
+  -- and is fair to each task and to each queue by their own definition.
+  abbrev pub PrintedFair : Fragment network → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  PrintedFair r =
+      Unpaused r.act × ((c : Class) → LynchTuttleFair r (ByClass {M = network} (TurnOf c)))
+
   -- "Every request received by a non-failing node in the system must result in a response": each
   -- request is later followed by a response of the same node. No node fails here, as in the paper. An
   -- algorithm is available when this holds of each of its fair runs.
@@ -286,3 +294,18 @@ mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Op Ans : Type υ} (listed : Countabl
         extends_fairly {M = network} (λ c. ByClass {M = network} (TurnOf c)) (Quiet lost) classes
           (quiet_step lost) (quiet_offers lost) ex in
       (r.0, r.1, r.2, λ n a le e. (r.3 n a le e).0, λ c. (r.4 c).0)
+
+  -- The same with a run that is fair as Lynch & Tuttle print it. It is proved from the limited
+  -- principle of omniscience (`LPO`).
+  pub lpo_goes_on_printed_fairly :
+      LPO
+      → (lost : Node → Node → Bool) {s t : State} {xs : List Act} (ex : Exec network s xs t)
+      → (r : Fragment network) × (e : ℕ) × Begins r ex e × OnlyFrom r e (Quiet lost) × PrintedFair r
+  lpo_goes_on_printed_fairly lpo lost {t} ex =
+      let K = λ (c : Class). ByClass {M = network} (TurnOf c) in
+      let (f, start, only, fair) =
+        fair_from {M = network} K (Quiet lost) classes (quiet_step lost) (quiet_offers lost) t in
+      let (r, e, begins, added, unpaused, fair') =
+        lpo_gives_lynch_tuttle_after {M = network} lpo K (Quiet lost) ex f start
+          (λ n a le on. (only n a le on).0) λ c. (fair c).0 in
+      (r, e, begins, added, (unpaused, fair'))

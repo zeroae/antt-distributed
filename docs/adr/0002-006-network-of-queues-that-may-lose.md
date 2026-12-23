@@ -1,6 +1,6 @@
 # A network is a queue between each two nodes, and losing a message is a step
 
-Status: Proposed
+Status: Accepted
 
 Gilbert and Lynch prove CAP "in the asynchronous network model" and define neither that model nor a fair execution. We follow Lynch's course on her book: messages from one node to another arrive in the order in which they were sent, a node has tasks that are each owed turns, and so has each queue. We add one kind of step: a queue may lose its first message, and that counts as its turn. So a fair run may lose any messages, as the paper asks. The book itself was not read.
 

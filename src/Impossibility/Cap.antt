@@ -1,28 +1,69 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- The sequential specification of a read/write register, and what linearizability says of the reads
--- in a history of registers. A register holds values of any set and has an initial one. A read returns
--- the initial value or a value that some process asked to write. If nobody asks to write, it returns
--- the initial value. A read that is invoked after a write returned, with no other invocation, returns
--- what was written. The CAP theorem (Gilbert & Lynch, SIGACT News 2002) is about such a register. The
--- theorem is not here yet. The network that it speaks of, and what "available" means, are in
--- `Network.Algorithm`, and what a linearizable run is, in `Consistency.NetworkHistory`.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+-- The CAP theorem: no algorithm for a read/write register is both available and linearizable in a
+-- network that may lose messages. Before it, the sequential specification of the register, and what
+-- linearizability says of the reads in a history of registers.
+--
+-- A register holds values of any set and has an initial one. A read returns the initial value or a value
+-- that some process asked to write. If nobody asks to write, it returns the initial value. A read that
+-- is invoked after a write returned, with no other invocation, returns what was written.
+--
+-- After Gilbert & Lynch, "Brewer's Conjecture and the Feasibility of Consistent, Available,
+-- Partition-Tolerant Web Services" (SIGACT News 2002), Theorem 1 and Corollary 1.1. The network, and what
+-- "fair" and "available" mean, are in `Network.Algorithm`, and what a linearizable run is, in
+-- `Consistency.NetworkHistory`.
+--
+-- As in the paper, no partition is in the statements. The proof picks the two sides, one node and all
+-- others, and loses exactly the messages that cross from one side to the other.
+--
+-- The proof differs from the paper's in two places.
+-- * The corollary comes first, and the theorem follows from it. The paper goes the other way: it extends
+--   a run that already lost messages to one in which all are delivered. Here a lost message is gone, so
+--   the proof builds a run that loses nothing.
+-- * The paper lets the read follow the whole run of the write, and says that the side of the read cannot
+--   tell, since no request reached it in that run. But its nodes may act without a request. So the proof
+--   takes only the part of the side of the write (`Impossibility.OneSide`).
+--
+-- One condition is ours: in each state each task of a node names a step that it can take, or shows that it
+-- has none (`does` in `Algorithm`). And "atomic" is `LinearizableRun`. By hand, the paper's "atomic"
+-- implies it, so the theorems assume no more than the paper does. That is not proved here.
+--
+-- Nodes, values, the states of a node, messages, tasks and the relations of an algorithm each have a
+-- universe of their own. Requests and responses are in that of the values.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Consistency.HistoryParts use
     Place, call_of_res, invoked_in, not_called, place, res_of_returned, responded_in,
     returned_before_call, returned_of_res, split_exec, take_first
 from distributed.Consistency.Linearizability use
-    Before, Call, History, Linearizable, SeqConsistent, all_reg0, any_process, called, calls_on,
-    events, inv, keep_if, linearizable_implies_sc, reply, res, returned
+    Before, Call, Event, History, Linearizable, SeqConsistent, all_reg0, any_process, called,
+    calls_on, events, inv, keep_if, linearizable_implies_sc, reply, res, returned
 pub from distributed.Consistency.Linearizability use SingleObj, one_object, reg0
+from distributed.Consistency.NetworkHistory use LinearizableRun, seen
+from distributed.Impossibility.OneSide use
+    Agree, Kept, agree_refl, among, crossing, cut_off, in_observed, last_item, only_request, part,
+    part_keeps, part_mild, replay, same_both, same_old, stretch
+from distributed.Network.Algorithm use
+    Act, Algorithm, Available, Fair, NetworkInit, NetworkStep, NothingLost, PrintedFair, Quiet,
+    State, ask, goes_on_fairly, lose, lpo_goes_on_printed_fairly, network, own, put
 from distributed.Network.Channel use
     InList, here, in_append_inv, in_append_left, in_append_right, there
+from distributed.Transition.FairExtension use
+    Begins, Countable, OnlyFrom, name, name_inj, same_member
+from distributed.Transition.LTS use Exec, exec_append, exec_snoc, nil, step
+from distributed.Transition.Simulation use observe
+from distributed.Transition.Temporal use Fragment, Run, items_observe_seq
+from distributed.Transition.Unpaused use LPO
+from native.Decide use dec_lt
 from native.List use length, take
+from std.Bool use Bool, false, true
 from std.HLevel use Discrete
-from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], append_assoc, filter_map-append, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The register ----
 
 -- Operations and responses of a read/write register that holds values of the set `Value`.
 pub data RegOp {ℓ} (Value : Type ℓ) : Type ℓ where
@@ -387,3 +428,393 @@ read_after_write {Value} {v₀} {w} H₁ H₂ {p} {q} {r} differ only_write only
                   | inr b ↦ absurd (cc (writes, b.1))
                 ]
     ]
+
+-- ---- The finite theorem ----
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) where
+  -- Each side answers while it is cut off from the other: a request that arrives after any finite
+  -- execution has a response in some continuation in which exactly the messages between the two sides
+  -- are lost, and no other request arrives (`cut_off`).
+  abbrev pub AnswersCutOff : (Node → Bool) → Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  AnswersCutOff side =
+      (s t u : State listed alg) (xs : List (Act listed alg)) (n : Node) (q : RegOp Value)
+      → NetworkInit listed alg s
+      → Exec (network listed alg) s xs t
+      → NetworkStep listed alg t (ask n q) u
+      → (v : State listed alg) × (ys : List (Act listed alg)) × Exec (cut_off listed alg side) u ys
+          v
+        × (k : alg.Task) × (r : RegResp Value) × InList (own n k (some r)) ys
+
+  -- Every finite execution in which no message is lost has a linearizable history.
+  abbrev pub LinearizableUnlost : Type (ν ⊔ υ ⊔ σ ⊔ μ ⊔ τ ⊔ ρ)
+  LinearizableUnlost =
+      (s t : State listed alg) (xs : List (Act listed alg))
+      → NetworkInit listed alg s
+      → Exec (network listed alg) s xs t
+      → ((a b : Node) → InList (lose a b) xs → ⊥)
+      → Linearizable one_object (λ _. any_process (atomic_reg_spec v₀))
+          (observe (seen listed alg) xs)
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) (side : Node → Bool)
+    (p q : Node) (on_p : side p ≡ true) (on_q : side q ≡ false)
+    (answers : AnswersCutOff listed v₀ alg side) (safe : LinearizableUnlost listed v₀ alg) where
+  abbrev S : Type (ν ⊔ σ ⊔ μ ⊔ ρ)
+  S = State listed alg
+
+  abbrev L : Type (ν ⊔ τ ⊔ υ)
+  L = List (Act listed alg)
+
+  abbrev w : RegOp Value
+  w = reg_write v₁
+
+  -- One start state for all runs.
+  s₀ : S
+  s₀ = record { local = λ n. (alg.starts n).0; busy = λ _. false; queue = λ _ _. [] }
+
+  init : NetworkInit listed alg s₀
+  unfolding s₀
+  init = (λ n. (alg.starts n).0, λ n. (alg.starts n).1, refl)
+
+  -- A request arrives at a node that has none open.
+  abbrev asked_at : S → (n : Node) → alg.Local → S
+  asked_at s n l = record {
+    local = put listed alg s.local n l;
+    busy = put listed alg s.busy n true;
+    queue = s.queue;
+  }
+
+  -- `p` is asked to write, `q` is asked to read; the state that each goes to.
+  lp : (l : alg.Local) × alg.Asked p (s₀.local p) w l
+  lp = alg.asked p (s₀.local p) w
+
+  lq : (l : alg.Local) × alg.Asked q (s₀.local q) reg_read l
+  lq = alg.asked q (s₀.local q) reg_read
+
+  t₁ : S
+  t₁ = asked_at s₀ p lp.0
+
+  t₂ : S
+  t₂ = asked_at s₀ q lq.0
+
+  asks_p : NetworkStep listed alg s₀ (ask p w) t₁
+  unfolding s₀ t₁
+  asks_p = (refl, lp.0, lp.1, refl)
+
+  asks_q : NetworkStep listed alg s₀ (ask q reg_read) t₂
+  unfolding s₀ t₂
+  asks_q = (refl, lq.0, lq.1, refl)
+
+  -- The run α₁ of the paper goes on from `t₁`, and α₂ from `t₂`.
+  α₁ :
+      (v : S) × (ys : L) × Exec (cut_off listed alg side) t₁ ys v
+      × (k : alg.Task) × (r : RegResp Value) × InList (own p k (some r)) ys
+  α₁ = answers s₀ s₀ t₁ [] p w init nil asks_p
+
+  α₂ :
+      (v : S) × (ys : L) × Exec (cut_off listed alg side) t₂ ys v
+      × (k : alg.Task) × (r : RegResp Value) × InList (own q k (some r)) ys
+  α₂ = answers s₀ s₀ t₂ [] q reg_read init nil asks_q
+
+  -- What the side of `p` does in α₁, and what the side of `q` does in α₂.
+  ys : L
+  ys = part listed alg side true α₁.1
+
+  zs : L
+  zs = part listed alg side false α₂.1
+
+  write_part :
+      (t : S) × Exec (network listed alg) t₁ ys t
+      × Agree listed alg side true α₁.0 t
+      × Kept listed alg side true t₁ t
+  unfolding ys
+  write_part = replay listed alg side true α₁.1 α₁.2 (agree_refl listed alg side)
+
+  differ : {n m : Node} → side n ≡ true → side m ≡ false → n ≡ m → ⊥
+  differ f g e = absurd (cc (sym f ∙ ap side e ∙ g))
+
+  not_true : {b : Bool} → b ≡ false → b ≡ true → ⊥
+  not_true e f = absurd (cc (sym f ∙ e))
+
+  -- After the write returned, `q` is asked to read.
+  t₃ : S
+  t₃ = asked_at write_part.0 q lq.0
+
+  untouched : (n : Node) → side n ≡ false → s₀.local n ≡ write_part.0.local n
+  unfolding t₁
+  untouched n e =
+      sym (same_old listed alg side (same_member listed p n) (differ on_p e) refl)
+      ∙ sym (write_part.3.local n (not_true e))
+
+  asks_q_late : NetworkStep listed alg write_part.0 (ask q reg_read) t₃
+  unfolding t₃ t₁ s₀
+  asks_q_late =
+      (write_part.3.busy q (not_true on_q)
+          ∙ same_old listed alg side (same_member listed p q) (differ on_p on_q) refl,
+        lq.0, subst (λ l. alg.Asked q l reg_read lq.0) (untouched q on_q) lq.1, refl)
+
+  -- The side of `q` cannot tell that the write happened.
+  same_view : Agree listed alg side false t₂ t₃
+  unfolding t₂ t₃ t₁ s₀
+  same_view = record {
+    local = λ n e. same_both listed alg side (same_member listed q n) (untouched n e);
+    queue = λ a c e f. sym (write_part.3.queue a c (not_true e));
+  }
+
+  -- The read after the write, and the read alone.
+  late :
+      (t : S) × Exec (network listed alg) t₃ zs t
+      × Agree listed alg side false α₂.0 t
+      × Kept listed alg side false t₃ t
+  unfolding zs
+  late = replay listed alg side false α₂.1 α₂.2 same_view
+
+  alone :
+      (t : S) × Exec (network listed alg) t₂ zs t
+      × Agree listed alg side false α₂.0 t
+      × Kept listed alg side false t₂ t
+  unfolding zs
+  alone = replay listed alg side false α₂.1 α₂.2 (agree_refl listed alg side)
+
+  A₁ : L
+  A₁ = ask p w ∷ ys
+
+  A₂ : L
+  A₂ = ask q reg_read ∷ zs
+
+  whole_run : Exec (network listed alg) s₀ (A₁ ++ A₂) late.0
+  unfolding A₁ A₂
+  whole_run = step asks_p (exec_append write_part.1 (step asks_q_late late.1))
+
+  short_run : Exec (network listed alg) s₀ A₂ alone.0
+  unfolding A₂
+  short_run = step asks_q alone.1
+
+  -- Neither loses a message.
+  no_loss₁ : (a b : Node) → InList (lose a b) A₁ → ⊥
+  unfolding A₁ ys
+  no_loss₁ a b (there m) = part_mild listed alg side true α₁.1 m
+
+  no_loss₂ : (a b : Node) → InList (lose a b) A₂ → ⊥
+  unfolding A₂ zs
+  no_loss₂ a b (there m) = part_mild listed alg side false α₂.1 m
+
+  abbrev clients : Act listed alg → Option (Event (SingleObj {υ}) (RegOp Value) (RegResp Value))
+  clients = seen listed alg
+
+  -- The only request of each part.
+  first : (n : ℕ) (o : RegOp Value)
+      → InList (inv n reg0 o) (observe clients A₁)
+      → (n ≡ name listed p) × (o ≡ w)
+  unfolding A₁ ys
+  first n o m = only_request listed alg side true p w α₁.1 m
+
+  second : (n : ℕ) (o : RegOp Value)
+      → InList (inv n reg0 o) (observe clients A₂)
+      → (n ≡ name listed q) × (o ≡ reg_read)
+  unfolding A₂ zs
+  second n o m = only_request listed alg side false q reg_read α₂.1 m
+
+  returned₁ : InList (res (name listed p) reg0 α₁.4) (observe clients A₁)
+  unfolding A₁ ys
+  returned₁ =
+      in_observed clients (ask p w ∷ part listed alg side true α₁.1)
+        (there (part_keeps listed alg side true α₁.1 on_p α₁.5)) refl
+
+  returned₂ : InList (res (name listed q) reg0 α₂.4) (observe clients A₂)
+  unfolding A₂ zs
+  returned₂ =
+      in_observed clients (ask q reg_read ∷ part listed alg side false α₂.1)
+        (there (part_keeps listed alg side false α₂.1 on_q α₂.5)) refl
+
+  -- The read that comes after the write has the response of the read alone. So the two values are the
+  -- same.
+  one_value : v₀ ≡ v₁
+  one_value = same_value (sym initial ∙ written)
+    where
+      same_value : read_val v₀ ≡ read_val v₁ → v₀ ≡ v₁
+      same_value e = cc e
+
+      initial : α₂.4 ≡ read_val v₀
+      initial =
+          read_alone (λ n o m. (second n o m).1) (safe s₀ alone.0 A₂ init short_run no_loss₂)
+            returned₂
+
+      written : α₂.4 ≡ read_val v₁
+      written =
+          read_after_write (observe clients A₁) (observe clients A₂)
+            (λ e. differ on_p on_q (name_inj listed e)) first second
+            (subst (Linearizable one_object λ _. any_process (atomic_reg_spec v₀))
+              (filter_map-append clients A₁ A₂)
+              (safe s₀ late.0 (A₁ ++ A₂) init whole_run λ a b m. elim (in_append_inv A₁ A₂ m) [
+                | inl i ↦ no_loss₁ a b i
+                | inr i ↦ no_loss₂ a b i
+              ]))
+            returned₁ returned₂
+
+-- The finite theorem, for any split of the nodes in two sides with a node on each, `p` and `q`. If
+-- each side answers while it is cut off from the other, then the executions that lose no message are
+-- not all linearizable. There is no fairness in it. The proof builds one: the side of `p` does its part
+-- of a write, and then the side of `q` its part of a read, and neither notices the other.
+pub cap_finite {ν υ σ μ τ ρ} :
+    {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    → v₀ ≢ v₁
+    → (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) (side : Node → Bool)
+      {p q : Node}
+    → side p ≡ true
+    → side q ≡ false
+    → AnswersCutOff listed v₀ alg side
+    → LinearizableUnlost listed v₀ alg
+    → ⊥
+cap_finite listed two_values alg side {p} {q} on_p on_q answers safe =
+    two_values (one_value listed alg side p q on_p on_q answers safe)
+
+-- ---- From fair runs to finite executions ----
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) where
+  -- `F` says which runs are fair. All that is used of it is that each finite execution goes on as a
+  -- run in `F` in which no request arrives and exactly the messages that we pick are lost.
+  mod _ {φ} (F : Fragment (network listed alg) → Type φ)
+      (goes_on : (lost : Node → Node → Bool) (s t : State listed alg) (xs : List (Act listed alg))
+          (ex : Exec (network listed alg) s xs t)
+        → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
+          × OnlyFrom r e (Quiet listed alg lost)
+          × F r) where
+    answers_cut_off : (side : Node → Bool)
+        → ((r : Run (network listed alg)) → F r.0 → Available listed alg r.0)
+        → AnswersCutOff listed v₀ alg side
+    answers_cut_off side available s t u xs n q init ex st =
+        let g = goes_on (crossing listed alg side) s u (xs ++ [ ask n q ]) (exec_snoc ex st) in
+        let r = g.0 in
+        let e = g.1 in
+        let i = last_item r.act e xs (ask n q) g.2.1 in
+        let a = available (r, subst (NetworkInit listed alg) (sym g.2.0) init) g.4 i.0 n q i.2 in
+        let late : e ≤ a.0 = elim (dec_lt a.0 e) [
+          | yes l ↦ absurd (nothing (sym (i.3 a.0 a.1 l) ∙ a.4))
+          | no m ↦ omega m
+        ] in
+        let c =
+          stretch {M = network listed alg} (Quiet listed alg (crossing listed alg side)) r e
+            (suc (a.0 - e)) g.3 in
+        (r.state (e + suc (a.0 - e)), c.0,
+          subst (λ z. Exec (cut_off listed alg side) z c.0 (r.state (e + suc (a.0 - e)))) g.2.2 c.1,
+          a.2, a.3, c.2 a.0 (own n a.2 (some a.3)) late (omega late) a.4)
+      where
+        nothing : {x : Act listed alg} → none ≡ some x → ⊥
+        nothing e = cc e
+
+    linearizable_unlost :
+        ((r : Run (network listed alg))
+          → F r.0
+          → NothingLost listed alg r.0
+          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+        → LinearizableUnlost listed v₀ alg
+    linearizable_unlost atomic s t xs init ex kept =
+        let g = goes_on (λ a b. false) s t xs ex in
+        let r = g.0 in
+        let e = g.1 in
+        let nothing_lost : NothingLost listed alg r = λ i a b h. elim (dec_lt i e) [
+          | yes l ↦ kept a b (subst (InList (lose a b)) g.2.1 (among r.act e i (lose a b) l h))
+          | no m ↦ picked (g.3 i (lose a b) (omega m) h).0
+        ] in
+        subst (Linearizable one_object λ _. any_process (atomic_reg_spec v₀))
+          (items_observe_seq (seen listed alg) r.act e ∙ ap (observe (seen listed alg)) g.2.1)
+          (atomic (r, subst (NetworkInit listed alg) (sym g.2.0) init) g.4 nothing_lost e)
+      where
+        picked : false ≡ true → ⊥
+        picked e = cc e
+
+-- ---- Theorem 1 and Corollary 1.1 ----
+
+mod _ {ν υ σ μ τ ρ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    -- The register has two values, and the network two nodes. The paper says both in its proof.
+    (two_values : v₀ ≢ v₁) {p q : Node} (two_nodes : p ≢ q)
+    (alg : Algorithm {ν, υ, σ, μ, τ, ρ} Node (RegOp Value) (RegResp Value)) where
+  -- The two sides that the proof picks: `p`, and all other nodes.
+  side_of_p : Node → Bool
+  side_of_p n = elim (same_member listed n p) [ yes _ ↦ true | no _ ↦ false ]
+
+  p_on_side : side_of_p p ≡ true
+  unfolding side_of_p
+  p_on_side = go (same_member listed p p)
+    where
+      go : (d : Dec (p ≡ p)) → elim d [ yes _ ↦ true | no _ ↦ false ] ≡ true
+      go (yes _) = refl
+      go (no n) = absurd (n refl)
+
+  q_off_side : side_of_p q ≡ false
+  unfolding side_of_p
+  q_off_side = go (same_member listed q p)
+    where
+      go : (d : Dec (q ≡ p)) → elim d [ yes _ ↦ true | no _ ↦ false ] ≡ false
+      go (yes e) = absurd (two_nodes (sym e))
+      go (no _) = refl
+
+  -- The corollary for any reading `F` of "fair" under which each finite execution goes on as a fair
+  -- run.
+  cap_over {φ} : (F : Fragment (network listed alg) → Type φ)
+      → ((lost : Node → Node → Bool) (s t : State listed alg) (xs : List (Act listed alg))
+            (ex : Exec (network listed alg) s xs t)
+          → (r : Fragment (network listed alg)) × (e : ℕ) × Begins r ex e
+            × OnlyFrom r e (Quiet listed alg lost)
+            × F r)
+      → ((r : Run (network listed alg)) → F r.0 → Available listed alg r.0)
+      → ((r : Run (network listed alg))
+          → F r.0
+          → NothingLost listed alg r.0
+          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+      → ⊥
+  cap_over F goes_on available atomic =
+      cap_finite listed two_values alg side_of_p p_on_side q_off_side
+        (answers_cut_off listed v₀ alg F goes_on side_of_p available)
+        (linearizable_unlost listed v₀ alg F goes_on atomic)
+
+  -- Corollary 1.1: "It is impossible in the asynchronous network model to implement a read/write data
+  -- object that guarantees the following properties: Availability, in all fair executions; Atomic
+  -- consistency, in fair executions in which no messages are lost."
+  pub cap_corollary_1_1 :
+      ((r : Run (network listed alg)) → Fair listed alg r.0 → Available listed alg r.0)
+      → ((r : Run (network listed alg))
+          → Fair listed alg r.0
+          → NothingLost listed alg r.0
+          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+      → ⊥
+  cap_corollary_1_1 = cap_over (Fair listed alg) λ lost s t xs ex. goes_on_fairly listed alg lost ex
+
+  -- Theorem 1: "It is impossible in the asynchronous network model to implement a read/write data
+  -- object that guarantees the following properties: Availability; Atomic consistency; in all fair
+  -- executions (including those in which messages are lost)."
+  pub cap_theorem_1 :
+      ((r : Run (network listed alg)) → Fair listed alg r.0 → Available listed alg r.0)
+      → ((r : Run (network listed alg))
+          → Fair listed alg r.0
+          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+      → ⊥
+  cap_theorem_1 available atomic = cap_corollary_1_1 available λ r fair _. atomic r fair
+
+  -- The same two over the runs of Lynch & Tuttle (1989), which have no pause before their end and are
+  -- fair by the definition that they print (`PrintedFair`). They are proved from the limited principle
+  -- of omniscience (`LPO`), which the paper does not have. The classical library has them without it.
+  pub lpo_gives_cap_corollary_1_1 :
+      LPO
+      → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+      → ((r : Run (network listed alg))
+          → PrintedFair listed alg r.0
+          → NothingLost listed alg r.0
+          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+      → ⊥
+  lpo_gives_cap_corollary_1_1 lpo =
+      cap_over (PrintedFair listed alg)
+        λ lost s t xs ex. lpo_goes_on_printed_fairly listed alg lpo lost ex
+
+  pub lpo_gives_cap_theorem_1 :
+      LPO
+      → ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
+      → ((r : Run (network listed alg))
+          → PrintedFair listed alg r.0
+          → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
+      → ⊥
+  lpo_gives_cap_theorem_1 lpo available atomic =
+      lpo_gives_cap_corollary_1_1 lpo available λ r fair _. atomic r fair

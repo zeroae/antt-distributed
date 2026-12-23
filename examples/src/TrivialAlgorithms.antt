@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Two trivial algorithms for a register, over any network and any set of values. Each has one of the two
--- properties that Gilbert and Lynch (2002) ask for together, so neither property is empty.
+-- properties that Gilbert and Lynch (2002) ask for together, so neither property is empty. By the CAP
+-- theorem each lacks the other one when the network has two nodes and the register two values.
 -- "The trivial system that ignores all requests" (section 3.2.1) is linearizable in every run. The
 -- service that returns the initial value "in response to every request" (section 3.2.3) is available in
--- every fair run, whatever is lost. The CAP theorem, which is still to come (issue #3), gives that each
--- lacks the other property when the network has two nodes and the register two values.
+-- every fair run, whatever is lost.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use seq_nil
 from distributed.Consistency.Linearizability use
@@ -13,17 +13,18 @@ from distributed.Consistency.Linearizability use
     reg0, res, returned, seq_done, seq_open
 from distributed.Consistency.NetworkHistory use LinearizableRun, seen
 from distributed.Impossibility.Cap use
-    RegOp, RegResp, atomic_reg_spec, read_val, reg_read, reg_write, write_ok
+    RegOp, RegResp, atomic_reg_spec, cap_corollary_1_1, cap_theorem_1, read_val, reg_read,
+    reg_write, write_ok
 from distributed.Network.Algorithm use
-    Act, Algorithm, Available, Fair, NetworkStep, State, TurnOf, ask, deliver, if_same, lose,
-    network, own, put, send
+    Act, Algorithm, Available, Fair, NetworkStep, NothingLost, State, TurnOf, ask, deliver, if_same,
+    lose, network, own, put, send
 from distributed.Transition.FairExtension use Countable, name, name_inj, same_member
 from distributed.Transition.Temporal use
     ByClass, Enabled, Fragment, Run, StepOrPause, Takes, add_item, items, observe_item, observe_seq
 from native.Decide use ℕ_discrete
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Logic use Empty, inl, inr, ◌⊎◌
+from std.Logic use Empty, inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -357,3 +358,28 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
           → Sequential l
       once p l (inl e) = subst Sequential (sym e) seq_done
       once p l (inr m) = subst Sequential (sym m.4) seq_open
+
+-- ---- What the CAP theorem says of the two ----
+
+mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ v₁ : Value}
+    (two_values : v₀ ≢ v₁) {p q : Node} (two_nodes : p ≢ q) where
+  -- The system that ignores all requests is linearizable, so by Theorem 1 it is not available.
+  pub silent_not_available :
+      ((r : Run (network listed (silent listed v₀)))
+        → Fair listed (silent listed v₀) r.0
+        → Available listed (silent listed v₀) r.0)
+      → ⊥
+  silent_not_available available =
+      cap_theorem_1 listed two_values two_nodes (silent listed v₀) available
+        λ r _. silent_linearizable listed v₀ r
+
+  -- The service that always answers with the initial value is available, so by Corollary 1.1 it is not
+  -- linearizable, not even in the fair runs in which no message is lost.
+  pub eager_not_linearizable :
+      ((r : Run (network listed (eager listed v₀)))
+        → Fair listed (eager listed v₀) r.0
+        → NothingLost listed (eager listed v₀) r.0
+        → LinearizableRun listed (eager listed v₀) (atomic_reg_spec v₀) r.0)
+      → ⊥
+  eager_not_linearizable =
+      cap_corollary_1_1 listed two_values two_nodes (eager listed v₀) (eager_available listed v₀)
