@@ -72,20 +72,18 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
   -- The part on a process and the part on an object can be taken in either order.
   by_of : (p : ℕ) (x : Obj) (W : List (Step Obj Op Resp)) → by p (of same x W) ≡ of same x (by p W)
   by_of p x [] = refl
-  by_of p x (s ∷ W) = go (same (step_obj s) x) refl (ℕ_discrete (step_proc s) p) refl (by_of p x W)
+  by_of p x (s ∷ W) = go (same (step_obj s) x) (ℕ_discrete (step_proc s) p) (by_of p x W)
     where
-      go : (d : Dec (step_obj s ≡ x))
-          → same (step_obj s) x ≡ d
-          → (e : Dec (step_proc s ≡ p)) → ℕ_discrete (step_proc s) p ≡ e
+      go : (d : Dec (step_obj s ≡ x)) (e : Dec (step_proc s ≡ p))
           → by p (of same x W) ≡ of same x (by p W)
           → by p (keep_if d s (of same x W)) ≡ of same x (keep_if e s (by p W))
-      go (yes h) ed (yes k) ee ih =
+      go (yes h) (yes k) ih =
           keep_yes (ℕ_discrete (step_proc s) p) s _ k
           ∙ ap (λ l. s ∷ l) ih
           ∙ sym (keep_yes (same (step_obj s) x) s _ h)
-      go (yes h) ed (no k) ee ih = keep_no (ℕ_discrete (step_proc s) p) s _ k ∙ ih
-      go (no h) ed (yes k) ee ih = ih ∙ sym (keep_no (same (step_obj s) x) s _ h)
-      go (no h) ed (no k) ee ih = ih
+      go (yes h) (no k) ih = keep_no (ℕ_discrete (step_proc s) p) s _ k ∙ ih
+      go (no h) (yes k) ih = ih ∙ sym (keep_no (same (step_obj s) x) s _ h)
+      go (no h) (no k) ih = ih
 
   -- A process still takes its turns: each operation is on one object, and is kept or left out whole.
   turns_of : (x : Obj) {W : List (Step Obj Op Resp)} → Turns W → Turns (of same x W)
@@ -188,15 +186,16 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
   -- ---- The objects interleaved ----
 
   -- Every step is on `x`.
-  abbrev Only : Obj → List (Step Obj Op Resp) → Type ℓ
-  Only x [] = Unit
-  Only x (s ∷ W) = (step_obj s ≡ x) × Only x W
+  abbrev OnlyOn : Obj → List (Step Obj Op Resp) → Type ℓ
+  OnlyOn x [] = Unit
+  OnlyOn x (s ∷ W) = (step_obj s ≡ x) × OnlyOn x W
 
-  only_of : (x : Obj) (W : List (Step Obj Op Resp)) → Only x (of same x W)
+  only_of : (x : Obj) (W : List (Step Obj Op Resp)) → OnlyOn x (of same x W)
   only_of x [] = tt
   only_of x (s ∷ W) = go (same (step_obj s) x) (only_of x W)
     where
-      go : (d : Dec (step_obj s ≡ x)) → Only x (of same x W) → Only x (keep_if d s (of same x W))
+      go :
+          (d : Dec (step_obj s ≡ x)) → OnlyOn x (of same x W) → OnlyOn x (keep_if d s (of same x W))
       go (yes h) ih = (h, ih)
       go (no _) ih = ih
 
@@ -222,11 +221,11 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
     rest : List (Step Obj Op Resp)
     split : W ≡ head ++ rest
     no_event : acts head ≡ []
-    head_only : Only x head
-    rest_only : Only x rest
+    head_only : OnlyOn x head
+    rest_only : OnlyOn x rest
     rest_settled : Settled rest
 
-  led : (x : Obj) (W : List (Step Obj Op Resp)) → Only x W → Led x W
+  led : (x : Obj) (W : List (Step Obj Op Resp)) → OnlyOn x W → Led x W
   led x [] h = record {
     head = [];
     rest = [];
@@ -269,21 +268,21 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
       go (yes _) ih = ap (λ l. s ∷ l) ih
       go (no _) ih = ih
 
-  of_only : (x : Obj) (W : List (Step Obj Op Resp)) → Only x W → of same x W ≡ W
+  of_only : (x : Obj) (W : List (Step Obj Op Resp)) → OnlyOn x W → of same x W ≡ W
   of_only x [] h = refl
   of_only x (s ∷ W) h = keep_yes (same (step_obj s) x) s _ h.0 ∙ ap (λ l. s ∷ l) (of_only x W h.1)
 
-  of_none : (x y : Obj) (W : List (Step Obj Op Resp)) → Only x W → ¬ (x ≡ y) → of same y W ≡ []
+  of_none : (x y : Obj) (W : List (Step Obj Op Resp)) → OnlyOn x W → ¬ (x ≡ y) → of same y W ≡ []
   of_none x y [] h n = refl
   of_none x y (s ∷ W) h n =
       keep_no (same (step_obj s) y) s _ (λ k. n (sym h.0 ∙ k)) ∙ of_none x y W h.1 n
 
-  -- One list of steps for each object `x`. It begins with an event, and its events are those of `H`
-  -- on `x`.
+  -- One list of steps for each object `x`. It is empty or begins with an event, and its events are
+  -- those of `H` on `x`.
   record Parts (H : History Obj Op Resp) : Type ℓ where
     part : Obj → List (Step Obj Op Resp)
     begins : (x : Obj) → Settled (part x)
-    only : (x : Obj) → Only x (part x)
+    only : (x : Obj) → OnlyOn x (part x)
     of_H : (x : Obj) → acts (part x) ≡ on same x H
 
   -- `new` for the object `x`, and `old` for the others.
@@ -327,7 +326,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
             (F.of_H x ∙ keep_yes (same (obj_of e) x) e (on same x H) refl)
 
       l : Led x f.0
-      l = led x f.0 (subst (Only x) f.1 (F.only x)).1
+      l = led x f.0 (subst (OnlyOn x) f.1 (F.only x)).1
 
       next : Obj → List (Step Obj Op Resp)
       next y = put (same x y) l.rest (F.part y)
@@ -344,8 +343,8 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
           b y (yes _) = l.rest_settled
           b y (no _) = F.begins y
 
-          o : (y : Obj) (d : Dec (x ≡ y)) → Only y (put d l.rest (F.part y))
-          o y (yes h) = subst (λ z. Only z l.rest) h l.rest_only
+          o : (y : Obj) (d : Dec (x ≡ y)) → OnlyOn y (put d l.rest (F.part y))
+          o y (yes h) = subst (λ z. OnlyOn z l.rest) h l.rest_only
           o y (no _) = F.only y
 
           a : (y : Obj) (d : Dec (x ≡ y)) → acts (put d l.rest (F.part y)) ≡ on same y H
@@ -369,7 +368,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
           ∙ ap (λ z. act e ∷ z)
               (of_append y l.head w.0
                 ∙ ap (λ z. z ++ of same y w.0)
-                    (of_only y l.head (subst (λ z. Only z l.head) h l.head_only))
+                    (of_only y l.head (subst (λ z. OnlyOn z l.head) h l.head_only))
                 ∙ ap (λ z. l.head ++ z) (w.2 y ∙ ap (λ d. put d l.rest (F.part y)) ed)
                 ∙ sym l.split)
           ∙ sym f.1
@@ -515,8 +514,9 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
       go (yes h) ih = keep_yes (same (obj_of e) x) e _ h ∙ ap (λ l. e ∷ l) ih
       go (no _) ih = ih
 
-  -- If the part of a well-formed history on each object has linearization points, the history has. A
-  -- part may hold steps with a point on another object, so those are left out first.
+  -- If the part of a well-formed history on each object has linearization points, the history has.
+  -- Every step of a part is on its object already, since a point follows its own invocation. Taking the
+  -- steps on `x` once more (`of same x`) gives the proof of it (`only_of`) without that argument.
   pointed_together : {specs : Obj → SeqSpec (ℕ × Op) Resp} (H : History Obj Op Resp)
       → WellFormed H
       → ((x : Obj) → Pointed same specs (on same x H))
