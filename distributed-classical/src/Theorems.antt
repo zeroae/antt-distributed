@@ -89,8 +89,8 @@ lamport_sf1 = StrongFairness.lamport_sf1
 -- sets of transitions, so SF1 is about something. `G` holds the transitions that the added part may
 -- take. The run begins with the given execution itself, with its actions and each of its states, and
 -- the last of them is at position `e` (`Begins`). From there on each of its transitions is in `G` and
--- in some set. The one condition is `Offers`: in each state,
--- each set names one of its transitions that is in `G`, or shows that it has none at all.
+-- in some set. The one condition is `Offers`: in each state, each set names one of its transitions
+-- that is in `G`, or shows that it has none at all.
 pub strong_fair_extension {ℓ κ α β ι} :
     {M : LTS {ℓ, κ}} {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
     (G : M.State → M.Action → M.State → Type β)

@@ -363,9 +363,9 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
 
 -- A set `K` of transitions is a predicate on an old state, an action and a new state. It is enabled
 -- in the state `s` when one of its transitions starts there.
--- Each triple of `K` should be a step of the system. No definition here checks it. A triple that is no
--- step can enable `K`, but no run can take it. So with such a `K` there may be no fair run at all, and
--- then a theorem that assumes fairness is about nothing. Every triple is a step in `ByClass C`, and in
+-- Each triple of `K` should be a transition of the system. No definition here checks it. A triple that
+-- is none can enable `K`, but no run can take it. So with such a `K` there may be no fair run at all, and
+-- then a theorem that assumes fairness is about nothing. Every triple is one in `ByClass C`, and in
 -- `Changing f K` when every triple of `K` is one.
 abbrev pub Enabled {ℓ κ α} : {S : Type ℓ} {A : Type κ} → (S → A → S → Type α) → S → Type (ℓ ⊔ κ ⊔ α)
 Enabled {S = S} {A = A} K s = (a : A) × (t : S) × K s a t

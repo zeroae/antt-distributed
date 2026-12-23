@@ -377,10 +377,11 @@ lpo_gives_strong_fair_extension = FairExtension.lpo_gives_strong_fair_extension
 -- have: every finite execution extends to a fair execution. `C` holds the classes of actions. The run
 -- begins with the given execution itself, with its actions and each of its states, and the last of
 -- them is at position `e` (`Begins`). Each action after that is in a class, there is no pause before
--- the end of the run, and it is a fair execution as Lynch & Tuttle (1989, p. 230) define it. The condition is the second premise after `C`: each class says in each state
--- whether it is enabled. It is proved from the limited principle of omniscience (`LPO`), which the
--- paper does not state either. The classical library has the lemma without the condition, from
--- dependent choice (`choice_gives_lynch_tuttle_extension`).
+-- the end of the run, and it is a fair execution as Lynch & Tuttle (1989, p. 230) define it. The
+-- condition is the second premise after `C`: each class says in each state whether it is enabled. It
+-- is proved from the limited principle of omniscience (`LPO`), which the paper does not state either.
+-- The classical library has the lemma without the condition, from dependent choice
+-- (`choice_gives_lynch_tuttle_extension`).
 pub lpo_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
     → LPO
     → {Class : Type ι} (C : Class → M.Action → Type α) → Countable Class
