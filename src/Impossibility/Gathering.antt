@@ -182,7 +182,7 @@ mod _ (D E : Schema) where
       ∙ ap (λ l. l ++ flat_map g (map (right_fact A B) J)) (flat_map_of_map g (left_fact A B) I)
       ∙ ap (λ l. flat_map (λ x. g (left_fact A B x)) I ++ l) (flat_map_of_map g (right_fact A B) J)
 
-  -- What a node reads has five parts, and a union over it is the union over each of them.
+  -- What a node reads has five parts, and a union over it is the unions over the parts, one after another.
   split_reads :
       {V : Type 0} (g : Fact V Seen → List (Fact V D)) (I m M : Instance V D) (o : Instance V E)
       (sys : Instance V System)
