@@ -216,7 +216,7 @@ mod _ {ℓ} {A : Type ℓ} where
 
 mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
   -- The state is the same at both ends of a stretch of pauses.
-  state_kept : (p q : ℕ) → p ≤ q → PausesBetween r.act p q → r.state p ≡ r.state q
+  pub state_kept : (p q : ℕ) → p ≤ q → PausesBetween r.act p q → r.state p ≡ r.state q
   state_kept =
       kept r.state λ n e. subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) e (r.next n)
 
@@ -290,11 +290,27 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
           before_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
           before_or_not a b = grind
 
-mod _ {ℓ κ α} {M : LTS {ℓ, κ}} where
+      -- When each transition that the old run takes is in `K`, so is each one of the new run.
+      unpaused_only :
+          ((n : ℕ) (a : M.Action) → r.act n ≡ some a → K (r.state n) a (r.state (suc n)))
+          → (n : ℕ) (a : M.Action) → unpaused.act n ≡ some a
+          → K (unpaused.state n) a (unpaused.state (suc n))
+      unpaused_only all n a = go (look (pos look n))
+        where
+          go : (h : Ahead r.act (pos look n))
+              → item_ahead h ≡ some a
+              → K (r.state (pos look n)) a (r.state (after h))
+          go (inl (m, (b, le, here, quiet))) e =
+              subst (λ s. K s a (r.state (suc m))) (sym (state_kept (pos look n) m le quiet))
+                (all m a (here ∙ e))
+          go (inr none_ahead) e = absurd (item_not_pause e refl)
+
+mod _ {ℓ κ α β} {M : LTS {ℓ, κ}} where
   -- Every run gives an unpaused run, with the same start and the same actions in order. The new run
-  -- is weakly fair, and strongly fair, to every set of transitions to which the old one is. It holds
-  -- from any start state. It is proved from the limited principle of omniscience (`LPO`), an
-  -- assumption that the papers do not have: their runs never pause.
+  -- is weakly fair, and strongly fair, to every set of transitions to which the old one is. What
+  -- holds of each transition of the old run holds of each one of the new run. It holds from any start
+  -- state. It is proved from the limited principle of omniscience (`LPO`), an assumption that the
+  -- papers do not have: their runs never pause.
   pub lpo_gives_unpaused_run :
       LPO
       → (r : Fragment M)
@@ -303,7 +319,11 @@ mod _ {ℓ κ α} {M : LTS {ℓ, κ}} where
         × Same r.act u.act
         × ((K : M.State → M.Action → M.State → Type α)
             → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
+        × ((J : M.State → M.Action → M.State → Type β)
+            → ((n : ℕ) (a : M.Action) → r.act n ≡ some a → J (r.state n) a (r.state (suc n)))
+            → (n : ℕ) (a : M.Action) → u.act n ≡ some a
+            → J (u.state n) a (u.state (suc n)))
   lpo_gives_unpaused_run lpo r =
       let look : (p : ℕ) → Ahead r.act p = ahead lpo r.act in
       (unpaused r look, packed_unpaused look, refl, packed_same look,
-        λ K. (unpaused_weak_fair r look K, unpaused_strong_fair r look K))
+        λ K. (unpaused_weak_fair r look K, unpaused_strong_fair r look K), unpaused_only r look)

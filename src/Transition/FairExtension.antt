@@ -7,9 +7,12 @@
 -- none (`Offers`) is not in the paper.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Transition.LTS use Exec, LTS, nil, step
+from distributed.Transition.PrintedFairness use again_or_never, lpo_gives_lynch_tuttle_fair
 from distributed.Transition.Temporal use
-    Enabled, Fragment, Seq, StepOrPause, Takes, WeakFair, items, items_front
-from distributed.Transition.Unpaused use Unpaused
+    ByClass, Enabled, Fragment, LynchTuttleFair, Seq, StepOrPause, StrongFair, Takes, WeakFair,
+    items, items_front
+from distributed.Transition.Unpaused use
+    LPO, Unpaused, lpo_gives_unpaused_run, mark, marked, unmarked
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -484,3 +487,103 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
       let f = fair_from K G listed steps offers t in
       let r = exec_then K (λ s a t. G s a t × ((c : _) × K c s a t)) ex f.0 f.1 f.2 in
       (r.0, r.1, r.2, r.3, λ c. ((r.4 c).0 (f.3 c).0, (r.4 c).1 (f.3 c).1))
+
+  -- ---- Strongly fair ----
+
+  -- When each state says whether `K` is enabled, the two cases of strong fairness can be told apart.
+  -- It is proved from the limited principle of omniscience (`LPO`): `K` is enabled again and again,
+  -- or not enabled from some position on.
+  pub lpo_gives_strong_fair {α} :
+      LPO
+      → (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+      → ((s : M.State) → Enabled K s ⊎ (Enabled K s → ⊥))
+      → StrongIf r K
+      → StrongFair r K
+  lpo_gives_strong_fair lpo r K decide strong n =
+      elim (again_or_never lpo λ m. mark (decide (r.state m))) [
+        | inl often ↦ inl (
+            strong (λ k. let (m, le, (u, on)) = often k in (m, le, marked (decide (r.state m)) on))
+              n)
+        | inr (e, never) ↦
+            inr (e + n, omega, λ k le. unmarked (decide (r.state k)) (never k (omega le)))
+      ]
+
+  -- The fair extension is strongly fair to every set, so weakly fair too. It is proved from the
+  -- limited principle of omniscience (`LPO`). The rest is as in `extends_fairly`.
+  pub lpo_gives_strong_fair_extension {α β ι} :
+      LPO
+      → {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+        (G : M.State → M.Action → M.State → Type β)
+      → Countable Class
+      → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+      → ((c : Class) (s : M.State) → Offers (K c) G s)
+      → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
+        × ((c : Class) → StrongFair r (K c))
+  lpo_gives_strong_fair_extension lpo K G listed steps offers ex =
+      let (r, e, begins, only, fair) = extends_fairly K G listed steps offers ex in
+      (r, e, begins, only, λ c. lpo_gives_strong_fair lpo r (K c) (decide c) (fair c).1)
+    where
+      decide : (c : _) (s : M.State) → Enabled (K c) s ⊎ (Enabled (K c) s → ⊥)
+      decide c s = elim (offers c s) [
+        | inl (a, t, (k, g)) ↦ inl (a, t, k)
+        | inr none_enabled ↦ inr none_enabled
+      ]
+
+  -- ---- Lemma 18 ----
+
+  -- From a fair run to the form that Lynch and Tuttle print. `f` starts in the last state of a
+  -- finite execution, takes only transitions of the sets, and is weakly fair to each. Take out its
+  -- pauses and put the execution in front. It is proved from the limited principle of omniscience
+  -- (`LPO`).
+  pub lpo_gives_lynch_tuttle_after {α ι} :
+      LPO
+      → {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α) {s t : M.State}
+        {xs : List M.Action}
+      → Exec M s xs t
+      → (f : Fragment M) → f.state 0 ≡ t
+      → OnlyFrom f 0 (λ s a t. (c : Class) × K c s a t)
+      → ((c : Class) → WeakFair f (K c))
+      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        × OnlyFrom r e (λ s a t. (c : Class) × K c s a t)
+        × Unpaused r.act
+        × ((c : Class) → LynchTuttleFair r (K c))
+  lpo_gives_lynch_tuttle_after lpo {Class} K ex f start only fair =
+      let J = λ (s : M.State) (a : M.Action) (t : M.State). (c : Class) × K c s a t in
+      let (u, unpaused, start', _, keeps, keeps_only) = lpo_gives_unpaused_run lpo f in
+      let only' = keeps_only J λ n a. only n a omega in
+      let (r, e, begins, added, stays, stays_unpaused) =
+        exec_then K J ex u (start' ∙ start) λ n a le. only' n a in
+      (r, e, begins, added, stays_unpaused unpaused,
+        λ c. lpo_gives_lynch_tuttle_fair lpo r (K c) ((stays c).0 ((keeps (K c)).0 (fair c))))
+
+  -- Lemma 18 of Lynch & Tuttle (1987, p. 33), with a condition that the paper does not have: each
+  -- class says in each state whether it is enabled. "If x is a finite execution of an automaton A,
+  -- then x can be extended to a fair execution xπ₁a₁… of A (in which every πᵢ is a
+  -- locally-controlled action of A)." `C` holds the classes of the locally-controlled actions. The
+  -- run has no pause before its end, and is fair as the 1989 paper defines it. It is proved from the
+  -- limited principle of omniscience (`LPO`).
+  pub lpo_gives_lynch_tuttle_extension {α ι} :
+      LPO
+      → {Class : Type ι} (C : Class → M.Action → Type α) → Countable Class
+      → ((c : Class) (s : M.State)
+          → Enabled (ByClass {M = M} (C c)) s ⊎ (Enabled (ByClass {M = M} (C c)) s → ⊥))
+      → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        × OnlyFrom r e (λ s a t. (c : Class) × C c a)
+        × Unpaused r.act
+        × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))
+  lpo_gives_lynch_tuttle_extension lpo {Class} C listed decide {t} ex =
+      let K = λ (c : Class). ByClass {M = M} (C c) in
+      let (f, start, only, fair) = fair_from K M.Step listed (λ s t a h. h) offers t in
+      let (r, e, begins, added, unpaused, fair') =
+        lpo_gives_lynch_tuttle_after lpo K ex f start (λ n a le on. (only n a le on).1)
+          λ c. (fair c).0 in
+      (r, e, begins, λ n a le on. let (c, k) = added n a le on in (c, k.0), unpaused, fair')
+    where
+      offers : (c : Class) (s : M.State) → Offers (ByClass {M = M} (C c)) M.Step s
+      offers c s = elim (decide c s) [
+        | inl (a, t, (k, h)) ↦ inl (a, t, ((k, h), h))
+        | inr none_enabled ↦ inr none_enabled
+      ]

@@ -1,17 +1,23 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Every run gives an unpaused run that is fair to the same sets, with no assumption.
+from Prim.Native.Nat use suc, ℕ
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Temporal use Fragment, Same, StrongFair, WeakFair
 from distributed.Transition.Unpaused use Unpaused, lpo_gives_unpaused_run
 from distributed_classical.Omniscience use lem_gives_lpo
+from std.Option use some
 from std.Path use ◌≡◌
 
 -- `lpo_gives_unpaused_run` assumes the limited principle of omniscience, which excluded middle gives.
-pub unpaused_run {ℓ κ α} : {M : LTS {ℓ, κ}} (r : Fragment M)
+pub unpaused_run {ℓ κ α β} : {M : LTS {ℓ, κ}} (r : Fragment M)
     → (u : Fragment M) × Unpaused u.act
       × (u.state 0 ≡ r.state 0)
       × Same r.act u.act
       × ((K : M.State → M.Action → M.State → Type α)
           → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
+      × ((J : M.State → M.Action → M.State → Type β)
+          → ((n : ℕ) (a : M.Action) → r.act n ≡ some a → J (r.state n) a (r.state (suc n)))
+          → (n : ℕ) (a : M.Action) → u.act n ≡ some a
+          → J (u.state n) a (u.state (suc n)))
 unpaused_run = lpo_gives_unpaused_run lem_gives_lpo

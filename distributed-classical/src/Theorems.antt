@@ -1,30 +1,41 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- What is proved with excluded middle: each statement, and the name of its proof.
-from distributed.Transition.LTS use LTS
+from Prim.Native.Nat use suc, ℕ
+from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
+from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
+from distributed.Transition.LTS use Exec, LTS
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
 from distributed.Transition.Temporal use
-    Always, Behavior, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo, LiftPred,
-    LynchTuttleFair, Same, StrongFair, WeakFair
+    Always, Behavior, ByClass, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo,
+    LiftPred, LynchTuttleFair, Same, StrongFair, WeakFair
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Comparable
+use distributed_classical.FairExtension
 use distributed_classical.Omniscience
 use distributed_classical.PrintedFairness
 use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
 from std.HLevel use Discrete
+from std.List use List
 from std.Logic use ◌⊎◌
+from std.Option use some
 from std.Path use ◌≡◌
 
 -- Every run gives an unpaused run, which is a run of Lynch & Tuttle (1989), with the same start and
 -- the same actions in order. The new run is weakly fair, and strongly fair, to every set of
--- transitions to which the old one is. It holds from any start state.
-pub unpaused_run {ℓ κ α} : {M : LTS {ℓ, κ}} (r : Fragment M)
+-- transitions to which the old one is. What holds of each transition of the old run holds of each one
+-- of the new run. It holds from any start state.
+pub unpaused_run {ℓ κ α β} : {M : LTS {ℓ, κ}} (r : Fragment M)
     → (u : Fragment M) × Unpaused u.act
       × (u.state 0 ≡ r.state 0)
       × Same r.act u.act
       × ((K : M.State → M.Action → M.State → Type α)
           → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
+      × ((J : M.State → M.Action → M.State → Type β)
+          → ((n : ℕ) (a : M.Action) → r.act n ≡ some a → J (r.state n) a (r.state (suc n)))
+          → (n : ℕ) (a : M.Action) → u.act n ≡ some a
+          → J (u.state n) a (u.state (suc n)))
 unpaused_run = UnpausedRun.unpaused_run
 
 -- Weak fairness implies Lamport's formula 17 (1994, p. 13): transitions of `K` are taken again and
@@ -71,6 +82,51 @@ pub lamport_sf1 {ℓ μ ν ξ} :
     → Always F σ
     → LeadsTo (LiftPred P) (LiftPred Q) σ
 lamport_sf1 = StrongFairness.lamport_sf1
+
+-- Every finite execution extends to a run that is strongly fair to every one of a countable family of
+-- sets of transitions, so SF1 is about something. `G` holds the transitions that the added part may
+-- take. The run begins with the given execution, whose last state is at position `e`, and from there
+-- on each of its transitions is in `G` and in some set. The one condition is `Offers`: in each state,
+-- each set names one of its transitions that is in `G`, or shows that it has none at all.
+pub strong_fair_extension {ℓ κ α β ι} :
+    {M : LTS {ℓ, κ}} {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+    (G : M.State → M.Action → M.State → Type β)
+    → Countable Class
+    → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+    → ((c : Class) (s : M.State) → Offers (K c) G s)
+    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+    → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+      × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
+      × ((c : Class) → StrongFair r (K c))
+strong_fair_extension = FairExtension.strong_fair_extension
+
+-- Lemma 18 of Lynch & Tuttle (1987, MIT/LCS/TR-387, p. 33): every finite execution extends to a fair
+-- execution. `C` holds the classes of actions, a countable family. The run begins with the given
+-- execution, whose last state is at position `e`, each action after that is in a class, there is no
+-- pause before its end, and it is a fair execution as Lynch & Tuttle (1989, p. 230) define it.
+-- Dependent choice (`DependentChoice`) is an assumption of the theorem, not an axiom of the library,
+-- and the paper does not say that it uses it. States, actions and the transitions of each class are
+-- sets, and `∥ … ∥₁` says that such a run exists, without naming one.
+pub choice_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
+    → DependentChoice {ℓ ⊔ κ ⊔ α}
+    → IsSet M.State
+    → IsSet M.Action
+    → {Class : Type ι} (C : Class → M.Action → Type α)
+    → ((c : Class) (s t : M.State) (a : M.Action) → IsSet (ByClass {M = M} (C c) s a t))
+    → Countable Class
+    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+    → ∥ (
+        (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        × OnlyFrom r e (λ s a t. (c : Class) × C c a)
+        × Unpaused r.act
+        × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))) ∥₁
+choice_gives_lynch_tuttle_extension = FairExtension.choice_gives_lynch_tuttle_extension
+
+-- With excluded middle, dependent choice gives fair runs for all systems (`FairRunsExist`). The main
+-- library has the converse: fair runs for all systems give excluded middle (`fair_runs_give_lem`) and
+-- dependent choice (`fair_runs_give_choice`).
+pub choice_gives_fair_runs {ℓ} : DependentChoice {ℓ} → FairRunsExist {ℓ}
+choice_gives_fair_runs = FairExtension.choice_gives_fair_runs
 
 -- The limited principle of omniscience: every sequence of marks has a mark somewhere, or has none.
 -- Give this proof to a theorem of the main library that assumes `LPO`.
