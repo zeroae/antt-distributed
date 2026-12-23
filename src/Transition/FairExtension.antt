@@ -1,0 +1,486 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Fair extensions: a finite execution goes on as a run that is fair to every one of a countable
+-- family of sets of transitions. So a theorem about fair runs is about something.
+-- After Lynch & Tuttle (1987), "Hierarchical Correctness Proofs for Distributed Algorithms",
+-- MIT/LCS/TR-387, Lemma 18. The condition that each set offers a transition or shows that it has
+-- none (`Offers`) is not in the paper.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Transition.LTS use Exec, LTS, nil, step
+from distributed.Transition.Temporal use
+    Enabled, Fragment, Seq, StepOrPause, Takes, WeakFair, items, items_front
+from distributed.Transition.Unpaused use Unpaused
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A countable family: a list of it, which may have gaps, with a place for each member at which the
+-- list has it.
+abbrev pub Countable {ι} : Type ι → Type ι
+Countable Class = (list : ℕ → Option Class) × ((c : Class) → (n : ℕ) × (list n ≡ some c))
+
+-- The transitions of `K` that are also in `G`, the transitions that the added part may take.
+abbrev pub Within {ℓ κ α β} : {S : Type ℓ} {A : Type κ}
+    → (S → A → S → Type α)
+    → (S → A → S → Type β)
+    → S
+    → A
+    → S
+    → Type (α ⊔ β)
+Within K G s a t = K s a t × G s a t
+
+-- What `K` offers in `s`: one of its transitions that is also in `G`, or a proof that it has none
+-- at all, in `G` or not.
+abbrev pub Offers {ℓ κ α β} : {S : Type ℓ} {A : Type κ}
+    → (S → A → S → Type α)
+    → (S → A → S → Type β)
+    → S
+    → Type (ℓ ⊔ κ ⊔ α ⊔ β)
+Offers K G s = Enabled (Within K G) s ⊎ (Enabled K s → ⊥)
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- A transition of `K` is taken again and again if `K` is enabled again and again. Strong fairness
+  -- implies this, and says in addition which of its two cases holds from each position on.
+  abbrev pub StrongIf {α} : Fragment M → (M.State → M.Action → M.State → Type α) → Type (ℓ ⊔ κ ⊔ α)
+  StrongIf r K =
+      ((n : ℕ) → (m : ℕ) × (n ≤ m) × Enabled K (r.state m))
+      → (n : ℕ) → (m : ℕ) × (n ≤ m) × Takes r K m
+
+  -- `r` begins with the finite execution of the actions `xs` from `s` to `t`, whose last state is at
+  -- position `e`.
+  abbrev pub Begins : Fragment M → M.State → List M.Action → M.State → ℕ → Type (ℓ ⊔ κ)
+  Begins r s xs t e = (r.state 0 ≡ s) × (items r.act e ≡ xs) × (r.state e ≡ t)
+
+  -- From position `e` on, each transition of `r` is in `J`.
+  abbrev pub OnlyFrom {α} : Fragment M → ℕ → (M.State → M.Action → M.State → Type α) → Type (κ ⊔ α)
+  OnlyFrom r e J =
+      (n : ℕ) (a : M.Action) → e ≤ n → r.act n ≡ some a → J (r.state n) a (r.state (suc n))
+
+-- ---- Places in a queue ----
+
+-- The number `c` stands at place `p` of the queue.
+abbrev Place : ℕ → ℕ → List ℕ → Type 0
+Place c p [] = ⊥
+Place c zero (x ∷ q) = x ≡ c
+Place c (suc p) (x ∷ q) = Place c p q
+
+joins_end : (c : ℕ) (q : List ℕ) → (p : ℕ) × Place c p (q ++ [ c ])
+joins_end c [] = (0, refl)
+joins_end c (x ∷ q) = let h = joins_end c q in (suc h.0, h.1)
+
+keeps_place : (c p : ℕ) (q : List ℕ) (x : ℕ) → Place c p q → Place c p (q ++ [ x ])
+keeps_place c p [] x h = absurd h
+keeps_place c zero (y ∷ q) x h = h
+keeps_place c (suc p) (y ∷ q) x h = keeps_place c p q x h
+
+-- ---- The schedule ----
+
+-- The sets are numbered, and their numbers stand in a queue. In round `n`, set `n` joins at the end;
+-- then the first set in the queue that offers a transition takes it, and goes to the end. If none
+-- does, the run pauses.
+mod _ {ℓ κ α β} {M : LTS {ℓ, κ}} (K : ℕ → M.State → M.Action → M.State → Type α)
+    (G : M.State → M.Action → M.State → Type β)
+    (steps : (s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+    (offers : (c : ℕ) (s : M.State) → Offers (K c) G s) where
+  -- The set that is served, the queue without it, and its transition.
+  abbrev Served : M.State → Type (ℓ ⊔ κ ⊔ α ⊔ β)
+  Served s = (c : ℕ) × List ℕ × Enabled (Within (K c) G) s
+
+  abbrev first :
+      {s : M.State} (c : ℕ) → List ℕ → Offers (K c) G s → Option (Served s) → Option (Served s)
+  first c q (inl e) later = some (c, q, e)
+  first c q (inr d) none = none
+  first c q (inr d) (some x) = some (x.0, c ∷ x.1, x.2)
+
+  abbrev serve : (s : M.State) → List ℕ → Option (Served s)
+  serve s [] = none
+  serve s (c ∷ q) = first c q (offers c s) (serve s q)
+
+  -- What serving does to a set at place `p`: it is served; or it offers nothing and stays; or it
+  -- moves up by one.
+  abbrev Fate : (c p : ℕ) {s : M.State} → Option (Served s) → Type (ℓ ⊔ κ ⊔ α)
+  Fate c p {s} none = Enabled (K c) s → ⊥
+  Fate c p {s} (some x) =
+      (x.0 ≡ c)
+      ⊎ (((Enabled (K c) s → ⊥) × Place c p x.1) ⊎ ((p' : ℕ) × (suc p' ≡ p) × Place c p' x.1))
+
+  fate : (s : M.State) (c p : ℕ) (q : List ℕ) → Place c p q → Fate c p (serve s q)
+  fate s c p [] h = absurd h
+  fate s c zero (x ∷ q) h = go (offers x s) (serve s q)
+    where
+      go : (o : Offers (K x) G s) (l : Option (Served s)) → Fate c 0 (first x q o l)
+      go (inl e) l = inl h
+      go (inr d) none = subst (λ y. Enabled (K y) s → ⊥) h d
+      go (inr d) (some y) = inr (inl (subst (λ y. Enabled (K y) s → ⊥) h d, h))
+  fate s c (suc p) (x ∷ q) h = go (offers x s) (serve s q) (fate s c p q h)
+    where
+      go : (o : Offers (K x) G s) (l : Option (Served s))
+          → Fate c p l
+          → Fate c (suc p) (first x q o l)
+      go (inl e) l f = inr (inr (p, refl, h))
+      go (inr d) none f = f
+      go (inr d) (some y) (inl e) = inl e
+      go (inr d) (some y) (inr (inl f)) = inr (inl f)
+      go (inr d) (some y) (inr (inr f)) = inr (inr (suc f.0, ap suc f.1, f.2))
+
+  -- ---- The run ----
+
+  abbrev next_state : {s : M.State} → Option (Served s) → M.State
+  next_state {s} none = s
+  next_state (some x) = x.2.1
+
+  abbrev next_queue : {s : M.State} → List ℕ → Option (Served s) → List ℕ
+  next_queue q none = q
+  next_queue q (some x) = x.1 ++ [ x.0 ]
+
+  abbrev label : {s : M.State} → Option (Served s) → Option M.Action
+  label none = none
+  label (some x) = some x.2.0
+
+  -- The state and the queue before round `n`.
+  abbrev at : M.State → ℕ → M.State × List ℕ
+  at s zero = (s, [])
+  at s (suc n) =
+      let x = at s n in
+      let o = serve x.0 (x.1 ++ [ n ]) in (next_state o, next_queue (x.1 ++ [ n ]) o)
+
+  abbrev round : (s : M.State) (n : ℕ) → Option (Served (at s n).0)
+  round s n = serve (at s n).0 ((at s n).1 ++ [ n ])
+
+  abbrev run : M.State → Fragment M
+  run s = record {
+    state = λ n. (at s n).0;
+    act = λ n. label (round s n);
+    next = λ n. go (round s n);
+  }
+    where
+      go : {s : M.State} (o : Option (Served s)) → StepOrPause M s (label o) (next_state o)
+      go none = refl
+      go (some x) = steps _ _ _ x.2.2.1
+
+  -- What round `n` does to a set at place `p`.
+  abbrev Next : (s : M.State) (c p n : ℕ) → Type (ℓ ⊔ κ ⊔ α)
+  Next s c p n =
+      Takes (run s) (K c) n
+      ⊎ (((Enabled (K c) (at s n).0 → ⊥) × Place c p (at s (suc n)).1)
+          ⊎ ((p' : ℕ) × (suc p' ≡ p) × Place c p' (at s (suc n)).1))
+
+  next : (s : M.State) (c p n : ℕ) → Place c p (at s n).1 → Next s c p n
+  next s c p n h =
+      let q = (at s n).1 ++ [ n ] in
+      let h' = keeps_place c p (at s n).1 n h in go (round s n) (fate (at s n).0 c p q h')
+    where
+      go : (o : Option (Served (at s n).0))
+          → Fate c p o
+          → ((a : M.Action) × (label o ≡ some a) × K c (at s n).0 a (next_state o))
+            ⊎ (((Enabled (K c) (at s n).0 → ⊥) × Place c p (next_queue ((at s n).1 ++ [ n ]) o))
+                ⊎ ((p' : ℕ) × (suc p' ≡ p) × Place c p' (next_queue ((at s n).1 ++ [ n ]) o)))
+      go none f = inr (inl (f, keeps_place c p (at s n).1 n h))
+      go (some x) (inl e) = inl (x.2.0, refl, subst (λ y. K y (at s n).0 x.2.0 x.2.1) e x.2.2.0)
+      go (some x) (inr (inl f)) = inr (inl (f.0, keeps_place c p x.1 x.0 f.1))
+      go (some x) (inr (inr f)) = inr (inr (f.0, f.1, keeps_place c f.0 x.1 x.0 f.2))
+
+  -- ---- It is fair to each set ----
+
+  -- A set in the queue is still in it after the round.
+  stays_in : (s : M.State) (c p : ℕ) (q : List ℕ)
+      → Place c p q
+      → (p' : ℕ) × Place c p' (next_queue q (serve s q))
+  stays_in s c p q h = go (serve s q) (fate s c p q h)
+    where
+      go : (o : Option (Served s)) → Fate c p o → (p' : ℕ) × Place c p' (next_queue q o)
+      go none f = (p, h)
+      go (some x) (inl e) =
+          subst (λ y. (p' : ℕ) × Place y p' (x.1 ++ [ x.0 ])) e (joins_end x.0 x.1)
+      go (some x) (inr (inl f)) = (p, keeps_place c p x.1 x.0 f.1)
+      go (some x) (inr (inr f)) = (f.0, keeps_place c f.0 x.1 x.0 f.2)
+
+  -- Set `c` is in the queue after round `c`, and after each later one.
+  waits : (s : M.State) (c d : ℕ) → (p : ℕ) × Place c p (at s (suc (c + d))).1
+  waits s c zero =
+      let j = joins_end c (at s c).1 in
+      subst (λ k. (p : ℕ) × Place c p (at s (suc k)).1) {x = c} {y = c + 0} omega
+        (stays_in (at s c).0 c j.0 ((at s c).1 ++ [ c ]) j.1)
+  waits s c (suc d) =
+      let h = waits s c d in
+      let n = suc (c + d) in
+      subst (λ k. (p : ℕ) × Place c p (at s (suc k)).1) {x = n} {y = c + suc d} omega
+        (stays_in (at s n).0 c h.0 ((at s n).1 ++ [ n ]) (keeps_place c h.0 (at s n).1 n h.1))
+
+  -- Weakly fair: a set at place `p` is served, or is not enabled, within `p + 1` rounds.
+  abbrev Soon : M.State → ℕ → ℕ → Type (ℓ ⊔ κ ⊔ α)
+  Soon s c n = (m : ℕ) × (n ≤ m) × (Takes (run s) (K c) m ⊎ (Enabled (K c) (at s m).0 → ⊥))
+
+  soon : (s : M.State) (c p n : ℕ) → Place c p (at s n).1 → Soon s c n
+  soon s c zero n h = go (next s c 0 n h)
+    where
+      go : Next s c 0 n → Soon s c n
+      go (inl t) = (n, omega, inl t)
+      go (inr (inl f)) = (n, omega, inr f.0)
+      go (inr (inr f)) = absurd (omega f.1)
+  soon s c (suc p) n h = go (next s c (suc p) n h) (soon s c p (suc n))
+    where
+      go : Next s c (suc p) n → (Place c p (at s (suc n)).1 → Soon s c (suc n)) → Soon s c n
+      go (inl t) ih = (n, omega, inl t)
+      go (inr (inl f)) ih = (n, omega, inr f.0)
+      go (inr (inr f)) ih =
+          let e : f.0 ≡ p = omega f.1 in
+          let r = ih (subst (λ k. Place c k (at s (suc n)).1) e f.2) in (r.0, omega r.1, r.2)
+
+  -- Taken again and again: each time the set is enabled, it is served or moves up.
+  abbrev Later : M.State → ℕ → ℕ → Type (κ ⊔ α)
+  Later s c n = (m : ℕ) × (n ≤ m) × Takes (run s) (K c) m
+
+  abbrev MovesUp : M.State → ℕ → ℕ → ℕ → Type 0
+  MovesUp s c p n = (m : ℕ) × (n ≤ m) × ((p' : ℕ) × (suc p' ≡ p) × Place c p' (at s m).1)
+
+  until_enabled : (s : M.State) (c p d n : ℕ)
+      → Place c p (at s n).1
+      → Enabled (K c) (at s (n + d)).0
+      → Later s c n ⊎ MovesUp s c p n
+  until_enabled s c p zero n h en = go (next s c p n h)
+    where
+      go : Next s c p n → Later s c n ⊎ MovesUp s c p n
+      go (inl t) = inl (n, omega, t)
+      go (inr (inl f)) =
+          absurd (f.0 (subst (λ k. Enabled (K c) (at s k).0) {x = n + 0} {y = n} omega en))
+      go (inr (inr f)) = inr (suc n, omega, f)
+  until_enabled s c p (suc d) n h en = go (next s c p n h) λ h'.
+      until_enabled s c p d (suc n) h'
+        (subst (λ k. Enabled (K c) (at s k).0) {x = n + suc d} {y = suc n + d} omega en)
+    where
+      go :
+          Next s c p n
+          → (Place c p (at s (suc n)).1 → Later s c (suc n) ⊎ MovesUp s c p (suc n))
+          → Later s c n ⊎ MovesUp s c p n
+      go (inl t) ih = inl (n, omega, t)
+      go (inr (inl f)) ih = elim (ih f.1) [
+        | inl l ↦ inl (l.0, omega l.1, l.2)
+        | inr u ↦ inr (u.0, omega u.1, u.2)
+      ]
+      go (inr (inr f)) ih = inr (suc n, omega, f)
+
+  served_again : (s : M.State) (c : ℕ)
+      → ((n : ℕ) → (m : ℕ) × (n ≤ m) × Enabled (K c) (at s m).0)
+      → (p n : ℕ) → Place c p (at s n).1
+      → Later s c n
+  served_again s c often p n h = go p n h (reach p n h)
+    where
+      reach : (p n : ℕ) → Place c p (at s n).1 → Later s c n ⊎ MovesUp s c p n
+      reach p n h =
+          let o = often n in
+          until_enabled s c p (o.0 - n) n h
+            (subst (λ k. Enabled (K c) (at s k).0) {x = o.0} {y = n + (o.0 - n)} (omega o.1) o.2)
+
+      go : (p n : ℕ) → Place c p (at s n).1 → Later s c n ⊎ MovesUp s c p n → Later s c n
+      go p n h (inl l) = l
+      go zero n h (inr u) = absurd (omega u.2.1)
+      go (suc p) n h (inr u) =
+          let e : u.2.0 ≡ p = omega u.2.1 in
+          let h' = subst (λ k. Place c k (at s u.0).1) e u.2.2 in
+          let l = go p u.0 h' (reach p u.0 h') in (l.0, omega (l.1, u.1), l.2)
+
+  run_weak : (s : M.State) (c : ℕ) → WeakFair (run s) (K c)
+  run_weak s c n =
+      let w = waits s c n in let r = soon s c w.0 (suc (c + n)) w.1 in (r.0, omega r.1, r.2)
+
+  run_strong : (s : M.State) (c : ℕ) → StrongIf (run s) (K c)
+  run_strong s c often n =
+      let w = waits s c n in
+      let r = served_again s c often w.0 (suc (c + n)) w.1 in (r.0, omega r.1, r.2)
+
+  run_only : (s : M.State) (n : ℕ) (a : M.Action)
+      → (run s).act n ≡ some a
+      → G ((run s).state n) a ((run s).state (suc n))
+        × ((c : ℕ) × K c ((run s).state n) a ((run s).state (suc n)))
+  run_only s n a = go (round s n)
+    where
+      go : (o : Option (Served (at s n).0))
+          → label o ≡ some a
+          → G (at s n).0 a (next_state o) × ((c : ℕ) × K c (at s n).0 a (next_state o))
+      go none e = absurd (cc e)
+      go (some x) e =
+          let e' : x.2.0 ≡ a = cc e in
+          subst (λ b. G (at s n).0 b x.2.1 × ((c : ℕ) × K c (at s n).0 b x.2.1)) e'
+            (x.2.2.1, (x.0, x.2.2.0))
+
+-- ---- From a state ----
+
+-- Fairness to a set is fairness to a set with the same transitions.
+mod _ {ℓ κ α α'} {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (K' : M.State → M.Action → M.State → Type α')
+    (into : (s t : M.State) (a : M.Action) → K s a t → K' s a t)
+    (back : (s t : M.State) (a : M.Action) → K' s a t → K s a t) where
+  weak_same : WeakFair r K' → WeakFair r K
+  weak_same fair n =
+      let f = fair n in
+      (f.0, f.1,
+        elim f.2 [
+          | inl t ↦ inl (t.0, t.1, back _ _ _ t.2)
+          | inr d ↦ inr λ e. d (e.0, e.1, into _ _ _ e.2)
+        ])
+
+  strong_same : StrongIf r K' → StrongIf r K
+  strong_same fair often n =
+      let l = fair (λ n. let o = often n in (o.0, o.1, (o.2.0, o.2.1, into _ _ _ o.2.2))) n in
+      (l.0, l.1, (l.2.0, l.2.1, back _ _ _ l.2.2))
+
+mod _ {ℓ κ α β ι} {M : LTS {ℓ, κ}} {Class : Type ι}
+    (K : Class → M.State → M.Action → M.State → Type α)
+    (G : M.State → M.Action → M.State → Type β) where
+  -- The set that the list names at one place, or the empty set at a gap.
+  abbrev named : Option Class → M.State → M.Action → M.State → Type (ι ⊔ α)
+  named o s a t = (c : Class) × (o ≡ some c) × K c s a t
+
+  pick : {o : Option Class} {c : Class} {s t : M.State} {a : M.Action}
+      → o ≡ some c
+      → named o s a t
+      → K c s a t
+  pick {s} {t} {a} e k = subst (λ d. K d s a t) (same (sym k.1 ∙ e)) k.2
+    where
+      same : {c d : Class} → some c ≡ some d → c ≡ d
+      same e = cc e
+
+  offered : (offers : (c : Class) (s : M.State) → Offers (K c) G s) (o : Option Class) (s : M.State)
+      → Offers (named o) G s
+  offered offers none s = inr λ e. absurd (nothing e.2.1)
+    where
+      nothing : {c : Class} → none ≡ some c → ⊥
+      nothing e = cc e
+  offered offers (some c) s = elim (offers c s) [
+    | inl e ↦ inl (e.0, e.1, ((c, refl, e.2.0), e.2.1))
+    | inr d ↦ inr λ e. d (e.0, e.1, pick refl e.2)
+  ]
+
+  -- The fair extension of a single state. When each set offers one of its transitions that `G`
+  -- allows, or has none, every state starts a run that is weakly fair to every set, that takes again
+  -- and again each set that is enabled again and again, and that takes only transitions of the sets
+  -- that `G` allows.
+  pub fair_from :
+      Countable Class
+      → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+      → ((c : Class) (s : M.State) → Offers (K c) G s)
+      → (s : M.State)
+      → (r : Fragment M) × (r.state 0 ≡ s)
+        × OnlyFrom r 0 (λ s a t. G s a t × ((c : Class) × K c s a t))
+        × ((c : Class) → WeakFair r (K c) × StrongIf r (K c))
+  fair_from listed steps offers s = (r, refl,
+      λ n a le e. let o = run_only {M = M} K' G steps offers' s n a e in (o.0, (o.1.1.0, o.1.1.2)),
+      λ c.
+        let n = listed.1 c in
+        (weak_same {M = M} r (K c) (K' n.0) (λ s t a k. (c, n.1, k)) (λ s t a k. pick n.1 k)
+            (run_weak {M = M} K' G steps offers' s n.0),
+          strong_same {M = M} r (K c) (K' n.0) (λ s t a k. (c, n.1, k)) (λ s t a k. pick n.1 k)
+            (run_strong {M = M} K' G steps offers' s n.0)))
+    where
+      K' : ℕ → M.State → M.Action → M.State → Type (ι ⊔ α)
+      K' n = named (listed.0 n)
+
+      offers' : (n : ℕ) (s : M.State) → Offers (K' n) G s
+      offers' n = offered offers (listed.0 n)
+
+      r : Fragment M
+      r = run {M = M} K' G steps offers' s
+
+-- ---- From a finite execution ----
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- One step in front of a run from any state.
+  front :
+      {s u : M.State} {a : M.Action} (r : Fragment M) → r.state 0 ≡ u → M.Step s a u → Fragment M
+  front {s} {a} r eq h = record { state = states; act = acts; next = nexts }
+    where
+      states : ℕ → M.State
+      states zero = s
+      states (suc n) = r.state n
+
+      acts : Seq M.Action
+      acts zero = some a
+      acts (suc n) = r.act n
+
+      nexts : (n : ℕ) → StepOrPause M (states n) (acts n) (states (suc n))
+      nexts zero = subst (M.Step s a) (sym eq) h
+      nexts (suc n) = r.next n
+
+  mod _ {s u : M.State} {a : M.Action} (r : Fragment M) (eq : r.state 0 ≡ u)
+      (h : M.Step s a u) where
+    front_begins : {t : M.State} {xs : List M.Action} (e : ℕ)
+        → Begins r u xs t e
+        → Begins (front r eq h) s (a ∷ xs) t (suc e)
+    unfolding front
+    front_begins e b = (refl, items_front (front r eq h).act e ∙ ap (λ l. a ∷ l) b.1, b.2)
+
+    front_only {β} : (J : M.State → M.Action → M.State → Type β) (e : ℕ)
+        → OnlyFrom r e J
+        → OnlyFrom (front r eq h) (suc e) J
+    unfolding front
+    front_only J e only zero b le = absurd omega
+    front_only J e only (suc n) b le = only n b (omega le)
+
+    front_weak {α} :
+        (K : M.State → M.Action → M.State → Type α) → WeakFair r K → WeakFair (front r eq h) K
+    unfolding front
+    front_weak K fair n = let f = fair n in (suc f.0, omega f.1, f.2)
+
+    front_strong {α} :
+        (K : M.State → M.Action → M.State → Type α) → StrongIf r K → StrongIf (front r eq h) K
+    unfolding front
+    front_strong K fair often n =
+        let l = fair (λ k. let o = often (suc k) in back k o.0 o.1 o.2) n in
+        (suc l.0, omega l.1, l.2)
+      where
+        back : (k m : ℕ)
+            → suc k ≤ m
+            → Enabled K ((front r eq h).state m)
+            → (m' : ℕ) × (k ≤ m') × Enabled K (r.state m')
+        back k zero le en = absurd omega
+        back k (suc m) le en = (m, omega le, en)
+
+    front_unpaused : Unpaused r.act → Unpaused (front r eq h).act
+    unfolding front
+    front_unpaused c zero e = absurd (cc e)
+    front_unpaused c (suc n) e = c n e
+
+  -- A finite execution in front of a run that starts in its last state. What the run takes, what it
+  -- is fair to, and that it is unpaused, all stay so.
+  pub exec_then {α β ι} :
+      {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+      (J : M.State → M.Action → M.State → Type β) {s t : M.State} {xs : List M.Action}
+      → Exec M s xs t
+      → (r : Fragment M) → r.state 0 ≡ t
+      → OnlyFrom r 0 J
+      → (r' : Fragment M) × (e : ℕ) × Begins r' s xs t e
+        × OnlyFrom r' e J
+        × ((c : Class)
+            → (WeakFair r (K c) → WeakFair r' (K c)) × (StrongIf r (K c) → StrongIf r' (K c)))
+        × (Unpaused r.act → Unpaused r'.act)
+  exec_then K J nil r eq only = (r, 0, (eq, refl, eq), only, λ c. (λ f. f, λ f. f), λ c. c)
+  exec_then K J (step h rest) r eq only =
+      let ih = exec_then K J rest r eq only in
+      let st = ih.2.0 in
+      (front ih.0 st h, suc ih.1, front_begins ih.0 st h ih.1 ih.2,
+        front_only ih.0 st h J ih.1 ih.3,
+        λ c. (λ f. front_weak ih.0 st h (K c) ((ih.4 c).0 f),
+          λ f. front_strong ih.0 st h (K c) ((ih.4 c).1 f)),
+        λ c. front_unpaused ih.0 st h (ih.5 c))
+
+  -- The fair extension of a finite execution. The run begins with it, and from its last state on
+  -- takes only transitions of the sets that `G` allows. It is weakly fair to every set, and takes
+  -- again and again each set that is enabled again and again. Assumed is only that each set, in each
+  -- state, offers a transition that `G` allows or shows that it has none. The papers do not state
+  -- this condition.
+  pub extends_fairly {α β ι} :
+      {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+      (G : M.State → M.Action → M.State → Type β)
+      → Countable Class
+      → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+      → ((c : Class) (s : M.State) → Offers (K c) G s)
+      → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
+        × ((c : Class) → WeakFair r (K c) × StrongIf r (K c))
+  extends_fairly K G listed steps offers {t} ex =
+      let f = fair_from K G listed steps offers t in
+      let r = exec_then K (λ s a t. G s a t × ((c : _) × K c s a t)) ex f.0 f.1 f.2 in
+      (r.0, r.1, r.2, r.3, λ c. ((r.4 c).0 (f.3 c).0, (r.4 c).1 (f.3 c).1))

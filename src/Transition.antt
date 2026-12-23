@@ -1,10 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Operational semantics: labeled transition systems, simulations, I/O automata, temporal logic,
--- runs and their fairness, and rules for progress.
+-- runs and their fairness, rules for progress, and fair extensions.
 pub mod LTS
 pub mod Simulation
 pub mod IOA
 pub mod Temporal
 pub mod Progress
 pub mod Unpaused
+pub mod FairExtension

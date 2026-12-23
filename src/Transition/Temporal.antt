@@ -181,7 +181,7 @@ mod _ {ℓ} {A : Type ℓ} where
       λ l. let m = k.1 l in let n = h.1 m.0 in (n.0, n.1 ∙ m.1))
 
   -- The items of a sequence, with its first position taken off the front.
-  items_front :
+  pub items_front :
       (α : Seq A) (n : ℕ) → items α (suc n) ≡ add_item [] (α 0) ++ items (λ k. α (suc k)) n
   items_front α zero = sym (append-nil (add_item [] (α 0)))
   items_front α (suc n) =
