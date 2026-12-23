@@ -17,7 +17,7 @@ from distributed.Transition.Temporal use Run, StepOrPause
 from native.Decide use dec_lt, ℕ_discrete
 from std.HLevel use Σ_prop_path
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from std.WellFounded use Acc, intro
@@ -82,6 +82,22 @@ mod _ (R : Numbered) where
   count_le p i (suc j) h = elim (ℕ_discrete i (suc j)) [
     | yes e ↦ omega (ap (count p) e)
     | no n ↦ omega (count_le p i j (omega (h, n)))
+  ]
+
+  -- The equations of `count`: it starts at 0, and only an event of `p` adds one.
+  pub count_zero : (p : ℕ) → count p 0 ≡ 0
+  unfolding count
+  count_zero p = refl
+
+  pub count_own : (p i : ℕ) → R.at_process i ≡ some p → count p (suc i) ≡ suc (count p i)
+  unfolding count
+  count_own p i e = omega (is_at_yes p (R.at_process i) e)
+
+  pub count_other : (p i : ℕ) → R.at_process i ≢ some p → count p (suc i) ≡ count p i
+  unfolding count
+  count_other p i ne = elim (is_at_cases p (R.at_process i)) [
+    | inl z ↦ omega z
+    | inr s ↦ absurd (ne s.0)
   ]
 
   -- From an event of `p` to a later position the count grows.
@@ -156,6 +172,16 @@ mod _ (R : Numbered) where
   -- An event that receives from the position of `b` has `b` as its sender.
   pub run_sender : (a b : EventAt) → R.from_position a.0 ≡ some b.0 → from_run.sender a ≡ some b
   run_sender a b h = sender_at_some a.0 (R.from_position a.0) refl b h
+
+  sender_at_none :
+      (i : ℕ) (o : Option ℕ) (e : R.from_position i ≡ o) → o ≡ none → sender_at i o e ≡ none
+  unfolding sender_at
+  sender_at_none i none e h = refl
+  sender_at_none i (some s) e h = absurd (cc h)
+
+  -- An event that receives nothing has no sender.
+  pub run_no_sender : (a : EventAt) → R.from_position a.0 ≡ none → from_run.sender a ≡ none
+  run_no_sender a h = sender_at_none a.0 (R.from_position a.0) refl h
 
   sender_earlier : (i : ℕ) (o : Option ℕ) (e : R.from_position i ≡ o) (d : EventAt)
       → sender_at i o e ≡ some d
@@ -250,7 +276,8 @@ mod _ {ℓ} {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M))
   -- The send that a delivery belongs to. The action `deliver m` does not name it, and `m` may have
   -- been sent more than once. The step of the run does: it comes with a place in the pool at which
   -- `m` stands (`as_deliver`), and the send is the one that put `m` at that place. So two deliveries
-  -- of equal messages may belong to the same send or to different ones, as the run has it.
+  -- of equal messages may belong to the same send or to different ones, as the run has it. Which send
+  -- it is, is only this definition: `delivery_sender` states that it is an earlier send of `m`.
   pub origin : (i : ℕ) (o : Option (ChannelAct M))
       → StepOrPause (async_channel M) (r.0.state i) o (r.0.state (suc i))
       → Option ((m : M) × Sent i m)
@@ -296,6 +323,24 @@ mod _ {ℓ} {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M))
       let xm : x ≡ m = cc e in
       let w = sent i x (delivered st) in ((w.0, w.1, w.2 ∙ ap (λ y. some (send y)) xm), refl)
   origin_deliver i m (some (drop x)) st e = absurd (cc e)
+
+  origin_send :
+      (i : ℕ) (m : M) (o : Option (ChannelAct M))
+      (st : StepOrPause (async_channel M) (r.0.state i) o (r.0.state (suc i)))
+      → o ≡ some (send m)
+      → position_of (origin i o st) ≡ none
+  unfolding origin position_of
+  origin_send i m none st e = refl
+  origin_send i m (some (send x)) st e = refl
+  origin_send i m (some (deliver x)) st e = absurd (cc e)
+  origin_send i m (some (drop x)) st e = refl
+
+  -- A send receives nothing, so it has no sender.
+  pub send_no_sender : (a : channel_computation.Event) (m : M)
+      → r.0.act a.0 ≡ some (send m)
+      → channel_computation.sender a ≡ none
+  send_no_sender a m e =
+      run_no_sender channel_numbered a (origin_send a.0 m (r.0.act a.0) (r.0.next a.0) e)
 
   -- Every delivery of `m` has a sender, and it is an earlier send of `m`.
   pub delivery_sender : (b : channel_computation.Event) (m : M)
