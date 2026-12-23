@@ -228,7 +228,7 @@ Every theorem here is checked. What is listed is the distance that remains betwe
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The read/write register takes a set of values and an initial one, and the CAP theorem about it takes the place of the lemma on two histories. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The conditions that were assumed of vector clocks give way to clocks that are computed, with Mattern's Theorems 10 and 11 proved for them. The composition of two automata gives way to that of a countable family, and the pasting of executions to the paper's theorem on traces, Proposition 7. The facts on monotone predicates move out of `Impossibility.Calm`, which now has the CALM theorem, with conditions that the paper lacks. The tables list every name that changed. "Changed" means that the name is the same and something else is not: what it states, what it takes, what it computes, or whether a module of yours can unfold it.
+Version 0.3.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The read/write register takes a set of values and an initial one, and the CAP theorem about it takes the place of the lemma on two histories. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The conditions that were assumed of vector clocks give way to clocks that are computed, with Mattern's Theorems 10 and 11 proved for them. The composition of two automata gives way to that of a countable family, and the pasting of executions to the paper's theorem on traces, Proposition 7. The facts on monotone predicates move out of `Impossibility.Calm`, which now has the CALM theorem, with conditions that the paper lacks. The tables list every name that changed. "Changed" means that the name is the same and something else is not: what it states, what it takes, what it computes, or whether a module of yours can unfold it.
 
 ### `Transition.IOA`
 
@@ -313,7 +313,7 @@ mod _ (tr : List Act) (s t : (i : Bool) → (pair i).State)
 
 If you know only the external actions, use `external_traces_paste`, or `finite_external_traces_paste` for a list. No interleaving is asked of you.
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `compose` | Changed | Give the list of the family, the family and the proof that it is compatible, as above. A state is a function of the component, not a pair: `p.0` becomes `s true` and `p.1` becomes `s false`, and the pair `(x, y)` becomes `elim [ true ↦ x \| false ↦ y ]`. A proof of `Init` changes in the same way. A step `h` still has the proof that some component has the action as `h.0`; the moves of the components are `h.1 true` and `h.1 false`, in place of `h.1` and `h.2`. |
 | `Compatible` | Changed | Give the list of the family and the family. Its fields are now `outputs_apart`, `internal_private` and `finitely_many`. |
@@ -327,7 +327,7 @@ If you know only the external actions, use `external_traces_paste`, or `finite_e
 
 ### `Transition.Temporal`
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `StutterRun` | `Run` | A run holds its states, so it takes no sequence `σ`. For `s : StutterRun M σ`, give the pair of a `Fragment M` and `s.init`. In the fragment, `state` is `σ`, and `act n` and `next n` come from `s.step n`. For `inl e`, a pause, they are `none` and `sym e`: the equation now goes from the old state to the new one. For `inr (a, h)` they are `some a` and `h`. |
 | `StutterRun.init` | Removed | Write `r.1` for a run `r`. |
@@ -342,7 +342,7 @@ If you know only the external actions, use `external_traces_paste`, or `finite_e
 
 `vc_lt` keeps its name and changes its meaning. It was `u ≤ v` with a strictly smaller entry, and it is now the paper's order, `u ≤ v` and `u ≢ v`. The theorems below are about a `Computation` `C` (`Time.Computation`). They take proofs that no event is before itself and that each has a finite causal past, the increments `d` with a proof that they are above zero, and clocks `V` with a proof that they follow the rule (`AdvanceRule C d V`).
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `vc_lt` | Changed | To prove it from a strictly smaller entry, as before, use `vc_lt_of_entry`. To read that entry out of it, use `clock_lt_entry`: for the clocks of two events it is the entry of the later event's process. For any two vectors nothing names the entry. |
 | `vc_lt_irrefl`, `vc_lt_trans`, `vc_tick_lt`, `vc_receive_dom_local`, `vc_receive_dom_msg` | Changed | Call them as before. They are about the new `vc_lt`. Where you read the strictly smaller entry out of the last three, it is the entry of the process that ticks: use `vc_tick_at`, with `vc_join_left` or `vc_join_right` for a receipt. |
@@ -354,7 +354,7 @@ If you know only the external actions, use `external_traces_paste`, or `finite_e
 
 ### `Time.BoundedClock`
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `certified_width_bound` | Changed | Delete the last two arguments, the proofs of `t_sub ≤ t_obs` and `radius cal₁ a₁ ≤ display cal₁ a₁`. The conclusion is the same. The entry in `Theorems` changed in the same way. |
 | `certified_width_bound_attained` | Changed | The component `radius … ≤ display …` is gone, so the two equations each move up one place: `.3` is now `.2`, and `.4` is now `.3`. |
@@ -372,7 +372,7 @@ If you know only the external actions, use `external_traces_paste`, or `finite_e
 
 A history is finite now, so a family of infinitely many operations has no counterpart as one history. Write its events as a sequence, and use `RunLinearizable`.
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `OpEvent` | Removed | Write two events, `inv` and `res`. An operation of the sequential history is a `Call`, which has `proc`, `obj`, `op` and `resp`, and no times. |
 | `RealTimeBefore` | `Before` | It is about two operations of a history, each named by its process and its number in that process, counted from 0. Give a place in the list by which the first has returned and the second was not yet invoked, and a proof that the second has a response. |
@@ -403,7 +403,7 @@ The register of `Impossibility.Cap` held natural numbers and started at 0. It no
 
 A numeral takes its type from its place. Where AnTT reports that the numeral in `reg_write 1` or `read_val 1` "takes its meaning from the type expected here", name the type, as in `Sequential {Op = RegOp ℕ} {Resp = RegResp ℕ}`.
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `RegOp`, `RegResp` | Changed | Give the set of values: `RegOp ℕ` and `RegResp ℕ`. The constructors `reg_read`, `reg_write`, `read_val` and `write_ok` are written as before. |
 | `RegStep` | Changed | Write it as before. The set of values is an implicit argument, which AnTT reads off the states. |
@@ -444,7 +444,7 @@ object_semilattice = record {
 
 `p` is the process that makes the update. If your `Op` names the replica, use `p` in its place: when the caller names it, two replicas can raise the same entry of a counter, and a merge loses one of the two updates (`examples/src/GCounter.antt`). If you have no `JoinSemilattice`, give an order of your own: it needs no least state, and `antisym` asks only that all reads agree.
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `CvRdtSpec` | `Object`, `MonotonicSemilattice` | Port it as above. |
 | `CvRdtSpec.apply` | `Object.update` | It is also given the process that makes the update, before the arguments. |
@@ -467,7 +467,7 @@ Four names moved from one module to another. Their names and statements are the 
 
 ### `Theorems`
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `stutter_run_invariant` | `run_invariant` | See `Transition.Temporal`. |
 | `wf_refutes_forever` | `weak_fair_refutes_forever` | See `Transition.Temporal`. |
@@ -481,7 +481,7 @@ Four names moved from one module to another. Their names and statements are the 
 
 These are in the repository, not in the npm package.
 
-| 0.2 | Next | What to do |
+| 0.2 | 0.3 | What to do |
 |---|---|---|
 | `concrete_window_width` | Changed | Delete the third argument, the proof of `t_sub ≤ t_obs`. |
 | `write_then_read_one_is_linearizable`, `write_then_read_one_is_sc`, `read_only_zero_is_linearizable`, `stale_read_after_write_is_not_linearizable` | Changed | They are about histories that the example itself writes as lists: `write_one ++ read_of 1`, `read_of 0` and `write_one ++ read_of 0`. |

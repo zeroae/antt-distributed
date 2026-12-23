@@ -17,7 +17,7 @@ An npm package publishing one or more AnTT libraries declares:
 ```json
 {
   "name": "@zeroae/antt-distributed",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "peerDependencies": {
     "@zeroae/antt": ">=0.0.261222"
   },
