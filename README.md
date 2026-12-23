@@ -1,6 +1,6 @@
 # `antt-distributed`
 
-Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, and network calculus. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
+Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, strong eventual consistency of replicated data types, join-semilattices, PCMs, and network calculus. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
 
 Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/reals-classical`, `antt/lib/solver` in `anthropics/rattle`): one project file for each library (`antt-project.json` for `distributed`, [`distributed-classical/antt-project.json`](distributed-classical/antt-project.json) for `distributed_classical`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
 
@@ -163,7 +163,7 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 - `Time.BoundedClock` — Closed physical intervals (`Interval`), the order of instants in two disjoint intervals, which is the clock step of TrueTime's external consistency (`truetime_order_sound`), drift-bounded local calibrations (`Calibration`, `radius`, `lower`, `upper`, `ValidSample`, `sample_sound`), two-sample commit certification (`certify_commit`, `certify_window`, `certified_interval`), and the **commit-interval width bound** `upper₂ - lower₁ ≤ (t_obs - t_sub) + 2 r₁ + 2 r₂` (`certified_width_bound`). The bound is tight: an example meets it with equality (`certified_width_bound_attained`). After Marzullo & Owicki (1983), Corbett et al. (Spanner TrueTime, OSDI 2012), and Kaynar et al. (Timed I/O Automata).
 - `Time.Lease` — Leases that are never empty (`Lease`, with `start < expiry`) and guards that check both ends of a lease against a bounded clock (`LeaseGuard`). A guard that passes on a valid sample means that the lease is valid at that instant (`lease_guard_sound`, `LeaseValidAt`). **Lease mutual exclusion** (`lease_mutual_exclusion`): when the intervals of two leases do not overlap, both guards cannot pass on samples valid at one instant. Also a model of TTL with delayed deletion (`TtlStep`, `ttl_safe_before_expiry`, `ttl_ambiguous_after_expiry`, `bounded_idempotency_protected`). After Gray & Cheriton (1989).
 
-### Layer 4 — `Consistency`: Histories, Linearizability & Axiomatic Isolation
+### Layer 4 — `Consistency`: Histories, Linearizability, Axiomatic Isolation & Replicas
 
 - `Consistency.History` — Sequential specifications of objects (`SeqSpec`) and their executions (`SeqExec`), which are prefix-closed (`seq_exec_prefix`). After Herlihy & Wing (1990).
 - `Consistency.Linearizability` — Histories and two consistency conditions on them, as Herlihy and Wing define them. A history (`History`) is a finite list of invocations and responses (`Event`), each by one process on one object. An invocation that no matching response follows is pending. The parts of a history on one process (`at`) and on one object (`on`) are histories too, and a history is well formed (`WellFormed`) when its part on each process is sequential (`Sequential`), so a process with a pending invocation invokes nothing after it. An operation is an invocation with its response, and is named by its process and its number in that process. One comes before another (`Before`) when its response precedes the other's invocation. A history is sequentially consistent (`SeqConsistent`) when responses can be added at its end so that the result is well formed and, without the invocations that are still pending (`complete`), equivalent to a legal sequential history: one where the operations on each object are an execution of its specification (`Legal`). So each pending invocation may be answered or left out. That is condition L1 of the paper. For sequential consistency the rule on pending invocations is ours, since the paper is silent on it. A history is linearizable (`Linearizable`) when the sequential history also keeps the order of the operations, which is condition L2, in the form corrected in 2021: as printed in 1990, it lets a read return a value whose write was not yet invoked. Every linearizable history is sequentially consistent (`linearizable_implies_sc`). With nothing pending, both conditions are the paper's sentences on the history itself, with no added responses: it is equivalent to a legal sequential history (`sc_with_nothing_pending`), which for linearizability also keeps its order (`linearizable_with_nothing_pending`). A linearizable run (`RunLinearizable`) is a finite or infinite sequence of events and pauses in which each finite beginning, with the pauses left out, is a linearizable history. The sequence can be what any system's run shows of its actions (`observe_seq` of `Transition.Temporal`). In the paper a specification is a prefix-closed set of sequential histories, and for each such set that holds the empty history there is a `SeqSpec` whose executions are exactly its members with nothing pending (`prefix_closed_histories_are_spec`; for sets of lists of operations, `prefix_closed_set_is_spec`). A set may also hold histories that end in a pending invocation. No definition here reads them, and linearizability in the paper does not depend on them, since the sequential history of a linearizable one has nothing pending. A specification is given the process and the operation, and `any_process` turns one that ignores the process into one of these. The definitions ask that object names can be compared, which the paper does not: see [What the theorems say, and what they do not](#what-the-theorems-say-and-what-they-do-not). After Herlihy & Wing (1990) and Sela, Herlihy & Petrank (2021).
@@ -173,10 +173,11 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
   `StrictSerializable ⇒ Serializable ⇒ SnapshotIsolation ⇒ Causal` (`strict_ser_implies_ser`, `ser_implies_si`, `si_implies_causal`), and from `Causal` each of `ReadYourWrites`, `MonotonicReads` and `VisWithinAr`, which says that visibility lies within arbitration (`causal_implies_ryw`, `causal_implies_mr`, `causal_implies_vis_within_ar`).
   After Burckhardt (2014) and Cerone, Bernardi & Gotsman (CONCUR 2015).
 - `Consistency.Store` — Versioned key-value histories (`StoreHistory`) and what a read may return: `StrongRead`, `StaleRead` (any version up to the return, with no bound on the staleness), `SnapshotPairRead`, `BatchPairRead`, `LaggingRead`. Inclusions (`strong_implies_stale`, `snapshot_implies_batch`, `stale_implies_lagging`), freshness (`strong_read_observes_committed`), and separation witnesses (`batch_read_fractured_witness`, `lagging_absence_does_not_exclude`).
+- `Consistency.Replicas` — Strong eventual consistency of the replicas of a state-based object. An object (`Object`) has states, a start state, reads with their answers, updates and a merge. An update is given the process that makes it, which the paper's is not, and an object may ignore it. Two states are equivalent (`Equivalent`) when every read gives the same answer on both. The monotonic semilattice property (`MonotonicSemilattice`) asks for an order in which a merge is the least upper bound and no update goes down. It asks for no least state, and two states that are each at most the other need only be equivalent. One transition system (`replica_lts`) has a replica at each process and every state that was sent. A process reads, updates, sends its state, merges a state that was sent, crashes, or recovers with its memory intact. A sent state may arrive many times, in any order, or never. Beside each state stands its causal history, the updates that it rests on, and no step depends on it. An update is one event, named by its process and its number there (`Update`), and is delivered at a replica when it is in the causal history there (`Delivered`). **Theorem 1** of the paper (`delivery_gives_strong_eventual_consistency`): every run with eventual delivery (`EventualDelivery`), finite or infinite, of an object with the monotonic semilattice property is strongly eventually consistent (`StrongEventualConsistency`). Termination is proved, not assumed. A replica is correct (`Correct`) when it is not crashed for ever, where the paper prints "non-crashed". Strong convergence holds of every run, for crashed replicas too (`strong_convergence`): replicas with the same updates give the same answer to every read. A replica that has all the updates that another one had, at any two moments, has a state at least as large (`more_updates_more_state`). After Shapiro, Preguiça, Baquero & Zawirski (SSS 2011).
 
 ### Layer 5 — `Algebra`: Semilattices, Ownership, Deduplication & Rate
 
-- `Algebra.Semilattice` — Bounded join-semilattices (`JoinSemilattice`), the induced partial order (`le`), and the join of a list (`fold_join`), which is the least upper bound of its elements (`fold_join_mem`, `fold_join_lub`). Two lists with the same elements, in any order and with any duplication, have the same join (`fold_join_same_elements`): a fact about folds that the convergence argument for state-based CRDTs uses. Replicas of a state-based CRDT (`cvrdt_lts`), whose state never moves down the order (`cvrdt_monotone`). After Shapiro, Preguiça, Baquero & Zawirski (SSS 2011).
+- `Algebra.Semilattice` — Bounded join-semilattices (`JoinSemilattice`), the induced partial order (`le`), and the join of a list (`fold_join`), which is the least upper bound of its elements (`fold_join_mem`, `fold_join_lub`). Two lists with the same elements, in any order and with any duplication, have the same join (`fold_join_same_elements`): a fact about folds. Replicas and their convergence are in `Consistency.Replicas`, whose order asks for less than a `JoinSemilattice` does.
 - `Algebra.PCM` — Partial commutative monoids (`PCM`), compatibility (`Compat`), frame-preserving updates (`FramePreserving`), exclusive ownership (`excl_pcm`, `excl_no_double_ownership`, `excl_update_fpu`), and escrow / bounded-counter conservation laws (`EscrowState`, `Conserved`, `escrow_local_spend_conserved`, `escrow_settle_conserved`). After Calcagno, O'Hearn & Yang (LICS 2007), O'Neil (1986), and Balegas et al. (EuroSys 2015).
 - `Algebra.Idempotency` — Idempotent operations (`IsIdempotent`, `idempotent_iterate`) and a deduplication wrapper in the style of Verdi (`dedup_lts`, `dedup_seen_monotone`, `dedup_replay_noop`). **At-Most-Once Execution Theorem** (`dedup_at_most_once`): in any execution each request identifier takes effect at most once. `count_effects` counts the effects, and a user module can unfold it to compute the count of a concrete execution. After Wilcox et al. (Verdi, PLDI 2015).
 - `Algebra.NetworkCalculus` — Discrete deterministic network calculus: cumulative flows (`Flow`), arrival curves (`HasArrivalCurve`), min-plus service curves (`HasServiceCurve`), **Backlog Bound Theorem** (`backlog_bound`), and the **Rate-Latency Token-Bucket Backlog Formula** `A(t) - D(t) ≤ b + r * T` (`rate_latency_backlog`). A discrete token bucket (`bucket_step`) spends a cost that the refilled tokens cover (`bucket_step_covered`) and refuses one that they do not (`bucket_step_refused`); every step preserves its invariant (`BucketInv`, `bucket_step_preserves`). After Le Boudec & Thiran (2001).
@@ -195,17 +196,18 @@ Every theorem here is checked. What is listed is the distance that remains betwe
 - **Vector clocks** ([#4](https://github.com/zeroae/antt-distributed/issues/4)). `VectorClockRules` is assumed of a clock assignment, and its rule `vc_past_complete` carries the direction from clocks to happens-before. The library does not show that clocks built with `vc_tick` and `vc_join` along an execution satisfy the rules.
 - **Pasting of automata** ([#5](https://github.com/zeroae/antt-distributed/issues/5)). `compose_exec_pasting` is about one full action sequence of the composition, internal actions included and already interleaved. Lynch and Tuttle's theorem is about external traces. Nothing here hides internal actions (`is_external` is unused), and no proof uses the fields of `Compatible`.
 - **Locality** ([#7](https://github.com/zeroae/antt-distributed/issues/7)). The library has no locality theorem. Herlihy and Wing's Theorem 1 says that a history is linearizable exactly when, for each object, its part on that object is. The definitions here are the ones it needs, but it is not stated or proved.
-- **Convergence and monotonicity** ([#8](https://github.com/zeroae/antt-distributed/issues/8)). `fold_join_same_elements` and `monotone_pred_holds_of_larger_fold` are facts about folds of lists. They are not stated about executions of `cvrdt_lts`, and there is no model of a distributed program or of coordination.
+- **CALM** ([#43](https://github.com/zeroae/antt-distributed/issues/43)). The library has no CALM theorem. `monotone_pred_holds_of_larger_fold` is a fact about folds of lists, and there is no model of a query, of a distributed program or of coordination.
 
-Three facts stand, and no issue changes them:
+Four facts stand, and no issue changes them:
 
 - **Object names.** `SeqConsistent` and `Linearizable` take a comparison of the object names, `same : Discrete Obj`. The paper has no such condition. Here a history is a list, and without the comparison neither its events on one object nor the response that matches an invocation can be picked out. For names that are numbers it is `ℕ_discrete`, from `native.Decide`. Excluded middle gives it for the names of any set (`lem_compares`), so for names that cannot be compared use [the classical library](#the-classical-library): its module `LinearizationPoints` defines a linearizable history for any set of names and proves Claim 1 for it. It has no other theorem on histories. For one, give `lem_compares` as the comparison to the theorem of `distributed`.
+- **Process names.** The system of replicas takes a comparison of the process names, `same : Discrete Proc`. A step changes the replica at one process and keeps the others, so the state after it depends on whether a process is the one that acted. The paper has a finite set of processes {p₀, …, pₙ₋₁}, whose names can always be compared. Here the set need not be finite. For names that are numbers the comparison is `ℕ_discrete`, from `native.Decide`.
 - **Axiomatic models.** An `AbstractExec` has relations and no operations or return values, so each model is a constraint on the relations, not on what a client observes.
 - **Negative controls.** Each shows that the checker refuses one wrong proof of a false claim, not that the claim has no proof. The header of a control names the library theorem that refutes its claim, or says that there is none.
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
 
 ### `Transition.Temporal`
 
@@ -264,6 +266,48 @@ A history is finite now, so a family of infinitely many operations has no counte
 | `linearizable_read_only_returns_zero` | Removed | Use `linearizable_read_returns_initial_or_written`: nothing is written, so the value is 0. |
 | `linearizable_write_then_read_returns_one` | Removed | Use `read_after_write`, which is for any value and any two processes. |
 
+### Replicated data types
+
+The model of one replica in `Algebra.Semilattice` is replaced by the module `Consistency.Replicas`. The semilattices and the facts on joins of lists stay. To port `spec : CvRdtSpec L Op`, write its two fields as definitions of your own, `apply : L.A → Op → L.A` and `inflationary : (s : L.A) (op : Op) → le {L = L} s (apply s op)`. Then choose what can be read from a state, `read : L.A → Read → Answer`, and write the object and its proof:
+
+```antt
+abbrev pub object : Object Proc
+object = record {
+  State = L.A;
+  Args = Op;
+  Read = Read;
+  Answer = Answer;
+  start = L.bot;
+  read = read;
+  update = λ s p op. apply s op;
+  merge = L.join;
+}
+
+pub object_semilattice : MonotonicSemilattice object
+object_semilattice = record {
+  le = le {L = L};
+  refl_le = le_refl {L = L};
+  trans_le = le_trans {L = L};
+  antisym = λ h k x. ap (λ s. read s x) (le_antisymm {L = L} h k);
+  merge_left = le_join_left {L = L};
+  merge_right = le_join_right {L = L};
+  merge_least = join_lub {L = L};
+  update_grows = λ s p op. inflationary s op;
+}
+```
+
+`p` is the process that makes the update. If your `Op` names the replica, use `p` in its place: when the caller names it, two replicas can raise the same entry of a counter, and a merge loses one of the two updates (`examples/src/GCounter.antt`). If you have no `JoinSemilattice`, give an order of your own: it needs no least state, and `antisym` asks only that all reads agree.
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `CvRdtSpec` | `Object`, `MonotonicSemilattice` | Port it as above. |
+| `CvRdtSpec.apply` | `Object.update` | It is also given the process that makes the update, before the arguments. |
+| `CvRdtSpec.inflationary` | `MonotonicSemilattice.update_grows` | It is also given the process, before the arguments. |
+| `CvRdtAct` (`local_op`, `merge_remote`) | `ReplicaAct` | `update p op` for `local_op op`, and `merge p m` for `merge_remote`. Both name the process `p`, and `m` is a state with its causal history. The other actions are `read`, `send`, `crash` and `recover`. |
+| `CvRdtStep` (`cv_local`, `cv_merge`) | `ReplicaStep` | `do_update` and `do_merge`. Both ask for a proof that the process is up, and `do_merge` for one that the state was sent. |
+| `cvrdt_lts` | `replica_lts` | Give the comparison of the process names and the object. A state has a replica at every process, and a replica merges only a state that was sent. |
+| `cvrdt_monotone` | `more_updates_more_state` | It is about a run and two positions `n` and `m`. For one replica, give it as both `i` and `j`, and a proof that each update delivered there at `n` is delivered there at `m`. |
+
 ### `Theorems`
 
 | 0.2 | Next | What to do |
@@ -285,6 +329,11 @@ These are in the repository, not in the npm package.
 | `own_write_then_read_returns_one` | Changed | It is about the list `own_write_then_read v`. Give a proof of `SeqConsistent one_object (λ _. any_process atomic_reg_spec) (own_write_then_read v)`. The conclusion is still `v ≡ 1`. |
 | `own_write`, `touching_stale_read`, `no_history_has_own_write_and_touching_stale_read` | Removed | Histories have no times, so no two operations share an instant. |
 | `bad_cap` | Changed | The claim is the same, about a history that the control itself writes as a list. |
+| `gcounter_spec` | `gcounter`, `gcounter_semilattice` | The object and its proof of the monotonic semilattice property. A replica raises its own entry. For the counter whose caller names the entry, use `named_gcounter` and `named_gcounter_semilattice`. |
+| `gcounter_lat` | Removed | The states of `gcounter` are ordered by `vc_le`. If you need the `JoinSemilattice`, build it from `vc_zero`, `vc_join` and the laws of `vc_join` in `Time.VectorClock`. |
+| `gcounter_fold_join_same_elements` | Removed | For replicas, use `gcounter_strong_eventual_consistency`. For lists, use `fold_join_same_elements` from `Algebra.Semilattice`. |
+| `gcounter_threshold_monotone` | Removed | For `h : vc_le x y`, `h p` is `x p ≤ y p`, so `k ≤ x p` gives `k ≤ y p`. |
+| `gcounter_threshold_holds_of_larger_fold` | Removed | For lists, use `monotone_pred_holds_of_larger_fold` from `Impossibility.Calm`. |
 
 ## Upgrading from 0.1
 
@@ -513,7 +562,7 @@ These are in the repository, not in the npm package.
 
 ## Worked examples (`examples/`)
 
-- `examples/src/GCounter.antt` — Grow-only counter CvRDT: two lists with the same counter states have the same join, and "entry `p` is at least `k`" is a monotone predicate.
+- `examples/src/GCounter.antt` — The grow-only counter of two replicas as a complete state-based object, with its proof of the monotonic semilattice property and Theorem 1 applied to it. Each replica raises its own entry. In one execution, two updates are delivered at one replica, and this counter says 2 there. In the same execution, the counter whose caller names the entry says 1: convergence does not mean that the answer is right.
 - `examples/src/FencedDedup.antt` — A finite deduplicated run where a repeated debit changes nothing, a finite fenced run that starts with a grant and refuses the old owner's write after a takeover, and escrow conservation, as three separate parts (no single execution joins them).
 - `examples/src/TrueTimeCert.antt` — A 200 ppm clock: the width bound on concrete numbers, the computed ends of a certified interval, a lease guard that passes, mutual exclusion of two leases that meet, and a rate-latency backlog bound.
 - `examples/src/RegisterCap.antt` — Two register histories that are linearizable, a write and then a read of what was written, and a read alone of the initial value; one with a stale read after a write that returned, which is not linearizable; and one of a process that writes 1 and then reads the register, which nobody else writes, where sequential consistency gives 1.

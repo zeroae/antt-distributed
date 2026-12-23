@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Algebraic foundations: join-semilattice CRDTs, PCMs/escrow conservation, idempotency, and network calculus.
+-- Algebraic foundations: join-semilattices, PCMs/escrow conservation, idempotency, and network calculus.
 pub mod Semilattice
 pub mod PCM
 pub mod Idempotency
