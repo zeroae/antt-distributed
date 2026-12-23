@@ -272,6 +272,8 @@ finite_external_traces_paste = Pasting.finite_external_traces_paste
 -- component is the run given, states included, up to pauses (`SameRun`). The projection is weakly
 -- fair, and strongly fair, to every set of transitions to which the run given is. `vis` says which
 -- roles are seen: `is_external` for external traces, `participates` for schedules.
+-- The runs here may pause. The propositions over the paper's runs, which never pause, are missing:
+-- neither library has them.
 pub runs_paste {ι ℓ κ α} :
     {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
     (vis : ActRole → Bool)
@@ -289,6 +291,8 @@ runs_paste = Pasting.runs_paste
 -- A run of a composition is fair exactly when its projection on each component is fair (Lynch &
 -- Tuttle 1989, p. 231, Proposition 4 and its converse). With `runs_paste`, fair runs of the
 -- components paste into a fair run (Proposition 5).
+-- The runs here may pause. Proposition 4 and its converse over the paper's runs, which never pause,
+-- are missing: neither library has them.
 pub fair_run_iff {ι ℓ κ τ} :
     {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
     (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts (compose N A C)))

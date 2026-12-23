@@ -149,7 +149,7 @@ choice_gives_fair_runs = FairExtension.choice_gives_fair_runs
 -- `Fairbehs(S) = ∏ᵢ Fairbehs(Aᵢ)`, and for fair schedules, `Fairscheds(S) = ∏ᵢ Fairscheds(Aᵢ)`.
 -- The runs have no pause before their end, and fair is the paper's definition (p. 230) for each class
 -- (`LynchTuttleFair`). The family is countable: `place` is an injection of it into the natural
--- numbers. It is strongly compatible by the paper's three conditions (p. 227), of which the third is
+-- numbers. It is compatible by the paper's three conditions (p. 227), of which the third is
 -- that no action is in infinitely many components (`LynchTuttleCompatible`).
 pub proposition7 {ι ℓ κ τ} :
     {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
