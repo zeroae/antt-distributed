@@ -7,3 +7,4 @@ pub mod TrueTimeCert
 pub mod RegisterCap
 pub mod Door
 pub mod Lock
+pub mod PendingWrite

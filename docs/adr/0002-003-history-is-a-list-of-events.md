@@ -1,6 +1,6 @@
 # A history is a finite list of invocations and responses
 
-Status: Proposed
+Status: Accepted
 
 Our `History` was a family of operations, possibly infinitely many, each with a start time, a return time and a response. An operation that never returned could not be written down. We take the definitions of Herlihy and Wing (1990) as they stand: a history is a finite list of invocations and responses, and a pending invocation is one that no matching response follows. `Linearizable` and `SeqConsistent` are defined over these lists and replace the versions with times. Condition L2 is the one corrected in 2021 (Sela, Herlihy, Petrank), because the printed one makes the paper's Theorem 1 false.
 

@@ -1,0 +1,38 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Linearizable histories and linearization points for any set of object names. The main library asks
+-- that the names can be compared, which neither Herlihy and Wing (1990) nor Sela, Herlihy and Petrank
+-- (2021) do. Excluded middle compares the elements of any set, so here the names only have to form a
+-- set.
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.History use SeqSpec
+use distributed.Consistency.Linearizability
+from distributed.Consistency.Linearizability use History
+use distributed.Consistency.LinearizationPoints
+from distributed_classical.Comparable use lem_compares
+from std.Logic use ◌↔◌
+
+-- Linearizability (Herlihy & Wing 1990), with condition L2 as corrected in 2021. This is the
+-- definition of the main library, with the comparison from excluded middle.
+abbrev pub Linearizable {ℓ} : {Obj Op Resp : Type ℓ}
+    → IsSet Obj
+    → (Obj → SeqSpec (ℕ × Op) Resp)
+    → History Obj Op Resp
+    → Type ℓ
+Linearizable set = Linearizability.Linearizable (lem_compares set)
+
+-- A history with its linearization points written in (Sela, Herlihy & Petrank 2021, Definition 7.1).
+abbrev pub Pointed {ℓ} : {Obj Op Resp : Type ℓ}
+    → IsSet Obj
+    → (Obj → SeqSpec (ℕ × Op) Resp)
+    → History Obj Op Resp
+    → Type ℓ
+Pointed set = LinearizationPoints.Pointed (lem_compares set)
+
+-- Claim 1 of Sela, Herlihy and Petrank (2021): a history is linearizable exactly when it has
+-- linearization points.
+pub linearizable_iff_points {ℓ} :
+    {Obj Op Resp : Type ℓ} {set : IsSet Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → Linearizable set specs H ↔ Pointed set specs H
+linearizable_iff_points = LinearizationPoints.linearizable_iff_points

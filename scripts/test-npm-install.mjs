@@ -143,15 +143,19 @@ try {
   chmodRecursive(pkgDir, 0o555);
 
   // Uses the main library alone.
-  const mainSrc = `from distributed.Consistency.Linearizability use Linearizable
-from distributed.Impossibility.Cap use atomic_reg_spec, cap_two_history_lemma, read_only_history, write_then_read_history
-from Prim.Native.Nat use ℕ
+  const mainSrc = `from Prim.Native.Nat use ℕ
+from distributed.Consistency.Linearizability use History, Linearizable, any_process, inv, res
+from distributed.Network.Channel use InList
+from distributed.Theorems use linearizable_read_returns_initial_or_written
+from distributed.Impossibility.Cap use RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_val, reg_write
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
 
-pub cap_check : (v : ℕ)
-    → Linearizable (read_only_history v) (λ _. atomic_reg_spec)
-    → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec)
-    → ⊥
-cap_check = cap_two_history_lemma
+pub no_invented_value : {H : History SingleObj RegOp RegResp}
+    → Linearizable one_object (λ _. any_process atomic_reg_spec) H
+    → {p : ℕ} {x : SingleObj} {v : ℕ} → InList (res p x (read_val v)) H
+    → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
+no_invented_value = linearizable_read_returns_initial_or_written
 `;
 
   // Uses a theorem of the classical library.

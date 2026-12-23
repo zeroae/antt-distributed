@@ -1,212 +1,164 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Example 4: Two register histories that are linearizable, one that is not, by the two-history
--- lemma at the core of the CAP argument, and one that is sequentially consistent only when a
--- process reads its own write. It also shows two operations of one process that no history holds
--- together, since their intervals share an instant.
+-- Example 4: Two register histories that are linearizable, one that is not, because its read is
+-- stale, and one of a process that reads its own write. Each is a list of invocations and responses,
+-- in the order in which they happened.
 -- Demonstrates `Consistency.Linearizability` and `Impossibility.Cap`.
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from distributed.Consistency.History use OpEvent
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.History use seq_nil, seq_step
+from distributed.Consistency.HistoryParts use at_events_all, at_of_in, in_of_at, inv_in_events
 from distributed.Consistency.Linearizability use
-    FirstOn, History, ImmediatelyBeforeOn, Linearizable, ObjOrderValid, SeqConsistent,
-    linearizable_implies_sc, same_proc_same_instant_same_op
+    Call, History, Legal, Linearizable, SeqConsistent, Sequential, any_process, at, events, inv,
+    keep_if, linearizable_implies_sc, res, sc_with_nothing_pending, seq_call, seq_done
 from distributed.Impossibility.Cap use
-    RegOp, RegResp, RegStep, SingleObj, SoloIdx, TwoIdx, atomic_reg_spec, cap_two_history_lemma,
-    ev_read, ev_solo_read, ev_write, read_only_history, read_result, read_val, reg0, reg_read,
-    reg_write, step_read, step_write, write_ok, write_result, write_then_read_history
-from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+    RegExec, RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_after_write, read_val,
+    reg0, reg_read, reg_write, step_read, step_write, value_is_state, write_leaves, write_ok
+from distributed.Network.Channel use InList, here, there
+from native.Decide use ℕ_discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
--- Positive check: a write of `1` at `[0, 1]` followed by a read of `1` at `[2, 3]` is linearizable.
--- The write is numbered 0 and the read 1; the write starts from the initial state, and the read from
--- the write's post-state.
+-- Process 1 writes `1`, and the write returns.
+abbrev pub write_one : History SingleObj RegOp RegResp
+write_one = [ inv 1 reg0 (reg_write 1), res 1 reg0 write_ok ]
+
+-- Process 2 reads and gets `v`.
+abbrev pub read_of : ℕ → History SingleObj RegOp RegResp
+read_of v = [ inv 2 reg0 reg_read, res 2 reg0 (read_val v) ]
+
+-- Positive check: a write of `1`, and then a read of `1`, is linearizable. The history is sequential
+-- as it stands, so it is its own linearization, and no response is added.
 pub write_then_read_one_is_linearizable :
-    Linearizable (write_then_read_history 1) λ _. atomic_reg_spec
-unfolding write_then_read_history
+    Linearizable one_object (λ _. any_process atomic_reg_spec) (write_one ++ read_of 1)
+unfolding ℕ_discrete
 write_then_read_one_is_linearizable = record {
-  pt = pt_fn;
-  num = num_fn;
-  num_inj = inj;
-  in_interval = in_iv;
-  respects_pt = mono;
-  valid_obj = vo;
+  l1 = record {
+    replies = [];
+    well_formed = λ p. one_call_each p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+    order = [
+      record { proc = 1; obj = reg0; op = reg_write 1; resp = write_ok },
+      record { proc = 2; obj = reg0; op = reg_read; resp = read_val 1 },
+    ];
+    equivalent = λ p. refl;
+    legal = λ x. (1, seq_step step_write (seq_step step_read seq_nil));
+  };
+  l2 = λ a b before. before;
 }
   where
-    pt_fn : TwoIdx → ℕ
-    pt_fn ev_write = 0
-    pt_fn ev_read = 2
-
-    num_fn : TwoIdx → ℕ
-    num_fn ev_write = 0
-    num_fn ev_read = 1
-
-    inj : (i j : TwoIdx) → num_fn i ≡ num_fn j → i ≡ j
-    inj ev_write ev_write _ = refl
-    inj ev_write ev_read eq = absurd (omega eq)
-    inj ev_read ev_write eq = absurd (omega eq)
-    inj ev_read ev_read _ = refl
-
-    in_iv : (i : TwoIdx)
-        → (((write_then_read_history 1).ev i).inv_t ≤ pt_fn i)
-          × (pt_fn i ≤ ((write_then_read_history 1).ev i).ret_t)
-    in_iv ev_write = (omega, omega)
-    in_iv ev_read = (omega, omega)
-
-    mono : (i j : TwoIdx) → pt_fn i < pt_fn j → num_fn i < num_fn j
-    mono ev_write ev_write h = absurd (omega h)
-    mono ev_write ev_read _ = omega
-    mono ev_read ev_write h = absurd (omega h)
-    mono ev_read ev_read h = absurd (omega h)
-
-    pre_fn : TwoIdx → ℕ
-    pre_fn ev_write = 0
-    pre_fn ev_read = 1
-
-    post_fn : TwoIdx → ℕ
-    post_fn ev_write = 1
-    post_fn ev_read = 1
-
-    step_ok : (i : TwoIdx)
-        → RegStep
-            (pre_fn i)
-            ((write_then_read_history 1).ev i).op
-            ((write_then_read_history 1).ev i).resp
-            (post_fn i)
-    step_ok ev_write = step_write
-    step_ok ev_read = step_read
-
-    nothing_between : (k : TwoIdx) → 0 < num_fn k → ¬ (num_fn k < 1)
-    nothing_between k h1 h2 = absurd (omega (h1, h2))
-
-    source : (i : TwoIdx)
-        → (FirstOn (write_then_read_history 1) reg0 num_fn i × (pre_fn i ≡ 0))
-          ⊎ ((j : TwoIdx) × ImmediatelyBeforeOn (write_then_read_history 1) reg0 num_fn j i
-              × (post_fn j ≡ pre_fn i))
-    source ev_write = inl (λ k _ lt. absurd (omega lt), refl)
-    source ev_read = inr (ev_write, (refl, omega, λ k _. nothing_between k), refl)
-
-    vo : (x : SingleObj) → ObjOrderValid (write_then_read_history 1) x atomic_reg_spec num_fn
-    vo reg0 = record {
-      pre = pre_fn;
-      post = post_fn;
-      step_valid = λ i _. step_ok i;
-      pre_source = λ i _. source i;
-    }
+    -- The part on process `p`, whether `p` is 1, 2 or another process.
+    one_call_each : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Sequential (
+            keep_if is_1 (inv 1 reg0 (reg_write 1)) (
+              keep_if is_1
+                (res 1 reg0 write_ok)
+                (keep_if is_2 (inv 2 reg0 reg_read) (keep_if is_2 (res 2 reg0 (read_val 1)) []))))
+    one_call_each p (yes _) (yes _) = seq_call (seq_call seq_done)
+    one_call_each p (yes _) (no _) = seq_call seq_done
+    one_call_each p (no _) (yes _) = seq_call seq_done
+    one_call_each p (no _) (no _) = seq_done
 
 -- Corollary: the same history is sequentially consistent by `linearizable_implies_sc`.
-pub write_then_read_one_is_sc : SeqConsistent (write_then_read_history 1) λ _. atomic_reg_spec
+pub write_then_read_one_is_sc :
+    SeqConsistent one_object (λ _. any_process atomic_reg_spec) (write_one ++ read_of 1)
 write_then_read_one_is_sc = linearizable_implies_sc write_then_read_one_is_linearizable
 
 -- Positive check: a lone read of the initial value `0` is linearizable.
-pub read_only_zero_is_linearizable : Linearizable (read_only_history 0) λ _. atomic_reg_spec
-unfolding read_only_history
+pub read_only_zero_is_linearizable :
+    Linearizable one_object (λ _. any_process atomic_reg_spec) (read_of 0)
+unfolding ℕ_discrete
 read_only_zero_is_linearizable = record {
-  pt = λ _. 2;
-  num = λ _. 0;
-  num_inj = one_op;
-  in_interval = λ _. (omega, omega);
-  respects_pt = λ _ _ lt. absurd (omega lt);
-  valid_obj = vo;
+  l1 = record {
+    replies = [];
+    well_formed = λ p. at_most_one_call p (ℕ_discrete 2 p);
+    order = [ record { proc = 2; obj = reg0; op = reg_read; resp = read_val 0 } ];
+    equivalent = λ p. refl;
+    legal = λ x. (0, seq_step step_read seq_nil);
+  };
+  l2 = λ a b before. before;
 }
   where
-    one_op : (i j : SoloIdx) → ◌≡◌ {A = ℕ} 0 0 → i ≡ j
-    one_op ev_solo_read ev_solo_read _ = refl
+    at_most_one_call : (p : ℕ) (is_2 : Dec (2 ≡ p))
+        → Sequential
+            (keep_if is_2 (inv 2 reg0 reg_read) (keep_if is_2 (res 2 reg0 (read_val 0)) []))
+    at_most_one_call p (yes _) = seq_call seq_done
+    at_most_one_call p (no _) = seq_done
 
-    vo : (x : SingleObj) → ObjOrderValid (read_only_history 0) x atomic_reg_spec λ _. 0
-    vo reg0 = record {
-      pre = λ _. 0;
-      post = λ _. 0;
-      step_valid = λ _ _. step_read;
-      pre_source = λ _ _. inl (λ _ _ lt. absurd (omega lt), refl);
-    }
-
--- Negative check, by the two-history lemma: the read may return `0` when nothing was written, so it
--- may not return `0` after a write of `1` has returned.
+-- Negative check: a read of `0` after the write of `1` has returned is stale, and the history is not
+-- linearizable. By `read_after_write`, the read returns what was written. Its two hypotheses on the
+-- invocations are read off the lists: the write is the only one in `write_one`, and the read is the
+-- only one in `read_of 0`.
 pub stale_read_after_write_is_not_linearizable :
-    ¬ Linearizable (write_then_read_history 0) λ _. atomic_reg_spec
-stale_read_after_write_is_not_linearizable = cap_two_history_lemma 0 read_only_zero_is_linearizable
+    ¬ Linearizable one_object (λ _. any_process atomic_reg_spec) (write_one ++ read_of 0)
+stale_read_after_write_is_not_linearizable L = absurd (cc (
+      read_after_write write_one (read_of 0) (λ same. absurd (omega same)) only_write only_read L
+        (there here) (there here)))
+  where
+    only_write : (n : ℕ) (o : RegOp) → InList (inv n reg0 o) write_one → (n ≡ 1) × (o ≡ reg_write 1)
+    only_write n o here = (refl, refl)
+    only_write n o (there (there m)) = elim m [ ]
 
--- One process writes `1` at `[0, 1]` and then reads at `[2, 3]` and gets `v`.
-unfoldable pub own_write_then_read_history : ℕ → History TwoIdx SingleObj RegOp RegResp
-own_write_then_read_history v = record {
-  ev = λ i. elim i [
-    | ev_write ↦ record {
-      proc = 1;
-      obj = reg0;
-      op = reg_write 1;
-      resp = write_ok;
-      inv_t = 0;
-      ret_t = 1;
-      well_formed = omega;
-    }
-    | ev_read ↦ record {
-      proc = 1;
-      obj = reg0;
-      op = reg_read;
-      resp = read_val v;
-      inv_t = 2;
-      ret_t = 3;
-      well_formed = omega;
-    }
-  ];
-  one_at_a_time = elim [
-    | ev_write ↦ elim [ ev_write ↦ λ _. inl refl | ev_read ↦ λ _. inr (inl omega) ]
-    | ev_read ↦ elim [ ev_write ↦ λ _. inr (inr omega) | ev_read ↦ λ _. inl refl ]
-  ];
-}
+    only_read : (n : ℕ) (o : RegOp) → InList (inv n reg0 o) (read_of 0) → (n ≡ 2) × (o ≡ reg_read)
+    only_read n o here = (refl, refl)
+    only_read n o (there (there m)) = elim m [ ]
 
--- Negative check for sequential consistency: program order comes from the events, so a process that
--- wrote `1` and then reads the register, which nobody else writes, gets `1`.
-pub own_write_then_read_returns_one :
-    (v : ℕ) → SeqConsistent (own_write_then_read_history v) (λ _. atomic_reg_spec) → v ≡ 1
-unfolding own_write_then_read_history
-own_write_then_read_returns_one v S =
-    let vo : ObjOrderValid (own_write_then_read_history v) reg0 atomic_reg_spec S.num =
-      S.valid_obj reg0 in
-    let write_first : S.num ev_write < S.num ev_read =
-      S.respects_prog ev_write ev_read (refl, omega) in
-    let starts_at_one : vo.pre ev_read ≡ 1 = elim (vo.pre_source ev_read refl) [
-      | inl (first, _) ↦ absurd (first ev_write refl write_first)
-      | inr (ev_write, _, eq) ↦ sym eq ∙ write_result (vo.step_valid ev_write refl)
-      | inr (ev_read, (_, lt, _), _) ↦ absurd (omega lt)
-    ] in
-    read_result (vo.step_valid ev_read refl) starts_at_one
+-- Process 1 writes `1`, and then reads the register, which nobody else writes, and gets `v`.
+abbrev pub own_write_then_read : ℕ → History SingleObj RegOp RegResp
+own_write_then_read v = write_one ++ [ inv 1 reg0 reg_read, res 1 reg0 (read_val v) ]
 
--- Two operations of process 1 on one register. It writes `1` at `[0, 1]`, and its read at `[1, 2]`
--- gets the old value `0`. The two intervals share the instant 1.
-unfoldable pub own_write : OpEvent SingleObj RegOp RegResp
-own_write = record {
-  proc = 1;
-  obj = reg0;
-  op = reg_write 1;
-  resp = write_ok;
-  inv_t = 0;
-  ret_t = 1;
-  well_formed = omega;
-}
+-- Negative check for sequential consistency: it keeps the order of each process, so a process that
+-- wrote `1` and then reads the register, which nobody else writes, gets `1`. Nothing is pending, so
+-- by `sc_with_nothing_pending` the history is equivalent to a legal sequential history. All its
+-- operations are of process 1, so that is the history itself.
+pub own_write_then_read_returns_one : (v : ℕ)
+    → SeqConsistent one_object (λ _. any_process atomic_reg_spec) (own_write_then_read v)
+    → v ≡ 1
+unfolding ℕ_discrete
+own_write_then_read_returns_one v L =
+    read_is_one S (sym (at_events_all 1 S by_1) ∙ sym (same_parts 1)) (legal reg0).1
+  where
+    -- The part on process `p`, whether `p` is 1 or another process.
+    two_calls : (p : ℕ) (is_1 : Dec (1 ≡ p))
+        → Sequential (
+            keep_if is_1 (inv 1 reg0 (reg_write 1)) (
+              keep_if is_1
+                (res 1 reg0 write_ok)
+                (keep_if is_1 (inv 1 reg0 reg_read) (keep_if is_1 (res 1 reg0 (read_val v)) []))))
+    two_calls p (yes _) = seq_call (seq_call seq_done)
+    two_calls p (no _) = seq_done
 
-unfoldable pub touching_stale_read : OpEvent SingleObj RegOp RegResp
-touching_stale_read = record {
-  proc = 1;
-  obj = reg0;
-  op = reg_read;
-  resp = read_val 0;
-  inv_t = 1;
-  ret_t = 2;
-  well_formed = omega;
-}
+    sequential_history :
+        (S : List (Call SingleObj RegOp RegResp)) × ((p : ℕ)
+          → at p (own_write_then_read v) ≡ at p (events S))
+        × Legal one_object (λ _. any_process atomic_reg_spec) S
+    sequential_history = (sc_with_nothing_pending (λ p. two_calls p (ℕ_discrete 1 p)) refl).0 L
 
--- Negative check for histories: no history of the register holds both, whatever other operations it
--- has. They are of one process and share an instant, so in a history they are one operation, and
--- one operation is not invoked both at 0 and at 1.
-pub no_history_has_own_write_and_touching_stale_read :
-    {I : Type 0} (H : History I SingleObj RegOp RegResp) (i j : I)
-    → H.ev i ≡ own_write
-    → H.ev j ≡ touching_stale_read
-    → ⊥
-unfolding own_write touching_stale_read
-no_history_has_own_write_and_touching_stale_read H i j is_write is_read =
-    let same : i ≡ j =
-      same_proc_same_instant_same_op H i j 1 (rw (is_write, is_read) refl)
-        (rw is_write (omega, omega)) (rw is_read (omega, omega)) in
-    absurd (omega (ap (λ e. e.inv_t) (sym is_write ∙ ap H.ev same ∙ is_read)))
+    S : List (Call SingleObj RegOp RegResp)
+    S = sequential_history.0
+
+    same_parts : (p : ℕ) → at p (own_write_then_read v) ≡ at p (events S)
+    same_parts = sequential_history.1
+
+    legal : Legal one_object (λ _. any_process atomic_reg_spec) S
+    legal = sequential_history.2
+
+    invoked_by_1 :
+        {n : ℕ} {x : SingleObj} {o : RegOp} → InList (inv n x o) (own_write_then_read v) → n ≡ 1
+    invoked_by_1 here = refl
+    invoked_by_1 (there (there here)) = refl
+    invoked_by_1 (there (there (there (there m)))) = elim m [ ]
+
+    by_1 : (c : Call SingleObj RegOp RegResp) → InList c S → c.proc ≡ 1
+    by_1 c m = invoked_by_1 (
+        in_of_at c.proc (own_write_then_read v) (
+          subst (λ l. InList (inv c.proc c.obj c.op) l) (sym (same_parts c.proc))
+            (at_of_in (events S) (inv_in_events S m))))
+
+    read_is_one : (S : List (Call SingleObj RegOp RegResp)) {t : ℕ}
+        → events S ≡ own_write_then_read v
+        → RegExec one_object reg0 0 S t
+        → v ≡ 1
+    read_is_one [] e run = absurd (cc e)
+    read_is_one [ _ ] e run = absurd (cc e)
+    read_is_one [ w, r ] e (seq_step writes (seq_step reads _)) =
+        value_is_state reads (cc e) ∙ write_leaves writes (cc e)
+    read_is_one (_ ∷ _ ∷ _ ∷ _) e run = absurd (cc e)

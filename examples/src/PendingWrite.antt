@@ -1,0 +1,322 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 7: Two histories of a register with a write that never returns, so its invocation is
+-- pending. In the first, the write is invoked before a read, and the read may give the old value or
+-- the new one. In the second, from Sela, Herlihy and Petrank (2021), a read returns the value before
+-- the write is invoked, and the history is sequentially consistent but not linearizable.
+-- Demonstrates `Consistency.Linearizability` and `Consistency.LinearizationPoints`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Consistency.History use seq_nil, seq_step
+from distributed.Consistency.HistoryParts use
+    Place, invoked_in, no_reply, one_if_le, one_if_same, place, responded_in, returned_before_call,
+    returned_events, returned_in_order, split_exec
+from distributed.Consistency.Linearizability use
+    Before, Call, History, Linearizable, SeqConsistent, Sequential, any_process, called, events,
+    inv, keep_if, one_if, reply, res, returned, seq_call, seq_done, seq_open
+from distributed.Consistency.LinearizationPoints use
+    Turns, act, linearizable_iff_points, point, turns_call, turns_done, turns_open
+from distributed.Impossibility.Cap use
+    RegExec, RegOp, RegResp, SingleObj, atomic_reg_spec, exec_keeps_or_writes, first_step,
+    linearizable_read_returns_initial_or_written, one_object, read_val, reg0, reg_read, reg_write,
+    step_read, step_write, value_is_state, write_ok
+from distributed.Network.Channel use InList, here, in_append_left, there
+from native.Decide use ℕ_discrete
+from native.List use take
+from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An operation on the register, by process `p`.
+abbrev call : ℕ → RegOp → RegResp → Call SingleObj RegOp RegResp
+call p o r = record { proc = p; obj = reg0; op = o; resp = r }
+
+-- ---- A write that never returns, and then a read ----
+
+-- Process 1 invokes a write of `1` and has no response. Then process 2 reads, and gets `v`.
+abbrev pub pending_write_then_read : ℕ → History SingleObj RegOp RegResp
+pending_write_then_read v =
+    [ inv 1 reg0 (reg_write 1), inv 2 reg0 reg_read, res 2 reg0 (read_val v) ]
+
+-- Both processes are called before the first response, so no operation is before another. That stays
+-- so when the history goes on with `K`, whose only response, if it has one, is to process 1.
+none_before : (v : ℕ) (K : History SingleObj RegOp RegResp)
+    → ((q : ℕ) → returned q K ≤ one_if (ℕ_discrete 1 q) 0)
+    → {S : History SingleObj RegOp RegResp} (a b : ℕ × ℕ)
+    → Before (pending_write_then_read v ++ K) a b
+    → Before S a b
+none_before v K few a b (zero, m, h, l) = absurd (omega m)
+none_before v K few a b (suc zero, m, h, l) = absurd (omega m)
+none_before v K few a b (suc (suc zero), m, h, l) = absurd (omega m)
+none_before v K few a b (suc (suc (suc k)), m, h, l) =
+    absurd (late (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) (few b.0) h l)
+  where
+    late : {P Q : Type 0} {c r n : ℕ} (is_1 : Dec P) (is_2 : Dec Q)
+        → r ≤ one_if is_1 0
+        → one_if is_1 (one_if is_2 c) ≤ n
+        → n < one_if is_2 r
+        → ⊥
+    late (yes _) (yes _) f h l = omega (f, h, l)
+    late (yes _) (no _) f h l = omega (f, h, l)
+    late (no _) (yes _) f h l = omega (f, h, l)
+    late (no _) (no _) f h l = omega (f, h, l)
+
+-- The read may give the new value `1`. The write took effect: it is given a response, at the end of
+-- the history, and stands before the read in the sequential history.
+pub pending_write_may_be_read :
+    Linearizable one_object (λ _. any_process atomic_reg_spec) (pending_write_then_read 1)
+unfolding ℕ_discrete
+pending_write_may_be_read = record {
+  l1 = record {
+    replies = [ (1, reg0, write_ok) ];
+    well_formed = λ p. wf p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+    order = S;
+    equivalent = λ p. eq p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+    legal = λ x. (1, seq_step step_write (seq_step step_read seq_nil));
+  };
+  l2 = none_before 1 [ res 1 reg0 write_ok ] λ q. omega;
+}
+  where
+    S : List (Call SingleObj RegOp RegResp)
+    S = [ call 1 (reg_write 1) write_ok, call 2 reg_read (read_val 1) ]
+
+    wf : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Sequential (
+            keep_if is_1 (inv 1 reg0 (reg_write 1)) (
+              keep_if is_2
+                (inv 2 reg0 reg_read)
+                (keep_if is_2 (res 2 reg0 (read_val 1)) (keep_if is_1 (res 1 reg0 write_ok) []))))
+    wf p (yes a) (yes b) = absurd (omega (a, b))
+    wf p (yes _) (no _) = seq_call seq_done
+    wf p (no _) (yes _) = seq_call seq_done
+    wf p (no _) (no _) = seq_done
+
+    eq : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → keep_if is_1 (inv 1 reg0 (reg_write 1)) (
+            keep_if is_2
+              (inv 2 reg0 reg_read)
+              (keep_if is_2 (res 2 reg0 (read_val 1)) (keep_if is_1 (res 1 reg0 write_ok) [])))
+          ≡ keep_if is_1 (inv 1 reg0 (reg_write 1)) (
+              keep_if is_1
+                (res 1 reg0 write_ok)
+                (keep_if is_2 (inv 2 reg0 reg_read) (keep_if is_2 (res 2 reg0 (read_val 1)) [])))
+    eq p (yes a) (yes b) = absurd (omega (a, b))
+    eq p (yes _) (no _) = refl
+    eq p (no _) (yes _) = refl
+    eq p (no _) (no _) = refl
+
+-- The same, by linearization points (Claim 1 of the 2021 paper). One point for each operation is
+-- enough: that of the write stands after its invocation, though it has no response, and that of the
+-- read stands between the read's invocation and response.
+pub pending_write_may_be_read_by_points :
+    Linearizable one_object (λ _. any_process atomic_reg_spec) (pending_write_then_read 1)
+unfolding ℕ_discrete
+pending_write_may_be_read_by_points = linearizable_iff_points.1 record {
+  steps = [ act (inv 1 reg0 (reg_write 1)), point (call 1 (reg_write 1) write_ok),
+      act (inv 2 reg0 reg_read), point (call 2 reg_read (read_val 1)),
+      act (res 2 reg0 (read_val 1)) ];
+  of_history = refl;
+  turns = λ p. turns p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+  legal = λ x. (1, seq_step step_write (seq_step step_read seq_nil));
+}
+  where
+    turns : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Turns (
+            keep_if is_1 (act (inv 1 reg0 (reg_write 1))) (
+              keep_if is_1 (point (call 1 (reg_write 1) write_ok)) (
+                keep_if is_2 (act (inv 2 reg0 reg_read)) (
+                  keep_if is_2
+                    (point (call 2 reg_read (read_val 1)))
+                    (keep_if is_2 (act (res 2 reg0 (read_val 1))) [])))))
+    turns p (yes a) (yes b) = absurd (omega (a, b))
+    turns p (yes _) (no _) = turns_open
+    turns p (no _) (yes _) = turns_call turns_done
+    turns p (no _) (no _) = turns_done
+
+-- The read may give the old value `0`. The write is left out.
+pub pending_write_may_be_unread :
+    Linearizable one_object (λ _. any_process atomic_reg_spec) (pending_write_then_read 0)
+unfolding ℕ_discrete
+pending_write_may_be_unread = record {
+  l1 = record {
+    replies = [];
+    well_formed = λ p. wf p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+    order = [ call 2 reg_read (read_val 0) ];
+    equivalent = λ p. refl;
+    legal = λ x. (0, seq_step step_read seq_nil);
+  };
+  l2 = none_before 0 [] λ q. omega;
+}
+  where
+    wf : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Sequential (
+            keep_if is_1
+              (inv 1 reg0 (reg_write 1))
+              (keep_if is_2 (inv 2 reg0 reg_read) (keep_if is_2 (res 2 reg0 (read_val 0)) [])))
+    wf p (yes a) (yes b) = absurd (omega (a, b))
+    wf p (yes _) (no _) = seq_open
+    wf p (no _) (yes _) = seq_call seq_done
+    wf p (no _) (no _) = seq_done
+
+-- The read gives no other value.
+pub read_gives_old_or_new : (v : ℕ)
+    → Linearizable one_object (λ _. any_process atomic_reg_spec) (pending_write_then_read v)
+    → (v ≡ 0) ⊎ (v ≡ 1)
+read_gives_old_or_new v L =
+    elim (linearizable_read_returns_initial_or_written L (there (there here))) [
+      | inl initial ↦ inl initial
+      | inr (q, m) ↦ inr (written m refl)
+    ]
+  where
+    written : {q : ℕ} {o : RegOp}
+        → InList (inv q reg0 o) (pending_write_then_read v)
+        → o ≡ reg_write v
+        → v ≡ 1
+    written here e = cc e
+    written (there here) e = absurd (cc e)
+    written (there (there (there m))) e = elim m [ ]
+
+-- ---- A read of a value that is not yet written ----
+
+-- The history of Sela, Herlihy and Petrank, "Linearizability: A Typo" (2021), section 3.1. Process 1
+-- reads `1`, and only then does process 2 invoke a write of `1`, which never returns.
+abbrev pub read_before_write : History SingleObj RegOp RegResp
+read_before_write = [ inv 1 reg0 reg_read, res 1 reg0 (read_val 1), inv 2 reg0 (reg_write 1) ]
+
+-- It is sequentially consistent: the write is given a response and put before the read. Sequential
+-- consistency does not ask that the order between two processes is kept.
+pub read_before_write_is_sc :
+    SeqConsistent one_object (λ _. any_process atomic_reg_spec) read_before_write
+unfolding ℕ_discrete
+read_before_write_is_sc = record {
+  replies = [ (2, reg0, write_ok) ];
+  well_formed = λ p. wf p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+  order = [ call 2 (reg_write 1) write_ok, call 1 reg_read (read_val 1) ];
+  equivalent = λ p. eq p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
+  legal = λ x. (1, seq_step step_write (seq_step step_read seq_nil));
+}
+  where
+    wf : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → Sequential (
+            keep_if is_1 (inv 1 reg0 reg_read) (
+              keep_if is_1
+                (res 1 reg0 (read_val 1))
+                (keep_if is_2 (inv 2 reg0 (reg_write 1)) (keep_if is_2 (res 2 reg0 write_ok) []))))
+    wf p (yes a) (yes b) = absurd (omega (a, b))
+    wf p (yes _) (no _) = seq_call seq_done
+    wf p (no _) (yes _) = seq_call seq_done
+    wf p (no _) (no _) = seq_done
+
+    eq : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
+        → keep_if is_1 (inv 1 reg0 reg_read) (
+            keep_if is_1
+              (res 1 reg0 (read_val 1))
+              (keep_if is_2 (inv 2 reg0 (reg_write 1)) (keep_if is_2 (res 2 reg0 write_ok) [])))
+          ≡ keep_if is_2 (inv 2 reg0 (reg_write 1)) (
+              keep_if is_2
+                (res 2 reg0 write_ok)
+                (keep_if is_1 (inv 1 reg0 reg_read) (keep_if is_1 (res 1 reg0 (read_val 1)) [])))
+    eq p (yes a) (yes b) = absurd (omega (a, b))
+    eq p (yes _) (no _) = refl
+    eq p (no _) (yes _) = refl
+    eq p (no _) (no _) = refl
+
+-- It is not linearizable: the read returned before the write was invoked, so the write comes after
+-- the read in the sequential history too, and the read would give `0`.
+-- L2 as printed in 1990 accepts this history. It asks for `<_H ⊆ <_S`, and an operation has a
+-- response, so the write, which is pending in `H`, is in no pair of `<_H`. Nothing then keeps it
+-- after the read, and the sequential history above will do. The correction (Sela, Herlihy and Petrank
+-- 2021, Definition 4.1) asks for `<_H′ ⊆ <_S`. In `H′` the write has its added response, and the read
+-- is before it.
+pub read_before_write_is_not_linearizable :
+    ¬ Linearizable one_object (λ _. any_process atomic_reg_spec) read_before_write
+unfolding ℕ_discrete
+read_before_write_is_not_linearizable L =
+    elim (exec_keeps_or_writes one_object reg0 at_c.before to_read.1) [
+      | inl kept ↦ absurd (omega (is_state, kept))
+      | inr (d, m, _, writes) ↦
+          let in_S : InList d S = subst (λ l. InList d l) (sym at_c.split) (in_append_left _ _ m) in
+          let at_d = place at_c.before m in
+          read_after d (writer (invoked_in L.l1 in_S) (writes ∙ ap reg_write (sym is_state)))
+            at_d.before at_d.after
+            (at_c.split
+              ∙ ap (λ l. l ++ (c.0 ∷ at_c.after)) at_d.split
+              ∙ append_assoc at_d.before (d ∷ at_d.after) (c.0 ∷ at_c.after))
+    ]
+  where
+    S : List (Call SingleObj RegOp RegResp)
+    S = L.l1.order
+
+    H' : History SingleObj RegOp RegResp
+    H' = read_before_write ++ map reply L.l1.replies
+
+    writer : {q : ℕ} {y : SingleObj} {o : RegOp}
+        → InList (inv q y o) read_before_write
+        → o ≡ reg_write 1
+        → q ≡ 2
+    writer here e = absurd (cc e)
+    writer (there (there here)) e = refl
+    writer (there (there (there m))) e = elim m [ ]
+
+    -- The read, where it stands in the sequential history, and the state it starts from.
+    c :
+        (c : Call SingleObj RegOp RegResp) × InList c S
+        × (c.proc ≡ 1)
+        × (c.obj ≡ reg0)
+        × (c.resp ≡ read_val 1)
+    c = responded_in L.l1 (there here)
+
+    at_c : Place S c.0
+    at_c = place S c.1
+
+    to_read :
+        (s : ℕ) × RegExec one_object reg0 0 at_c.before s
+        × RegExec one_object reg0 s (c.0 ∷ at_c.after) (L.l1.legal reg0).0
+    to_read = split_exec one_object reg0 at_c.before (c.0 ∷ at_c.after) (
+        subst (λ S. RegExec one_object reg0 0 S (L.l1.legal reg0).0) at_c.split (L.l1.legal reg0).1)
+
+    is_state : 1 ≡ to_read.0
+    is_state = value_is_state (first_step one_object reg0 c.0 at_c.after c.3 to_read.2).1 c.4
+
+    after_read : {es : History SingleObj RegOp RegResp}
+        → Sequential (inv 1 reg0 reg_read ∷ res 1 reg0 (read_val 1) ∷ es)
+        → Sequential es
+    after_read (seq_call h) = h
+
+    -- Process 1 has returned once in all.
+    once : returned 1 (events S) ≡ 1
+    once =
+        returned_in_order L.l1 1
+        ∙ ap suc (no_reply 1 L.l1.replies (after_read (L.l1.well_formed 1)))
+
+    -- Each operation is one response in the sequential history.
+    counted :
+        (p : ℕ) (A : List (Call SingleObj RegOp RegResp)) (d : Call SingleObj RegOp RegResp)
+        (B : List (Call SingleObj RegOp RegResp))
+        → d.proc ≡ p
+        → returned p (events (A ++ (d ∷ B))) ≡ returned p (events A) + suc (returned p (events B))
+    counted p A d B by_p =
+        returned_events p A (d ∷ B)
+        ∙ ap (λ n. returned p (events A) + n)
+            (one_if_same (ℕ_discrete d.proc p) (returned p (events B)) by_p)
+
+    -- So the write `d` cannot stand before the read. It has a response in `H′`, and there the read
+    -- is before it. Process 1 would have returned both before `d` and after it.
+    read_after : (d : Call SingleObj RegOp RegResp)
+        → d.proc ≡ 2
+        → (A B : List (Call SingleObj RegOp RegResp)) → S ≡ A ++ (d ∷ (B ++ (c.0 ∷ at_c.after)))
+        → ⊥
+    read_after d by_2 A B split =
+        let rest : List (Call SingleObj RegOp RegResp) = B ++ (c.0 ∷ at_c.after) in
+        let answered : 0 < returned 2 H' = omega (returned_in_order L.l1 2,
+          ap (λ l. returned 2 (events l)) split, counted 2 A d rest by_2) in
+        let (k, m, h, _) = L.l2 (1, 0) (2, 0) (2, omega, omega, answered) in
+        let not_called : called d.proc (take k (events (A ++ (d ∷ rest)))) ≤ 0 =
+          subst (λ q. called q (take k (events (A ++ (d ∷ rest)))) ≤ 0) (sym by_2)
+            (subst (λ l. called 2 (take k (events l)) ≤ 0) split h) in
+        let early : 0 < returned 1 (events A) =
+          omega (subst (λ l. 0 < returned 1 (take k (events l))) split m,
+            returned_before_call 1 A d rest k (omega not_called)) in
+        absurd (
+          omega (early, once, ap (λ l. returned 1 (events l)) split, returned_events 1 A (d ∷ rest),
+            one_if_le (ℕ_discrete d.proc 1) (returned 1 (events rest)),
+            counted 1 B c.0 at_c.after c.2))

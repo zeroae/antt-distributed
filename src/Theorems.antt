@@ -22,18 +22,20 @@ from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
-from distributed.Consistency.History use SeqSpec
+from distributed.Consistency.History use SeqExec, SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
-    History, Linearizable, ObjLinearizable, ObjOrderValid, ObjRunUpTo, SeqConsistent
+    Before, Call, History, Legal, Linearizable, SeqConsistent, WellFormed, any_process, at,
+    complete, events, history_on, inv, res
+use distributed.Consistency.LinearizationPoints
+from distributed.Consistency.LinearizationPoints use Pointed
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
 from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
 use distributed.Impossibility.Cap
 from distributed.Impossibility.Cap use
-    RegOp, RegResp, atomic_reg_spec, read_only_history, read_val, reg_read, reg_write,
-    write_then_read_history
+    RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_val, reg0, reg_read, reg_write
 use distributed.Network.Channel
 from distributed.Network.Channel use
     InList, ListSubset, async_channel, fifo_channel, valid_async_channel
@@ -74,7 +76,7 @@ from distributed.Transition.Temporal use
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
 from std.Bool use Bool, false, true
-from std.List use List, []
+from std.List use List, [], ◌++◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -548,58 +550,89 @@ bounded_idempotency_protected = Lease.bounded_idempotency_protected
 
 -- ---- Layer 4: Consistency, Linearizability, Axiomatic Isolation ----
 
--- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). Both number the operations
--- injectively by natural numbers, so each operation has finitely many before it, and both give
--- every operation's pre-state: the initial state, or the post-state of its immediate predecessor on
--- the object. Program order is read off the events (`ProgramBefore`). In a `History` a process has
--- one operation at a time, so program order relates any two different operations of one process,
--- one way or the other.
+-- Linearizability implies Sequential Consistency (Herlihy & Wing 1990). A history is a finite list of
+-- invocations and responses, and a pending invocation in it may be answered or left out. Condition
+-- L2 of `Linearizable` is the one corrected by Sela, Herlihy & Petrank (2021). `same` compares the
+-- names of the objects, which the paper does not ask for.
 pub linearizable_implies_sc {ℓ} :
-    {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {specs : Obj → SeqSpec Op Resp}
-    → Linearizable H specs
-    → SeqConsistent H specs
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → Linearizable same specs H
+    → SeqConsistent same specs H
 linearizable_implies_sc = Linearizability.linearizable_implies_sc
 
--- Sequential validity gives finite runs of the specification: for a numbering that gives distinct
--- numbers to distinct operations on object `x`, each operation `i` on `x` has a list (`ObjRunUpTo`)
--- of exactly the operations on `x` numbered at most `num i`, in strictly increasing number and with
--- `i` last. Their operations and responses are a finite run of `spec` from its initial state to the
--- post-state of `i`. The numbering of a linearizable or a sequentially consistent history is such a
--- numbering for every object.
-pub obj_order_valid_gives_run {ℓ} :
-    {I Obj Op Resp : Type ℓ} {H : History I Obj Op Resp} {x : Obj} {spec : SeqSpec Op Resp}
-    {num : I → ℕ} (v : ObjOrderValid H x spec num)
-    → ((i j : I) → (H.ev i).obj ≡ x → (H.ev j).obj ≡ x → num i ≡ num j → i ≡ j)
-    → (i : I) → (H.ev i).obj ≡ x
-    → ObjRunUpTo H x spec num i (v.post i)
-obj_order_valid_gives_run = Linearizability.obj_order_valid_gives_run
+-- With nothing pending (`complete same H ≡ H`), sequential consistency and linearizability are the
+-- sentences of Herlihy & Wing (1990) with no added responses: `H` is equivalent to a legal sequential
+-- history `S`, and for linearizability `S` also keeps the order of `H`.
+pub sc_with_nothing_pending {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → WellFormed H
+    → complete same H ≡ H
+    → SeqConsistent same specs H
+      ↔ ((S : List (Call Obj Op Resp)) × ((p : ℕ) → at p H ≡ at p (events S)) × Legal same specs S)
+sc_with_nothing_pending = Linearizability.sc_with_nothing_pending
+
+pub linearizable_with_nothing_pending {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → WellFormed H
+    → complete same H ≡ H
+    → Linearizable same specs H ↔ (
+        (S : List (Call Obj Op Resp)) × ((p : ℕ) → at p H ≡ at p (events S))
+        × Legal same specs S
+        × ((a b : ℕ × ℕ) → Before H a b → Before (events S) a b))
+linearizable_with_nothing_pending = Linearizability.linearizable_with_nothing_pending
+
+-- A history is linearizable exactly when it has linearization points (Sela, Herlihy & Petrank 2021,
+-- Claim 1). `Pointed` is the history with the points written in, each a step between two events: one
+-- for each operation, between its invocation and its response, and one or none for each pending
+-- invocation, after it. The operations in the order of their points are legal. `same` compares the
+-- names of the objects, which the paper does not ask for. The classical library has the claim for any
+-- set of names.
+pub linearizable_iff_points {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → Linearizable same specs H ↔ Pointed same specs H
+linearizable_iff_points = LinearizationPoints.linearizable_iff_points
+
+-- A specification of the paper is given by a `SeqSpec`, as far as its histories with nothing pending
+-- go (Herlihy & Wing 1990, section 2.1). There the specification of an object `x` is a prefix-closed
+-- set `P` of sequential histories on `x`. If it holds the empty history, some `SeqSpec` has as
+-- executions exactly the members of `P` with nothing pending: `history_on x xs` is the sequential
+-- history of the operations `xs`. `P` may also hold histories that end in a pending invocation. No
+-- execution stands for those, and the theorem says nothing of them.
+pub prefix_closed_histories_are_spec {ℓ} :
+    {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op Resp → Type ℓ)
+    → P []
+    → ((H H' : History Obj Op Resp) → P (H ++ H') → P H)
+    → (spec : SeqSpec (ℕ × Op) Resp) × ((xs : List ((ℕ × Op) × Resp))
+        → ((s : spec.State) × SeqExec spec spec.init xs s) ↔ P (history_on x xs))
+prefix_closed_histories_are_spec = Linearizability.prefix_closed_histories_are_spec
 
 -- A linearizable register returns no invented value: in a linearizable history of registers with
--- initial value `0`, each read returns `0` or the value of a write on the same register that the
--- linearization numbers before the read. It does not say that this write is the last one before it.
+-- initial value `0`, a value that was read is `0`, or some process asked to write it to the same
+-- register. That write may be pending. The theorem does not say that it is the last write before the
+-- read, nor that it was invoked before the read returned.
 pub linearizable_read_returns_initial_or_written :
-    {I Obj : Type 0} {H : History I Obj RegOp RegResp} (L : Linearizable H λ _. atomic_reg_spec)
-    (i : I)
-    → (H.ev i).op ≡ reg_read
-    → (v : ℕ) × ((H.ev i).resp ≡ read_val v)
-      × ((v ≡ 0)
-          ⊎ ((j : I) × ((H.ev j).obj ≡ (H.ev i).obj)
-              × ((H.ev j).op ≡ reg_write v)
-              × (L.num j < L.num i)))
+    {Obj : Type 0} {same : Discrete Obj} {H : History Obj RegOp RegResp}
+    → Linearizable same (λ _. any_process atomic_reg_spec) H
+    → {p : ℕ} {x : Obj} {v : ℕ} → InList (res p x (read_val v)) H
+    → (v ≡ 0) ⊎ ((q : ℕ) × InList (inv q x (reg_write v)) H)
 linearizable_read_returns_initial_or_written = Cap.linearizable_read_returns_initial_or_written
 
--- Locality with distinct points (after Herlihy & Wing 1990): per-object witnesses whose linearization
--- points are distinct for distinct operations (`ObjLinearizable`) compose to a linearization of the
--- whole history, when the objects are numbered injectively below a bound. Herlihy and Wing's theorem
--- has neither restriction; some linearizable one-object histories have no such witness.
-pub locality_with_distinct_points {ℓ} :
-    {I Obj Op Resp : Type ℓ} (H : History I Obj Op Resp) (specs : Obj → SeqSpec Op Resp)
-    (oid : Obj → ℕ) (bound : ℕ)
-    → ((x : Obj) → oid x < bound)
-    → ((x y : Obj) → oid x ≡ oid y → x ≡ y)
-    → ((x : Obj) → ObjLinearizable H x (specs x))
-    → Linearizable H specs
-locality_with_distinct_points = Linearizability.locality_with_distinct_points
+-- A linearizable register returns no stale value. In `H₁` process `p` asks to write `w` and has a
+-- response, and in `H₂`, which comes after it, another process `q` asks to read and has a response.
+-- Nobody asks for anything else. Then `q` reads `w`.
+pub read_after_write : {w : ℕ} (H₁ H₂ : History SingleObj RegOp RegResp) {p q : ℕ} {r r' : RegResp}
+    → ¬ (p ≡ q)
+    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₁ → (n ≡ p) × (o ≡ reg_write w))
+    → ((n : ℕ) (o : RegOp) → InList (inv n reg0 o) H₂ → (n ≡ q) × (o ≡ reg_read))
+    → Linearizable one_object (λ _. any_process atomic_reg_spec) (H₁ ++ H₂)
+    → InList (res p reg0 r') H₁
+    → InList (res q reg0 r) H₂
+    → r ≡ read_val w
+read_after_write = Cap.read_after_write
 
 -- Axiomatic Isolation Hierarchy (after Burckhardt 2014; Cerone-Bernardi-Gotsman 2015): implications
 -- between constraints on `so`, `vis`, `ar` and `rt`. Executions carry no operations or return
@@ -665,16 +698,6 @@ pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
 rate_latency_backlog = NetworkCalculus.rate_latency_backlog
 
 -- ---- Layer 6: Impossibility and Separation Results ----
-
--- The two-history lemma at the core of the CAP argument (after Gilbert & Lynch 2002): for no value
--- `v` are both of two fixed histories linearizable, one where a register is only read and the read
--- returns `v`, and one where a write of `1`, the only write, returns before a read that returns
--- `v`. This is not the CAP theorem: nodes, messages, partitions and availability are not modeled.
-pub cap_two_history_lemma : (v : ℕ)
-    → Linearizable (read_only_history v) (λ _. atomic_reg_spec)
-    → Linearizable (write_then_read_history v) (λ _. atomic_reg_spec)
-    → ⊥
-cap_two_history_lemma = Cap.cap_two_history_lemma
 
 -- Absence in a lagging secondary index never certifies absence in primary storage.
 pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V) (ret_v : ℕ)
