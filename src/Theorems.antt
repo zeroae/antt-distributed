@@ -375,7 +375,7 @@ lpo_gives_proposition2 = PrintedPasting.lpo_gives_proposition2
 -- the composition is fair exactly when its projection on each component is. Fair is the paper's
 -- definition (p. 230) for each class (`LynchTuttleFairRun`). It holds of any run, so of each
 -- unpaused one. For fair schedules and fair external traces, the proposition follows from this and
--- the last part of `lpo_gives_proposition1`: the projection of a fair run that shows `β` is fair
+-- `lpo_gives_proposition1`: the projection of a fair run that shows `β` is fair
 -- and shows the share of `β`. It is proved from the limited principle of omniscience (`LPO`), an
 -- assumption that the paper does not have. The classical library has it without (`proposition4`).
 pub lpo_gives_proposition4 {ι ℓ κ τ} :

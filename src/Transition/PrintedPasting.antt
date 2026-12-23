@@ -502,8 +502,8 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
   -- Proposition 4 (p. 231) and its converse, from `LPO`: an unpaused run of the composition is fair
   -- exactly when its projection on each component is. Fair is the paper's definition for each class
   -- (`LynchTuttleFairRun`). No pause has to be ruled out, so it holds of any run. The rest of
-  -- Proposition 4, for fair schedules and fair external traces, follows from this and the last part
-  -- of `lpo_gives_proposition1`: the projection of a fair run that shows `β` is fair and shows the
+  -- Proposition 4, for fair schedules and fair external traces, follows from this and
+  -- `lpo_gives_proposition1`: the projection of a fair run that shows `β` is fair and shows the
   -- share.
   pub lpo_gives_proposition4 {τ} : (lpo : LPO) (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
       → let C' = lpo_gives_compatible N A lpo C in
