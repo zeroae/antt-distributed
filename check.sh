@@ -11,27 +11,38 @@ warnings_and_axioms() {
   grep -E '^([^ ].*:[0-9]+:[0-9]+|antt): warning: |^[^ ].*: axiom: ' <<<"$1"
 }
 
-# Checks the project in the current folder, and fails on a warning or an axiom too.
+# Checks the project in the current folder, and fails on a warning too. The arguments are the axioms that
+# the project has to rest on, in any order; with none, it has to rest on no axiom. One axiom more fails, and
+# so does one fewer. The list stands here, so a change to the project file alone cannot pass.
 check_project() {
-  local out status=0
+  local out status=0 want got
   out="$($ANTT check --no-cache src 2>&1)" || status=$?
   printf '%s\n' "$out"
   if [ "$status" -ne 0 ]; then
     return "$status"
   fi
-  if warnings_and_axioms "$out" >&2; then
-    echo "FAIL: the checker admitted $PWD/src with the warnings or axioms above" >&2
+  if warnings_and_axioms "$out" | grep -v ': axiom: ' >&2; then
+    echo "FAIL: the checker admitted $PWD/src with the warnings above" >&2
+    return 1
+  fi
+  want="$(printf '%s\n' "$@" | sort -u)"
+  got="$(sed -nE 's/^[^ ].*: axiom: (.*)$/\1/p' <<<"$out" | sort -u)"
+  if [ "$got" != "$want" ]; then
+    echo "FAIL: $PWD/src has to rest on the axioms [${want//$'\n'/, }], and rests on [${got//$'\n'/, }]" >&2
     return 1
   fi
 }
 
-echo "=== 1. Checking core library (full kernel check, --no-cache, zero axioms, zero warnings) ==="
+echo "=== 1. Checking the main library (full kernel check, --no-cache, zero axioms, zero warnings) ==="
 check_project
 
-echo "=== 2. Checking external examples consumer (--no-cache, zero axioms, zero warnings) ==="
+echo "=== 2. Checking the classical library (full kernel check, --no-cache, excluded middle and no other axiom, zero warnings) ==="
+(cd distributed-classical && check_project Prim.Axiom.lem)
+
+echo "=== 3. Checking external examples consumer (--no-cache, zero axioms, zero warnings) ==="
 (cd examples && check_project)
 
-echo "=== 3. Verifying negative controls are refused ==="
+echo "=== 4. Verifying negative controls are refused ==="
 # A control passes only when the checker refuses it (exit status 1), every error it reports is
 # the one the control's first line names (`-- expect: reject [<Kind>] <declaration>`, the form of
 # AnTT's own should-fail fixtures), and its verdict line counts nothing else as wrong. Any other

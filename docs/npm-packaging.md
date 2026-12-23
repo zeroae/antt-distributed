@@ -21,25 +21,28 @@ An npm package publishing one or more AnTT libraries declares:
   "peerDependencies": {
     "@zeroae/antt": ">=0.0.261222"
   },
-  "files": ["antt-project.json", "src", "README.md", "LICENSE"],
+  "files": ["antt-project.json", "src", "distributed-classical", "README.md", "LICENSE"],
   "antt": {
     "format": 1,
     "libraries": {
-      "distributed": "."
+      "distributed": ".",
+      "distributed_classical": "distributed-classical"
     }
   }
 }
 ```
 
 - `antt.format`: schema version (`1`).
-- `antt.libraries`: map from public library name (`distributed`) to its folder relative to the npm package root (`.` for single-library packages, or subfolders like `"dynamodb": "dynamodb"` for multi-library bundles such as `@zeroae/antt-aws`).
-- Each library folder contains a valid `antt-project.json` and `src/` whose `std` / `native` / `solver` mounts point at the sibling `@zeroae/antt` package. The path is relative to the library folder: `../antt/lib`, `../antt/lib/native`, `../antt/lib/solver` for a library at the root of an `@zeroae/…` package; `../@zeroae/antt/lib` for one at the root of an unscoped package; `../../@zeroae/antt/lib` for one at the root of a package in another scope (`@acme/…`); and one more `../` for each folder level a library sits below its package root (`../../antt/lib` for `"dynamodb": "dynamodb"` in `@zeroae/antt-aws`). `scripts/build-npm.mjs` writes the first form only.
+- `antt.libraries`: map from public library name (`distributed`) to its folder relative to the npm package root (`.` for a library at the root, or a subfolder like `"distributed_classical": "distributed-classical"` here and `"dynamodb": "dynamodb"` in a bundle such as `@zeroae/antt-aws`). All libraries of a package have its one version.
+- Each library folder contains a valid `antt-project.json` and `src/` whose `std` / `native` / `solver` mounts point at the sibling `@zeroae/antt` package. The path is relative to the library folder: `../antt/lib`, `../antt/lib/native`, `../antt/lib/solver` for a library at the root of an `@zeroae/…` package; `../@zeroae/antt/lib` for one at the root of an unscoped package; `../../@zeroae/antt/lib` for one at the root of a package in another scope (`@acme/…`); and one more `../` for each folder level a library sits below its package root (`../../antt/lib` for `distributed_classical` here, and for `"dynamodb": "dynamodb"` in `@zeroae/antt-aws`). `scripts/build-npm.mjs` writes these forms for a package in the scope `@zeroae` only: `../antt/lib` for `distributed` and `../../antt/lib` for `distributed_classical`.
+  - A library that builds on another library of the same package mounts it by its place in the package. `distributed_classical` mounts `"distributed": ".."`. This path is the same in git and in the published package, so the build does not change it.
+  - A library that uses an axiom lists it under `"axioms"` in its project file. `distributed_classical` accepts `Prim.Axiom.lem`, and `distributed` has no such list. The list counts only when that library itself is checked: a consumer has to accept the axiom in its own project file (§2).
   - Because no mount inside the published package uses `.antt/lib`, `@zeroae/antt` **never writes into `node_modules/`**, preserving read-only pnpm/Nix stores.
   - Because AnTT identifies libraries by canonical filesystem path (`docs/packaging.md` §2.2), `../antt/lib` and a consumer's `.antt/lib -> node_modules/@zeroae/antt/lib` resolve to the exact same library with no duplicate-name conflict.
 
 ### Staging from a standalone git repo
 
-In git, `antt-project.json` keeps `.antt/lib` mounts so fresh clones check with `npx -y @zeroae/antt check src` and zero `npm install`. Running `npm run build:npm` (`scripts/build-npm.mjs`) stages the publishable package into `dist/npm/`, rewriting `.antt/lib*` mounts to `../antt/lib*`.
+In git, each `antt-project.json` keeps `.antt/lib` mounts so fresh clones check with `npx -y @zeroae/antt check src` and zero `npm install`. Running `npm run build:npm` (`scripts/build-npm.mjs`) stages the publishable package into `dist/npm/`. It copies each library that `antt.libraries` names, and rewrites the library's `.antt/lib*` mounts to `../antt/lib*`, with one more `../` for a library in a subfolder. Every other mount stays as it is.
 
 ---
 
@@ -77,7 +80,29 @@ npm install --save-dev @zeroae/antt @zeroae/antt-distributed
 }
 ```
 
-With the extension of §3, the launcher would make the `.antt/pkg/<name>` links, atomically and gitignored, in `linkProject()`: the step that links a project's `.antt/lib` before each command the launcher passes to the checker (`antt check`, `antt lsp`, …) and inside `antt mcp`. `antt init` does not go through that step. Until then `npm run test:npm` checks this mode with a link the test makes itself.
+With the extension of §3, the launcher would make the `.antt/pkg/<name>` links, atomically and gitignored, in `linkProject()`: the step that links a project's `.antt/lib` before each command the launcher passes to the checker (`antt check`, `antt lsp`, …) and inside `antt mcp`. `antt init` does not go through that step. Until then `npm run test:npm` checks this mode with links the test makes itself.
+
+### The classical library
+
+`distributed_classical` is mounted in the same two ways, beside `distributed`. The project that uses one of its theorems also accepts excluded middle, under `"axioms"`:
+
+```json
+{
+  "name": "my_protocol",
+  "mounts": {
+    "std": "node_modules/@zeroae/antt/lib",
+    "native": "node_modules/@zeroae/antt/lib/native",
+    "distributed": "node_modules/@zeroae/antt-distributed",
+    "distributed_classical": "node_modules/@zeroae/antt-distributed/distributed-classical"
+  },
+  "native-extensions": ["nat"],
+  "axioms": ["Prim.Axiom.lem"]
+}
+```
+
+In Mode 2 its mount is `".antt/pkg/distributed_classical"`. Without the line `"axioms"`, AnTT refuses the project with `AxiomNotAccepted`. A project that uses only `distributed` needs no such line.
+
+`npm run test:npm` looks for every module of both libraries in the packed tarball. In both modes it then checks a project that uses the main library alone, with no axiom in its project file, and a project that uses a classical theorem. The second must be accepted with the axiom in its project file, and refused without it for that reason alone.
 
 ---
 

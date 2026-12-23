@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What is proved with excluded middle: each statement, and the name of its proof.
+use distributed_classical.Comparable
+from std.HLevel use Discrete
+
+-- The elements of any set can be compared: any two of them are equal or not.
+pub lem_compares {ℓ} : {V : Type ℓ} → IsSet V → Discrete V
+lem_compares = Comparable.lem_compares
