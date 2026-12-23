@@ -3,5 +3,6 @@
 -- Consistency and isolation models: histories, linearizability, axiomatic isolation, and read models.
 pub mod History
 pub mod Linearizability
+pub mod HistoryParts
 pub mod Axiomatic
 pub mod Store

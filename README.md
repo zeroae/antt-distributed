@@ -1,6 +1,6 @@
 # `antt-distributed`
 
-Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, network calculus, and a two-history lemma from the CAP argument. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
+Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, and network calculus. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
 
 Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/reals-classical`, `antt/lib/solver` in `anthropics/rattle`): one project file for each library (`antt-project.json` for `distributed`, [`distributed-classical/antt-project.json`](distributed-classical/antt-project.json) for `distributed_classical`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
 
@@ -164,8 +164,9 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 
 ### Layer 4 — `Consistency`: Histories, Linearizability & Axiomatic Isolation
 
-- `Consistency.History` — Operation intervals (`OpEvent`), strict real-time precedence (`RealTimeBefore`, `rt_irrefl`, `rt_trans`, `rt_asym`), program order read off the events (`ProgramBefore`: same process, and the first returned strictly before the second was invoked), sequential object specifications (`SeqSpec`), and prefix-closed sequential executions (`SeqExec`, `seq_exec_prefix`). After Herlihy & Wing (1990).
-- `Consistency.Linearizability` — Concurrent histories (`History`) and two consistency conditions on them. In a history a process has one operation at a time: two operations of one process are the same operation, or one returned strictly before the other was invoked (`History.one_at_a_time`). Herlihy and Wing (1990) call a history well-formed when each process's part of it is sequential; they order invocations and responses in one sequence, and here they have times, so a response and the next invocation of its process need different times. So two operations of one process whose intervals share an instant, if only an endpoint, are the same operation (`same_proc_same_instant_same_op`), and program order relates any two different operations of one process, one way or the other. Both conditions order the operations by an injective numbering with natural numbers, so each operation has finitely many before it. The operations on one object are valid under a numbering (`ObjOrderValid`) when each is a legal step from the initial state, if it is the first, or from the post-state of its immediate predecessor on the object. Sequential consistency (`SeqConsistent`) asks for a numbering that respects program order; linearizability (`Linearizable`) asks for one that respects linearization points inside the operations' intervals. A linearization respects real-time order (`linearizable_respects_rt`), and every linearizable history is sequentially consistent (`linearizable_implies_sc`). Under such a numbering, the operations on an object up to any one of them, taken in order, form a finite run of the object's specification from its initial state (`obj_order_valid_gives_run`). A **locality theorem** (`locality_with_distinct_points`): per-object witnesses with distinct linearization points (`ObjLinearizable`) compose into a linearization of the whole history, when the objects have distinct numbers below a bound. After Lamport (1979) and Herlihy & Wing (1990).
+- `Consistency.History` — Sequential specifications of objects (`SeqSpec`) and their executions (`SeqExec`), which are prefix-closed (`seq_exec_prefix`). After Herlihy & Wing (1990).
+- `Consistency.Linearizability` — Histories and two consistency conditions on them, as Herlihy and Wing define them. A history (`History`) is a finite list of invocations and responses (`Event`), each by one process on one object. An invocation that no matching response follows is pending. The parts of a history on one process (`at`) and on one object (`on`) are histories too, and a history is well formed (`WellFormed`) when its part on each process is sequential (`Sequential`), so a process with a pending invocation invokes nothing after it. An operation is an invocation with its response, and is named by its process and its number in that process. One comes before another (`Before`) when its response precedes the other's invocation. A history is sequentially consistent (`SeqConsistent`) when responses can be added at its end so that the result is well formed and, without the invocations that are still pending (`complete`), equivalent to a legal sequential history: one where the operations on each object are an execution of its specification (`Legal`). So each pending invocation may be answered or left out. That is condition L1 of the paper. For sequential consistency the rule on pending invocations is ours, since the paper is silent on it. A history is linearizable (`Linearizable`) when the sequential history also keeps the order of the operations, which is condition L2, in the form corrected in 2021: as printed in 1990, it lets a read return a value whose write was not yet invoked. Every linearizable history is sequentially consistent (`linearizable_implies_sc`). A specification is given the process and the operation, and `any_process` turns one that ignores the process into one of these. The definitions ask that object names can be compared, which the paper does not: see [What the theorems say, and what they do not](#what-the-theorems-say-and-what-they-do-not). After Herlihy & Wing (1990) and Sela, Herlihy & Petrank (2021).
+- `Consistency.HistoryParts` — Lemmas for proofs about histories: which events the parts of a history hold (`in_of_at`, `at_of_in`, `in_of_complete`, `res_in_complete`), how often a process was called and returned (`returned_of_res`, `res_of_returned`, `not_called`, `returned_before_call`), and where the operations of the sequential history come from: each was invoked in the history (`invoked_in`), and each response of the history is the response of one (`responded_in`).
 - `Consistency.Axiomatic` — Abstract executions (`AbstractExec` with `so`, `vis`, `ar`, `rt`, `conflict`) and a machine-checked hierarchy of implications between constraints on those relations:
   `StrictSerializable ⇒ Serializable ⇒ SnapshotIsolation ⇒ Causal` (`strict_ser_implies_ser`, `ser_implies_si`, `si_implies_causal`), and from `Causal` each of `ReadYourWrites`, `MonotonicReads` and `VisWithinAr`, which says that visibility lies within arbitration (`causal_implies_ryw`, `causal_implies_mr`, `causal_implies_vis_within_ar`).
   After Burckhardt (2014) and Cerone, Bernardi & Gotsman (CONCUR 2015).
@@ -180,7 +181,7 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 
 ### Layer 6 — `Impossibility`: Impossibility & Separation Results
 
-- `Impossibility.Cap` — The sequential specification of an atomic register (`atomic_reg_spec`). In a linearizable history of registers a read returns the initial value or the value of a write on the same register that is numbered before it (`linearizable_read_returns_initial_or_written`). The two-history lemma at the core of the **CAP** argument (`cap_two_history_lemma`): for no value `v` are both of two histories linearizable, one where a register is only read and the read returns `v` (`read_only_history`), and one where a write of 1 returns before a read that returns `v` (`write_then_read_history`). After Gilbert & Lynch (SIGACT News 2002).
+- `Impossibility.Cap` — The sequential specification of a read/write register (`atomic_reg_spec`), and what a linearizable history of registers says of its reads. A value that was read is the initial one, or some process asked to write it on that register, even if the write never returned (`linearizable_read_returns_initial_or_written`; sequential consistency is enough, `sc_read_returns_initial_or_written`). A read that is invoked after another process's write returned, with no other request, returns what was written (`read_after_write`). The CAP theorem of Gilbert & Lynch (SIGACT News 2002) is about such a register. It is not here yet.
 - `Impossibility.Ambiguity` — A lagging read that returns `none` does not certify that the store holds nothing for the key (`lagging_read_cannot_certify_absence`).
 - `Impossibility.Calm` — The monotone half of the **CALM** intuition: a monotone predicate (`MonotonePred`) that holds of the join of some updates holds of the join of any list with at least the same elements (`monotone_pred_holds_of_larger_fold`), and a predicate with a conflict witness (`NonMonotoneConflict`) is not monotone (`conflict_refutes_monotonicity`). After Hellerstein / Ameloot, Neven & Van den Bussche (JACM 2013).
 
@@ -188,21 +189,21 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 
 Every theorem here is checked. What is listed is the distance that remains between a statement and the known result it comes from. Each item has an issue.
 
-- **CAP** ([#3](https://github.com/zeroae/antt-distributed/issues/3)). `cap_two_history_lemma` speaks of two fixed histories. Nodes, messages, partitions and availability are not modeled, and nothing says that a partitioned node returns the same value in both histories. It is not the CAP theorem.
+- **CAP** ([#3](https://github.com/zeroae/antt-distributed/issues/3)). The library has no CAP theorem. It has the register that the theorem is about, and two theorems on its reads. Nodes, messages, partitions and availability are not modeled.
 - **Vector clocks** ([#4](https://github.com/zeroae/antt-distributed/issues/4)). `VectorClockRules` is assumed of a clock assignment, and its rule `vc_past_complete` carries the direction from clocks to happens-before. The library does not show that clocks built with `vc_tick` and `vc_join` along an execution satisfy the rules.
 - **Pasting of automata** ([#5](https://github.com/zeroae/antt-distributed/issues/5)). `compose_exec_pasting` is about one full action sequence of the composition, internal actions included and already interleaved. Lynch and Tuttle's theorem is about external traces. Nothing here hides internal actions (`is_external` is unused), and no proof uses the fields of `Compatible`.
-- **Locality** ([#7](https://github.com/zeroae/antt-distributed/issues/7)). `locality_with_distinct_points` asks for distinct linearization points for distinct operations on one object, and for distinct object numbers below a bound. Operations on one object that must share an instant have no such witness, so the theorem covers fewer histories than Herlihy and Wing's. The converse is not stated.
+- **Locality** ([#7](https://github.com/zeroae/antt-distributed/issues/7)). The library has no locality theorem. Herlihy and Wing's Theorem 1 says that a history is linearizable exactly when, for each object, its part on that object is. The definitions here are the ones it needs, but it is not stated or proved.
 - **Convergence and monotonicity** ([#8](https://github.com/zeroae/antt-distributed/issues/8)). `fold_join_same_elements` and `monotone_pred_holds_of_larger_fold` are facts about folds of lists. They are not stated about executions of `cvrdt_lts`, and there is no model of a distributed program or of coordination.
-- **Pending operations** ([#20](https://github.com/zeroae/antt-distributed/issues/20)). Every operation of a `History` has a response and a return time. An operation that was invoked and has not returned, because its process crashed or the history ends first, cannot be written down. Herlihy and Wing allow it: there, a history is linearizable when some of its pending operations can be given responses, the others dropped, and the completed history linearized. Here a write that never returned, but whose value a later read returns, must be given an invented response and return time, or left out.
 
-Two facts stand, and no issue changes them:
+Three facts stand, and no issue changes them:
 
+- **Object names.** `SeqConsistent` and `Linearizable` take a comparison of the object names, `same : Discrete Obj`. The paper has no such condition. Here a history is a list, and without the comparison neither its events on one object nor the response that matches an invocation can be picked out. For names that are numbers it is `ℕ_discrete`, from `native.Decide`. Excluded middle gives it for the names of any set (`lem_compares` in the classical library).
 - **Axiomatic models.** An `AbstractExec` has relations and no operations or return values, so each model is a constraint on the relations, not on what a client observes.
 - **Negative controls.** Each shows that the checker refuses one wrong proof of a false claim, not that the claim has no proof. The header of a control names the library theorem that refutes its claim, or says that there is none.
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
 
 ### `Transition.Temporal`
 
@@ -224,20 +225,63 @@ The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence
 | `certified_width_bound` | Changed | Delete the last two arguments, the proofs of `t_sub ≤ t_obs` and `radius cal₁ a₁ ≤ display cal₁ a₁`. The conclusion is the same. The entry in `Theorems` changed in the same way. |
 | `certified_width_bound_attained` | Changed | The component `radius … ≤ display …` is gone, so the two equations each move up one place: `.3` is now `.2`, and `.4` is now `.3`. |
 
+### Histories
+
+`Consistency.History`, `Consistency.Linearizability` and `Impossibility.Cap` change together. To port a history with times:
+
+1. **Write the events in a list.** An operation of process `p` on object `x` gives two events, `inv p x op` at `inv_t` and `res p x resp` at `ret_t`. Sort all of them by time. Where events have the same time, put the invocations before the responses, since an operation that returned at the instant when another was invoked did not precede it. You no longer need an index type, a proof of `one_at_a_time`, or invented times.
+2. **Leave out what you invented.** If you gave an operation a response only because the old form asked for one, write its invocation alone.
+3. **Give the comparison of object names,** `same : Discrete Obj`. For the one register it is `one_object`.
+4. **Wrap each specification** that ignores the process in `any_process`. So `Linearizable H (λ _. atomic_reg_spec)` becomes `Linearizable one_object (λ _. any_process atomic_reg_spec) H`.
+5. **Give the sequential history,** `order`, in place of a numbering or of points: the operations in the order of their numbers. Prove that the parts on each process agree (`equivalent`), that `order` is legal (`legal`), and for `Linearizable` that it keeps the order of the history (`l2`). `examples/src/RegisterCap.antt` has two such proofs.
+
+A history is finite now, so a family of infinitely many operations has no counterpart as one history.
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `OpEvent` | Removed | Write two events, `inv` and `res`. An operation of the sequential history is a `Call`, which has `proc`, `obj`, `op` and `resp`, and no times. |
+| `RealTimeBefore` | `Before` | It is about two operations of a history, each named by its process and its number in that process, counted from 0. Give a place in the list by which the first has returned and the second was not yet invoked, and a proof that the second has a response. |
+| `ProgramBefore` | Removed | The order within a process is the order of the list, and `SeqConsistent.equivalent` keeps it. |
+| `rt_irrefl`, `rt_trans`, `rt_asym` | Removed | Nothing replaces them. |
+| `History` | Changed | It is `List (Event Obj Op Resp)`, with no index type. |
+| `History.ev`, `History.one_at_a_time` | Removed | The list has the events. That a process has one operation at a time is `WellFormed`, which `SeqConsistent` and `Linearizable` ask of the history with the added responses. |
+| `same_proc_same_instant_same_op` | Removed | There are no instants. |
+| `SeqConsistent` | Changed | Give `same`, the specifications and then the history. Its fields are now `replies`, `well_formed`, `order`, `equivalent` and `legal`. |
+| `SeqConsistent.num`, `SeqConsistent.num_inj`, `SeqConsistent.respects_prog`, `SeqConsistent.valid_obj` | Removed | `order` has the place of `num`, `equivalent` of `respects_prog`, and `legal` of `valid_obj`. |
+| `Linearizable` | Changed | Give `same`, the specifications and then the history. Its fields are now `l1`, a `SeqConsistent`, and `l2`. |
+| `Linearizable.pt`, `Linearizable.num`, `Linearizable.num_inj`, `Linearizable.in_interval`, `Linearizable.respects_pt`, `Linearizable.valid_obj` | Removed | `l1.order` has the place of `num`, `l1.legal` of `valid_obj`, and `l2` of the points. |
+| `linearizable_implies_sc` | Changed | Call it as before. It is about the new definitions. |
+| `linearizable_respects_rt` | Removed | It is now part of the definition: use the field `Linearizable.l2`. |
+| `FirstOn`, `ImmediatelyBeforeOn`, `ObjOrderValid`, `obj_order_valid_congr` | Removed | Nothing is numbered. `Legal` says that the operations on each object are an execution of its specification. |
+| `ObjRunUpTo`, `obj_order_valid_gives_run`, `Increasing` (`inc_nil`, `inc_cons`), `op_resp` | Removed | `SeqConsistent.legal` is the execution itself, over all operations on the object (`calls_on`). For the part before one operation, use `place` and `split_exec` of `Consistency.HistoryParts`. |
+| `ObjLinearizable` | Removed | The part of `H` on `x` is `on same x H`, a history like any other. |
+| `locality_with_distinct_points` | Removed | The library has no locality theorem until [#7](https://github.com/zeroae/antt-distributed/issues/7) brings the paper's. |
+| `linearizable_read_returns_initial_or_written` | Changed | Give the linearizable history and a proof that the response `res p x (read_val v)` is in it. It concludes that `v` is 0, or that some process invoked a write of `v` on `x`. That write may be pending, and the theorem no longer says that it is ordered before the read. |
+| `cap_two_history_lemma` | Removed | The CAP theorem itself is [#3](https://github.com/zeroae/antt-distributed/issues/3). For a read after a write, use `read_after_write`. |
+| `read_only_history`, `write_then_read_history`, `SoloIdx` (`ev_solo_read`), `TwoIdx` (`ev_write`, `ev_read`) | Removed | Write the list of events, as `read_of` and `write_one` in `examples/src/RegisterCap.antt` do. |
+| `linearizable_read_only_returns_zero` | Removed | Use `linearizable_read_returns_initial_or_written`: nothing is written, so the value is 0. |
+| `linearizable_write_then_read_returns_one` | Removed | Use `read_after_write`, which is for any value and any two processes. |
+
 ### `Theorems`
 
 | 0.2 | Next | What to do |
 |---|---|---|
 | `stutter_run_invariant` | `run_invariant` | See `Transition.Temporal`. |
 | `wf_refutes_forever` | `weak_fair_refutes_forever` | See `Transition.Temporal`. |
+| `linearizable_implies_sc`, `linearizable_read_returns_initial_or_written` | Changed | See [Histories](#histories). |
+| `obj_order_valid_gives_run`, `locality_with_distinct_points`, `cap_two_history_lemma` | Removed | See [Histories](#histories). |
 
-### Examples
+### Examples and negative controls
 
 These are in the repository, not in the npm package.
 
 | 0.2 | Next | What to do |
 |---|---|---|
 | `concrete_window_width` | Changed | Delete the third argument, the proof of `t_sub ≤ t_obs`. |
+| `write_then_read_one_is_linearizable`, `write_then_read_one_is_sc`, `read_only_zero_is_linearizable`, `stale_read_after_write_is_not_linearizable` | Changed | They are about histories that the example itself writes as lists: `write_one ++ read_of 1`, `read_of 0` and `write_one ++ read_of 0`. |
+| `own_write_then_read_history`, `own_write_then_read_returns_one` | Removed | Nothing replaces them yet. |
+| `own_write`, `touching_stale_read`, `no_history_has_own_write_and_touching_stale_read` | Removed | Histories have no times, so no two operations share an instant. |
+| `bad_cap` | Changed | The claim is the same, about a history that the control itself writes as a list. |
 
 ## Upgrading from 0.1
 
@@ -469,7 +513,7 @@ These are in the repository, not in the npm package.
 - `examples/src/GCounter.antt` — Grow-only counter CvRDT: two lists with the same counter states have the same join, and "entry `p` is at least `k`" is a monotone predicate.
 - `examples/src/FencedDedup.antt` — A finite deduplicated run where a repeated debit changes nothing, a finite fenced run that starts with a grant and refuses the old owner's write after a takeover, and escrow conservation, as three separate parts (no single execution joins them).
 - `examples/src/TrueTimeCert.antt` — A 200 ppm clock: the width bound on concrete numbers, the computed ends of a certified interval, a lease guard that passes, mutual exclusion of two leases that meet, and a rate-latency backlog bound.
-- `examples/src/RegisterCap.antt` — Two register histories that are linearizable; one with a stale read after a completed write, which is not, by the two-history lemma; a process that reads its own write under sequential consistency; and a write and a stale read of one process that no history holds together, since their intervals share an instant.
+- `examples/src/RegisterCap.antt` — Two register histories that are linearizable, a write and then a read of what was written, and a read alone of the initial value; and one with a stale read after a write that returned, which is not linearizable.
 - `examples/src/Door.antt` — A door that a push may open or leave shut. On a run that is weakly fair to the pushes that open it, WF1 proves that it opens at last.
 - `examples/src/Lock.antt` — A lock that the others take and give back while one process waits to enter. On one run that is weakly fair to every action the process never enters. On a run that is strongly fair to its entry, and weakly fair to the others, it gets in.
 

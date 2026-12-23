@@ -1,0 +1,246 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Lemmas on the parts of a history (`Consistency.Linearizability`): which events a part holds, how
+-- often a process was called and returned in it, and which events of a sequentially consistent
+-- history the operations of its sequential history come from. Theorems on linearizable histories,
+-- such as those on registers in `Impossibility.Cap`, share them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
+from distributed.Consistency.Linearizability use
+    Call, Event, History, SeqConsistent, answered, at, called, calls_on, complete, events, inv,
+    keep_if, one_if, proc_of, reply, res, returned
+from distributed.Network.Channel use InList, here, in_append_inv, in_append_left, there
+from native.Decide use ℕ_discrete
+from native.List use take
+from std.Bool use Bool, cond, false, true
+from std.HLevel use Discrete
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+-- ---- Which events a part of a history holds ----
+
+in_keep_if {ℓ κ} : {P : Type κ} {A : Type ℓ} (d : Dec P) {a b : A} {rest : List A}
+    → InList a (keep_if d b rest)
+    → InList a (b ∷ rest)
+in_keep_if (yes _) h = h
+in_keep_if (no _) h = there h
+
+in_tail {ℓ} : {A : Type ℓ} {a b : A} {xs ys : List A}
+    → (InList a xs → InList a ys)
+    → InList a (b ∷ xs)
+    → InList a (b ∷ ys)
+in_tail f here = here
+in_tail f (there m) = there (f m)
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  -- The part on a process holds events of the history, and every event of that process.
+  pub in_of_at :
+      (p : ℕ) {e : Event Obj Op Resp} (es : History Obj Op Resp) → InList e (at p es) → InList e es
+  in_of_at p [] h = h
+  in_of_at p (f ∷ es) h = in_tail (λ m. in_of_at p es m) (in_keep_if (ℕ_discrete (proc_of f) p) h)
+
+  pub at_of_in : {e : Event Obj Op Resp} (es : History Obj Op Resp)
+      → InList e es
+      → InList e (at (proc_of e) es)
+  at_of_in [] h = elim h [ ]
+  at_of_in (e ∷ es) here = go (ℕ_discrete (proc_of e) (proc_of e))
+    where
+      go : (d : Dec (proc_of e ≡ proc_of e)) → InList e (keep_if d e (at (proc_of e) es))
+      go (yes _) = here
+      go (no n) = absurd (n refl)
+  at_of_in {e} (f ∷ es) (there h) = go (ℕ_discrete (proc_of f) (proc_of e)) (at_of_in es h)
+    where
+      go : (d : Dec (proc_of f ≡ proc_of e))
+          → InList e (at (proc_of e) es)
+          → InList e (keep_if d f (at (proc_of e) es))
+      go (yes _) m = there m
+      go (no _) m = m
+
+  -- `complete` leaves events out and adds none.
+  pub in_of_complete : (same : Discrete Obj) {e : Event Obj Op Resp} (es : History Obj Op Resp)
+      → InList e (complete same es)
+      → InList e es
+  in_of_complete same [] h = h
+  in_of_complete same (inv p x o ∷ es) h =
+      go (λ m. in_of_complete same es m) (answered same p x es) h
+    where
+      go : {e : Event Obj Op Resp}
+          → (InList e (complete same es) → InList e es)
+          → (b : Bool) → InList e (cond b (inv p x o ∷ complete same es) (complete same es))
+          → InList e (inv p x o ∷ es)
+      go rec true h = in_tail rec h
+      go rec false m = there (rec m)
+  in_of_complete same (res p x r ∷ es) h = in_tail (λ m. in_of_complete same es m) h
+
+  -- `complete` keeps every response.
+  pub res_in_complete :
+      (same : Discrete Obj) {q : ℕ} {y : Obj} {s : Resp} (es : History Obj Op Resp)
+      → InList (res q y s) es
+      → InList (res q y s) (complete same es)
+  res_in_complete same [] h = elim h [ ]
+  res_in_complete same (inv p x o ∷ es) (there h) =
+      go (answered same p x es) (res_in_complete same es h)
+    where
+      go : {e : Event Obj Op Resp} (b : Bool)
+          → InList e (complete same es)
+          → InList e (cond b (inv p x o ∷ complete same es) (complete same es))
+      go true m = there m
+      go false m = m
+  res_in_complete same (res p x r ∷ es) here = here
+  res_in_complete same (res p x r ∷ es) (there h) = there (res_in_complete same es h)
+
+  -- The added responses hold no invocation.
+  pub no_inv_in_replies :
+      {q : ℕ} {y : Obj} {o : Op} (rs : List (ℕ × Obj × Resp)) → ¬ InList (inv q y o) (map reply rs)
+  no_inv_in_replies [] h = elim h [ ]
+  no_inv_in_replies (r ∷ rs) (there h) = no_inv_in_replies rs h
+
+  -- The events of a list of operations are the invocation and the response of each.
+  pub inv_in_events : (S : List (Call Obj Op Resp)) {c : Call Obj Op Resp}
+      → InList c S
+      → InList (inv c.proc c.obj c.op) (events S)
+  inv_in_events [] h = elim h [ ]
+  inv_in_events (c ∷ S) here = here
+  inv_in_events (d ∷ S) (there h) = there (there (inv_in_events S h))
+
+  pub call_of_res : {q : ℕ} {y : Obj} {s : Resp} (S : List (Call Obj Op Resp))
+      → InList (res q y s) (events S)
+      → (c : Call Obj Op Resp) × InList c S × (c.proc ≡ q) × (c.obj ≡ y) × (c.resp ≡ s)
+  call_of_res [] h = elim h [ ]
+  call_of_res (c ∷ S) (there here) = (c, here, refl, refl, refl)
+  call_of_res (c ∷ S) (there (there h)) = let w = call_of_res S h in (w.0, there w.1, w.2, w.3, w.4)
+
+  -- Where an operation stands in a list of operations.
+  pub record Place (S : List (Call Obj Op Resp)) (c : Call Obj Op Resp) : Type ℓ where
+    pub before : List (Call Obj Op Resp)
+    pub after : List (Call Obj Op Resp)
+    pub split : S ≡ before ++ (c ∷ after)
+
+  pub place : (S : List (Call Obj Op Resp)) {c : Call Obj Op Resp} → InList c S → Place S c
+  place [] h = elim h [ ]
+  place (c ∷ S) here = record { before = []; after = S; split = refl }
+  place (d ∷ S) (there h) =
+      let w = place S h in
+      record { before = d ∷ w.before; after = w.after; split = ap (λ l. d ∷ l) w.split }
+
+  -- An execution over two lists of operations, one after the other, is an execution over each.
+  pub split_exec :
+      {spec : SeqSpec (ℕ × Op) Resp} (same : Discrete Obj) (x : Obj) (A B : List (Call Obj Op Resp))
+      {s t : spec.State}
+      → SeqExec spec s (calls_on same x (A ++ B)) t
+      → (m : spec.State) × SeqExec spec s (calls_on same x A) m
+        × SeqExec spec m (calls_on same x B) t
+  split_exec same x [] B run = (_, seq_nil, run)
+  split_exec {spec} same x (c ∷ A) B {s} {t} run =
+      go (same c.obj x) (λ s' r. split_exec same x A B {s = s'} r) run
+    where
+      go : (d : Dec (c.obj ≡ x))
+          → ((s' : spec.State)
+              → SeqExec spec s' (calls_on same x (A ++ B)) t
+              → (m : spec.State) × SeqExec spec s' (calls_on same x A) m
+                × SeqExec spec m (calls_on same x B) t)
+          → SeqExec spec s (keep_if d ((c.proc, c.op), c.resp) (calls_on same x (A ++ B))) t
+          → (m : spec.State) × SeqExec spec s
+              (keep_if d ((c.proc, c.op), c.resp) (calls_on same x A))
+              m
+            × SeqExec spec m (calls_on same x B) t
+      go (yes _) rec (seq_step h rest) = let r = rec _ rest in (r.0, seq_step h r.1, r.2)
+      go (no _) rec rest = rec s rest
+
+-- ---- How often a process was called and returned ----
+
+pub one_if_same {κ} : {P : Type κ} (d : Dec P) (n : ℕ) → P → one_if d n ≡ suc n
+one_if_same (yes _) n h = refl
+one_if_same (no f) n h = absurd (f h)
+
+pub one_if_le {κ} : {P : Type κ} (d : Dec P) (n : ℕ) → n ≤ one_if d n
+one_if_le (yes _) n = omega
+one_if_le (no _) n = omega
+
+pub one_if_mono {κ} : {P : Type κ} (d : Dec P) {m n : ℕ} → m ≤ n → one_if d m ≤ one_if d n
+one_if_mono (yes _) h = omega h
+one_if_mono (no _) h = h
+
+pub one_if_cancel {κ} : {P : Type κ} (d : Dec P) {m n : ℕ} → one_if d m ≤ one_if d n → m ≤ n
+one_if_cancel (yes _) h = omega h
+one_if_cancel (no _) h = h
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  -- A process with a response has returned, and one that has returned has a response.
+  pub returned_of_res : {q : ℕ} {y : Obj} {r : Resp} (es : History Obj Op Resp)
+      → InList (res q y r) es
+      → 0 < returned q es
+  returned_of_res [] m = elim m [ ]
+  returned_of_res (inv p x o ∷ es) (there m) = returned_of_res es m
+  returned_of_res (res p x r ∷ es) here = omega (one_if_same (ℕ_discrete p p) (returned p es) refl)
+  returned_of_res {q} (res p x r ∷ es) (there m) =
+      omega (returned_of_res es m, one_if_le (ℕ_discrete p q) (returned q es))
+
+  pub res_of_returned : (q : ℕ) (es : History Obj Op Resp)
+      → 0 < returned q es
+      → (y : Obj) × (r : Resp) × InList (res q y r) es
+  res_of_returned q [] h = absurd (omega h)
+  res_of_returned q (inv p x o ∷ es) h = let w = res_of_returned q es h in (w.0, w.1, there w.2)
+  res_of_returned q (res p x r ∷ es) h = go (ℕ_discrete p q) (λ k. res_of_returned q es k) h
+    where
+      go : (d : Dec (p ≡ q))
+          → (0 < returned q es → (y : Obj) × (s : Resp) × InList (res q y s) es)
+          → 0 < one_if d (returned q es)
+          → (y : Obj) × (s : Resp) × InList (res q y s) (res p x r ∷ es)
+      go (yes e) rec k = (x, r, subst (λ n. InList (res n x r) (res p x r ∷ es)) e here)
+      go (no _) rec k = let w = rec k in (w.0, w.1, there w.2)
+
+  -- A process with no invocation was not called.
+  pub not_called : (q : ℕ) (es : History Obj Op Resp)
+      → ((x : Obj) (o : Op) → ¬ InList (inv q x o) es)
+      → called q es ≡ 0
+  not_called q [] none = refl
+  not_called q (inv p x o ∷ es) none =
+      go (ℕ_discrete p q) (not_called q es λ y w m. none y w (there m))
+    where
+      go : (d : Dec (p ≡ q)) → called q es ≡ 0 → one_if d (called q es) ≡ 0
+      go (yes e) h = absurd (none x o (subst (λ n. InList (inv n x o) (inv p x o ∷ es)) e here))
+      go (no _) h = h
+  not_called q (res _ _ _ ∷ es) none = not_called q es λ y w m. none y w (there m)
+
+  -- In a list of operations, as long as the operation `d` was not invoked, only operations that stand
+  -- before it have returned.
+  pub returned_before_call :
+      (p : ℕ) (A : List (Call Obj Op Resp)) (d : Call Obj Op Resp) (B : List (Call Obj Op Resp))
+      (k : ℕ)
+      → called d.proc (take k (events (A ++ (d ∷ B)))) ≤ returned d.proc (events A)
+      → returned p (take k (events (A ++ (d ∷ B)))) ≤ returned p (events A)
+  returned_before_call p [] d B zero h = omega
+  returned_before_call p [] d B (suc k) h = absurd (
+      omega (h,
+        one_if_same (ℕ_discrete d.proc d.proc)
+          (called d.proc (take k (res d.proc d.obj d.resp ∷ events B))) refl))
+  returned_before_call p (c ∷ A) d B zero h = omega
+  returned_before_call p (c ∷ A) d B (suc zero) h = omega
+  returned_before_call p (c ∷ A) d B (suc (suc k)) h =
+      one_if_mono (ℕ_discrete c.proc p)
+        (returned_before_call p A d B k (one_if_cancel (ℕ_discrete c.proc d.proc) h))
+
+-- ---- The sequential history of a sequentially consistent history ----
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp} (L : SeqConsistent same specs H) where
+  -- Every invocation of the sequential history is one of `H`.
+  pub invoked_in : {d : Call Obj Op Resp} → InList d L.order → InList (inv d.proc d.obj d.op) H
+  invoked_in {d} m =
+      let in_S = at_of_in (events L.order) (inv_in_events L.order m) in
+      let in_H' : InList (inv d.proc d.obj d.op) (H ++ map reply L.replies) =
+        in_of_complete same _ (
+          in_of_at d.proc _
+            (subst (λ l. InList (inv d.proc d.obj d.op) l) (sym (L.equivalent d.proc)) in_S)) in
+      elim (in_append_inv H _ in_H') [ inl h ↦ h | inr h ↦ absurd (no_inv_in_replies L.replies h) ]
+
+  -- Every response of `H` is the response of an operation of the sequential history.
+  pub responded_in : {p : ℕ} {x : Obj} {r : Resp}
+      → InList (res p x r) H
+      → (c : Call Obj Op Resp) × InList c L.order × (c.proc ≡ p) × (c.obj ≡ x) × (c.resp ≡ r)
+  responded_in {p} {x} {r} m =
+      let in_C = res_in_complete same (H ++ map reply L.replies) (in_append_left H _ m) in
+      call_of_res L.order
+        (in_of_at p _ (subst (λ l. InList (res p x r) l) (L.equivalent p) (at_of_in _ in_C)))
