@@ -1,0 +1,572 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The cuts and the consistent cuts of a computation, their two lattices, and the time of a cut, which
+-- says whether the cut is consistent.
+-- Follows Mattern (1989), "Virtual Time and Global States of Distributed Systems", sections 3 and 7.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from distributed.Algebra.Semilattice use JoinSemilattice, MeetLattice, le
+from distributed.Network.Channel use
+    InList, here, in_append_left, in_append_right, in_cons_inv, there
+from distributed.Time.Computation use
+    Acyclic, Before, Computation, FinitePast, Processes, UpTo, processes_finite_past
+from distributed.Time.HappensBefore use hb_local
+from distributed.Time.VectorClock use
+    AdvanceRule, VC, before_entry_lt, clock_or_zero, knows, mattern_theorem_10,
+    merged, vc_advance_at, vc_join, vc_join_left, vc_join_lub, vc_join_right, vc_le, vc_le_antisymm,
+    vc_le_refl, vc_le_trans, vc_zero
+from native.Bridge use le_prop
+from native.Decide use dec_le, dec_lt, ℕ_discrete
+from native.Nat use ℕ_set
+from std.Bool use
+    Bool, Bool-discrete, Bool-set, and-eq-true_iff, cond, false, false≢true, or_assoc, or_comm,
+    or_self, true, ◌&&◌, ◌||◌
+from std.HLevel use is_prop→PathP, ¬_prop, ×_prop, ×₃_prop, Π_prop, Σ_prop_path, →_prop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A finite set of events that has, with each event, all that come before it in the order `R`.
+-- `has` says of each event whether it is in the set. The set is finite when some list has all its
+-- events; then some list has exactly its events (`closed_set_listed`). That is a fact about the
+-- set and not data in it, so two of these with the same events are equal (`closed_set_path`).
+pub record ClosedSet {E : Type 0} (R : E → E → Type 0) : Type 0 where
+  pub has : E → Bool
+  pub finite : ∥ ((l : List E) × ((e : E) → has e ≡ true → InList e l)) ∥₁
+  pub closed : (d e : E) → R d e → has e ≡ true → has d ≡ true
+
+-- The order of the events of one process, `<_l` in the paper.
+abbrev pub LocalBefore : (C : Computation) → C.Event → C.Event → Type 0
+LocalBefore C a b = (C.proc a ≡ C.proc b) × (C.nth a < C.nth b)
+
+-- Definition 1: a finite set of events that has, with each event, all earlier ones of its process.
+-- It may have no event of some process. The paper assumes an initial event for each process instead.
+abbrev pub Cut : Computation → Type 0
+Cut C = ClosedSet (LocalBefore C)
+
+-- Definition 3: a finite set of events that has, with each event, all that happened before it.
+abbrev pub ConsistentCut : Computation → Type 0
+ConsistentCut C = ClosedSet (Before C)
+
+-- A cut is consistent when it has, with each event, all that happened before it.
+abbrev pub Consistent : (C : Computation) → Cut C → Type 0
+Consistent C X = (d e : C.Event) → Before C d e → X.has e ≡ true → X.has d ≡ true
+
+-- Every consistent cut is a cut.
+abbrev pub as_cut : (C : Computation) → ConsistentCut C → Cut C
+as_cut C X = record { has = X.has; finite = X.finite; closed = λ d e l. X.closed d e (hb_local l) }
+
+-- Inclusion: each event of `X` is in `Y`. The paper's Definition 2 calls `Y` later than `X`.
+abbrev pub Within : {E : Type 0} {R S : E → E → Type 0} → ClosedSet R → ClosedSet S → Type 0
+Within {E = E} X Y = (e : E) → X.has e ≡ true → Y.has e ≡ true
+
+-- ---- Union, intersection, and the two lattices ----
+
+-- `or-eq-true_iff` of `std.Bool` with a choice in place of its truncated "or".
+pub either_iff : (a b : Bool) → ((a || b) ≡ true) ↔ ((a ≡ true) ⊎ (b ≡ true))
+either_iff true b = (λ _. inl refl, λ _. refl)
+either_iff false b = (λ h. inr h, λ h. elim h [ inl e ↦ absurd (cc e) | inr e ↦ e ])
+
+or_absorbs : (a b : Bool) → (a ≡ true → b ≡ true) → (a || b) ≡ b
+or_absorbs true b f = sym (f refl)
+or_absorbs false b f = refl
+
+-- The members of a list that a test accepts.
+listed_part : {E : Type 0} (has : E → Bool) (l : List E)
+    → (k : List E) × ((e : E) → InList e k ↔ (InList e l × (has e ≡ true)))
+listed_part has [] = ([], λ e. (λ i. elim i [ ], λ p. p.0))
+listed_part {E} has (x ∷ l) = go (has x) refl (listed_part has l)
+  where
+    go : (b : Bool)
+        → has x ≡ b
+        → (k : List E) × ((e : E) → InList e k ↔ (InList e l × (has e ≡ true)))
+        → (k : List E) × ((e : E) → InList e k ↔ (InList e (x ∷ l) × (has e ≡ true)))
+    go true eq r = (x ∷ r.0,
+        λ e.
+          (λ i. elim (in_cons_inv i) [
+            | inl ex ↦ (subst (λ z. InList z (x ∷ l)) (sym ex) here, ap has ex ∙ eq)
+            | inr j ↦ let p = (r.1 e).0 j in (there p.0, p.1)
+          ],
+            λ p. elim (in_cons_inv p.0) [
+              | inl ex ↦ subst (λ z. InList z (x ∷ r.0)) (sym ex) here
+              | inr j ↦ there ((r.1 e).1 (j, p.1))
+            ]))
+    go false eq r = (r.0,
+        λ e. (λ i. let p = (r.1 e).0 i in (there p.0, p.1),
+          λ p. elim (in_cons_inv p.0) [
+            | inl ex ↦ absurd (cc (p.1, eq, ex))
+            | inr j ↦ (r.1 e).1 (j, p.1)
+          ]))
+
+mod _ {E : Type 0} {R : E → E → Type 0} where
+  -- "Finite" as the paper means it: some list has exactly the events of the set.
+  pub closed_set_listed :
+      (X : ClosedSet R) → ∥ ((l : List E) × ((e : E) → InList e l ↔ (X.has e ≡ true))) ∥₁
+  closed_set_listed X = ∥∥₁_map X.finite λ l.
+      let k = listed_part X.has l.0 in
+      (k.0, λ e. (λ i. ((k.1 e).0 i).1, λ h. (k.1 e).1 (l.1 e h, h)))
+
+  -- Two closed sets with the same events are equal.
+  pub closed_set_path : (X Y : ClosedSet R) → ((e : E) → X.has e ≡ Y.has e) → X ≡ Y
+  closed_set_path X Y h = λ i. record {
+    has = p i;
+    finite =
+        is_prop→PathP (λ j. ∥ ((l : List E) × ((e : E) → p j e ≡ true → InList e l)) ∥₁)
+          (λ j. ∥∥₁_prop) X.finite Y.finite i;
+    closed =
+        is_prop→PathP (λ j. (d e : E) → R d e → p j e ≡ true → p j d ≡ true)
+          (λ j. Π_prop λ d. Π_prop λ e. →_prop (→_prop (Bool-set (p j d) true))) X.closed Y.closed
+          i;
+  }
+    where
+      p : X.has ≡ Y.has
+      p = fun_ext h
+
+  abbrev pub intersection : ClosedSet R → ClosedSet R → ClosedSet R
+  intersection X Y = record {
+    has = λ e. X.has e && Y.has e;
+    finite =
+        ∥∥₁_map X.finite λ l. (l.0, λ e h. l.1 e ((and-eq-true_iff (X.has e) (Y.has e)).0 h).0);
+    closed = λ d e r h.
+        let k = (and-eq-true_iff (X.has e) (Y.has e)).0 h in
+        (and-eq-true_iff (X.has d) (Y.has d)).1 (X.closed d e r k.0, Y.closed d e r k.1);
+  }
+
+  abbrev pub union : ClosedSet R → ClosedSet R → ClosedSet R
+  union X Y = record {
+    has = λ e. X.has e || Y.has e;
+    finite = ∥∥₁_elim X.finite ∥∥₁_prop λ l. ∥∥₁_map Y.finite λ r. (l.0 ++ r.0,
+        λ e h. elim ((either_iff (X.has e) (Y.has e)).0 h) [
+          | inl x ↦ in_append_left l.0 r.0 (l.1 e x)
+          | inr y ↦ in_append_right l.0 r.0 (r.1 e y)
+        ]);
+    closed = λ d e r h.
+        (either_iff (X.has d) (Y.has d)).1 (elim ((either_iff (X.has e) (Y.has e)).0 h) [
+          | inl x ↦ inl (X.closed d e r x)
+          | inr y ↦ inr (Y.closed d e r y)
+        ]);
+  }
+
+  -- The set with no event.
+  abbrev pub empty : ClosedSet R
+  empty = record {
+    has = λ _. false;
+    finite = ∣ ([], λ e h. absurd (false≢true h)) ∣₁;
+    closed = λ d e r h. h;
+  }
+
+abbrev pub closed_set_joins : {E : Type 0} → (E → E → Type 0) → JoinSemilattice {0}
+closed_set_joins R = record {
+  A = ClosedSet R;
+  bot = empty;
+  join = union;
+  join_assoc = λ X Y Z.
+      closed_set_path (union (union X Y) Z) (union X (union Y Z))
+        λ e. or_assoc (X.has e) (Y.has e) (Z.has e);
+  join_comm = λ X Y. closed_set_path (union X Y) (union Y X) λ e. or_comm (X.has e) (Y.has e);
+  join_idem = λ X. closed_set_path (union X X) X λ e. or_self (X.has e);
+  join_bot_left = λ X. closed_set_path (union empty X) X λ e. refl;
+}
+
+-- The order of the lattices below is inclusion.
+pub closed_set_le_iff : {E : Type 0} {R : E → E → Type 0} (X Y : ClosedSet R)
+    → le {L = closed_set_joins R} X Y ↔ Within X Y
+closed_set_le_iff X Y =
+    (λ eq e h. ap (λ Z. Z.has e) (sym eq) ∙ (either_iff (X.has e) (Y.has e)).1 (inl h),
+      λ w. closed_set_path (union X Y) Y λ e. or_absorbs (X.has e) (Y.has e) (w e))
+
+abbrev pub closed_sets : {E : Type 0} → (E → E → Type 0) → MeetLattice {0}
+closed_sets R = record {
+  joins = closed_set_joins R;
+  meet = intersection;
+  meet_left = λ X Y.
+      (closed_set_le_iff (intersection X Y) X).1
+        λ e h. ((and-eq-true_iff (X.has e) (Y.has e)).0 h).0;
+  meet_right = λ X Y.
+      (closed_set_le_iff (intersection X Y) Y).1
+        λ e h. ((and-eq-true_iff (X.has e) (Y.has e)).0 h).1;
+  meet_greatest = λ X Y Z f g. (closed_set_le_iff Z (intersection X Y)).1 λ e h.
+      (and-eq-true_iff (X.has e) (Y.has e)).1
+        ((closed_set_le_iff Z X).0 f e h, (closed_set_le_iff Z Y).0 g e h);
+}
+
+-- The lattice of the cuts, and that of the consistent cuts.
+abbrev pub cut_lattice : Computation → MeetLattice {0}
+cut_lattice C = closed_sets (LocalBefore C)
+
+abbrev pub consistent_cut_lattice : Computation → MeetLattice {0}
+consistent_cut_lattice C = closed_sets (Before C)
+
+-- Theorem 1: the cuts form a lattice (`cut_lattice`) with union and intersection, and its order is
+-- inclusion.
+pub mattern_theorem_1 : (C : Computation) (X Y : Cut C)
+    → (le {L = (cut_lattice C).joins} X Y ↔ Within X Y)
+      × ((e : C.Event)
+          → (((cut_lattice C).joins.join X Y).has e ≡ true) ↔ ((X.has e ≡ true) ⊎ (Y.has e ≡ true)))
+      × ((e : C.Event)
+          → (((cut_lattice C).meet X Y).has e ≡ true) ↔ ((X.has e ≡ true) × (Y.has e ≡ true)))
+mattern_theorem_1 C X Y = (closed_set_le_iff X Y, λ e. either_iff (X.has e) (Y.has e),
+    λ e. and-eq-true_iff (X.has e) (Y.has e))
+
+-- Theorem 2: the consistent cuts form a sublattice of the cuts. They have the same order, the same
+-- union and the same intersection.
+pub mattern_theorem_2 : (C : Computation) (X Y : ConsistentCut C)
+    → (le {L = (consistent_cut_lattice C).joins} X Y
+        ↔ le {L = (cut_lattice C).joins} (as_cut C X) (as_cut C Y))
+      × (as_cut C ((consistent_cut_lattice C).joins.join X Y)
+          ≡ (cut_lattice C).joins.join (as_cut C X) (as_cut C Y))
+      × (as_cut C ((consistent_cut_lattice C).meet X Y)
+          ≡ (cut_lattice C).meet (as_cut C X) (as_cut C Y))
+mattern_theorem_2 C X Y =
+    let a = closed_set_le_iff X Y in
+    let b = closed_set_le_iff (as_cut C X) (as_cut C Y) in
+    ((λ h. b.1 (a.0 h), λ h. a.1 (b.0 h)),
+      closed_set_path (as_cut C (union X Y)) (union (as_cut C X) (as_cut C Y)) λ e. refl,
+      closed_set_path (as_cut C (intersection X Y)) (intersection (as_cut C X) (as_cut C Y))
+        λ e. refl)
+
+-- ---- The least upper bound of the clocks in a finite set of events ----
+
+-- `t` is the least upper bound of the clocks `V` of the events in the set.
+abbrev pub IsSup : {E : Type 0} → (E → Bool) → (E → VC) → VC → Type 0
+IsSup {E = E} has V t =
+    ((e : E) → has e ≡ true → vc_le (V e) t)
+    × ((u : VC) → ((e : E) → has e ≡ true → vc_le (V e) u) → vc_le t u)
+
+pub sup_unique :
+    {E : Type 0} (has : E → Bool) (V : E → VC) {t u : VC} → IsSup has V t → IsSup has V u → t ≡ u
+sup_unique has V {t} {u} h k = vc_le_antisymm (h.1 u k.0) (k.1 t h.0)
+
+is_sup_prop : {E : Type 0} (has : E → Bool) (V : E → VC) (t : VC) → IsProp (IsSup has V t)
+is_sup_prop has V t =
+    ×_prop (Π_prop λ e. →_prop (Π_prop λ i. le_prop)) (Π_prop λ u. →_prop (Π_prop λ i. le_prop))
+
+sup_list : {E : Type 0} → (E → Bool) → (E → VC) → List E → VC
+sup_list has V [] = vc_zero
+sup_list has V (e ∷ l) = cond (has e) (vc_join (V e) (sup_list has V l)) (sup_list has V l)
+
+-- `t` is an upper bound for the members of `l`, the least one, and each entry of it is attained.
+abbrev SupFacts : {E : Type 0} → (E → Bool) → (E → VC) → List E → VC → Type 0
+SupFacts {E = E} has V l t =
+    ((e : E) → InList e l → has e ≡ true → vc_le (V e) t)
+    × ((u : VC) → ((e : E) → has e ≡ true → vc_le (V e) u) → vc_le t u)
+    × ((p : ℕ) → (t p ≡ 0) ⊎ ((e : E) × (has e ≡ true) × (V e p ≡ t p)))
+
+sup_step : {E : Type 0} (has : E → Bool) (V : E → VC) (x : E) (l : List E) (rest : VC) (b : Bool)
+    → has x ≡ b
+    → SupFacts has V l rest
+    → SupFacts has V (x ∷ l) (cond b (vc_join (V x) rest) rest)
+sup_step has V x l rest true eq ih =
+    (λ e i h. elim (in_cons_inv i) [
+      | inl ex ↦ subst (λ z. vc_le (V z) (vc_join (V x) rest)) (sym ex) (vc_join_left (V x) rest)
+      | inr j ↦ vc_le_trans (ih.0 e j h) (vc_join_right (V x) rest)
+    ],
+      λ u h. (vc_join_lub (V x) rest u).1 (h x eq, ih.1 u h),
+      λ p. elim (dec_le (V x p) (rest p)) [
+        | yes le ↦ elim (ih.2 p) [
+          | inl z ↦ inl (grind (z, le))
+          | inr w ↦ inr (w.0, w.1, w.2 ∙ grind le)
+        ]
+        | no nle ↦ inr (x, eq, grind nle)
+      ])
+sup_step has V x l rest false eq ih =
+    (λ e i h. elim (in_cons_inv i) [ inl ex ↦ absurd (cc (h, eq, ex)) | inr j ↦ ih.0 e j h ], ih.1,
+      ih.2)
+
+sup_of_list :
+    {E : Type 0} (has : E → Bool) (V : E → VC) (l : List E) → SupFacts has V l (sup_list has V l)
+unfolding sup_list
+sup_of_list has V [] = (λ e i. elim i [ ], λ u h p. omega, λ p. inl refl)
+sup_of_list has V (x ∷ l) = sup_step has V x l (sup_list has V l) (has x) refl (sup_of_list has V l)
+
+time_exists :
+    {E : Type 0} {R : E → E → Type 0} (V : E → VC) (X : ClosedSet R) → (t : VC) × IsSup X.has V t
+time_exists V X =
+    ∥∥₁_elim X.finite (λ t u. Σ_prop_path (is_sup_prop X.has V) (sup_unique X.has V t.1 u.1))
+      λ l.
+        let s = sup_of_list X.has V l.0 in (sup_list X.has V l.0, (λ e h. s.0 e (l.1 e h) h, s.1))
+
+-- The time of a cut: the least upper bound of the clocks `V` of its events (`time_is_sup`), and zero
+-- if it has none (`time_empty`). It is defined for any number of processes. With `n` of them it is
+-- the paper's (`mattern_definition_5`).
+pub time : {E : Type 0} {R : E → E → Type 0} → (E → VC) → ClosedSet R → VC
+time V X = (time_exists V X).0
+
+mod _ {E : Type 0} {R : E → E → Type 0} (V : E → VC) where
+  pub time_is_sup : (X : ClosedSet R) → IsSup X.has V (time V X)
+  unfolding time
+  time_is_sup X = (time_exists V X).1
+
+  -- Each entry is zero or the entry of some event in the set.
+  pub time_attained : (X : ClosedSet R) (p : ℕ)
+      → ∥ ((time V X p ≡ 0) ⊎ ((e : E) × (X.has e ≡ true) × (V e p ≡ time V X p))) ∥₁
+  time_attained X p = ∥∥₁_map X.finite λ l.
+      let s = sup_of_list X.has V l.0 in
+      let eq : sup_list X.has V l.0 ≡ time V X =
+        sup_unique X.has V (λ e h. s.0 e (l.1 e h) h, s.1) (time_is_sup X) in
+      subst (λ t. (t p ≡ 0) ⊎ ((e : E) × (X.has e ≡ true) × (V e p ≡ t p))) eq (s.2 p)
+
+  pub time_empty : (X : ClosedSet R) → ((e : E) → X.has e ≡ false) → time V X ≡ vc_zero
+  time_empty X none_in =
+      vc_le_antisymm ((time_is_sup X).1 vc_zero λ e h. absurd (cc (h, none_in e))) λ i. omega
+
+-- ---- The last event of each process ----
+
+-- `o` is the paper's `c_p`: the last event of process `p` in the set, or nothing if the set has no
+-- event of `p`.
+abbrev pub IsLast : (C : Computation) → (C.Event → Bool) → ℕ → Option C.Event → Type 0
+IsLast C has p none = (e : C.Event) → has e ≡ true → C.proc e ≢ p
+IsLast C has p (some c) =
+    (has c ≡ true)
+    × (C.proc c ≡ p)
+    × ((e : C.Event) → has e ≡ true → C.proc e ≡ p → C.nth e ≤ C.nth c)
+
+is_last_prop : (C : Computation) (has : C.Event → Bool) (p : ℕ) (o : Option C.Event)
+    → IsProp (IsLast C has p o)
+is_last_prop C has p none = Π_prop λ e. →_prop ¬_prop
+is_last_prop C has p (some c) =
+    ×₃_prop (Bool-set (has c) true) (ℕ_set (C.proc c) p) (Π_prop λ e. →_prop (→_prop le_prop))
+
+pub last_unique : (C : Computation) (has : C.Event → Bool) (p : ℕ) (o o' : Option C.Event)
+    → IsLast C has p o
+    → IsLast C has p o'
+    → o ≡ o'
+last_unique C has p none none h k = refl
+last_unique C has p none (some c) h k = absurd (h c k.0 k.1)
+last_unique C has p (some c) none h k = absurd (k c h.0 h.1)
+last_unique C has p (some c) (some c') h k =
+    ap some (C.same_event c c' (h.1 ∙ sym k.1) (omega (h.2 c' k.0 k.1, k.2 c h.0 h.1)))
+
+-- The same among the members of a list.
+abbrev LastIn : (C : Computation) → (C.Event → Bool) → ℕ → List C.Event → Option C.Event → Type 0
+LastIn C has p l none = (e : C.Event) → InList e l → has e ≡ true → C.proc e ≢ p
+LastIn C has p l (some c) =
+    (has c ≡ true)
+    × (C.proc c ≡ p)
+    × ((e : C.Event) → InList e l → has e ≡ true → C.proc e ≡ p → C.nth e ≤ C.nth c)
+
+mod _ (C : Computation) (has : C.Event → Bool) (p : ℕ) where
+  skip : (x : C.Event) (l : List C.Event) (o : Option C.Event)
+      → ¬ ((has x ≡ true) × (C.proc x ≡ p))
+      → LastIn C has p l o
+      → LastIn C has p (x ∷ l) o
+  skip x l none n h = λ e i he pe. elim (in_cons_inv i) [
+    | inl ex ↦ n (subst (λ z. (has z ≡ true) × (C.proc z ≡ p)) ex (he, pe))
+    | inr j ↦ h e j he pe
+  ]
+  skip x l (some c) n h = (h.0, h.1,
+      λ e i he pe. elim (in_cons_inv i) [
+        | inl ex ↦ absurd (n (subst (λ z. (has z ≡ true) × (C.proc z ≡ p)) ex (he, pe)))
+        | inr j ↦ h.2 e j he pe
+      ])
+
+  take_it : (x : C.Event) (l : List C.Event) (o : Option C.Event)
+      → has x ≡ true
+      → C.proc x ≡ p
+      → LastIn C has p l o
+      → (o' : Option C.Event) × LastIn C has p (x ∷ l) o'
+  take_it x l none hx px h = (some x, (hx, px,
+      λ e i he pe. elim (in_cons_inv i) [
+        | inl ex ↦ omega (ap C.nth ex)
+        | inr j ↦ absurd (h e j he pe)
+      ]))
+  take_it x l (some c) hx px h = elim (dec_le (C.nth x) (C.nth c)) [
+    | yes le ↦ (some c, (h.0, h.1,
+        λ e i he pe. elim (in_cons_inv i) [
+          | inl ex ↦ omega (ap C.nth ex, le)
+          | inr j ↦ h.2 e j he pe
+        ]))
+    | no nle ↦ (some x, (hx, px,
+        λ e i he pe. elim (in_cons_inv i) [
+          | inl ex ↦ omega (ap C.nth ex)
+          | inr j ↦ omega (h.2 e j he pe, nle)
+        ]))
+  ]
+
+  last_of_list : (l : List C.Event) → (o : Option C.Event) × LastIn C has p l o
+  last_of_list [] = (none, λ e i. elim i [ ])
+  last_of_list (x ∷ l) =
+      let r = last_of_list l in
+      elim (Bool-discrete (has x) true) [
+        | no n ↦ (r.0, skip x l r.0 (λ h. n h.0) r.1)
+        | yes hx ↦ elim (ℕ_discrete (C.proc x) p) [
+          | no n ↦ (r.0, skip x l r.0 (λ h. n h.1) r.1)
+          | yes px ↦ take_it x l r.0 hx px r.1
+        ]
+      ]
+
+  all_in : (l : List C.Event)
+      → ((e : C.Event) → has e ≡ true → InList e l)
+      → (o : Option C.Event) → LastIn C has p l o
+      → IsLast C has p o
+  all_in l all none h = λ e he. h e (all e he) he
+  all_in l all (some c) h = (h.0, h.1, λ e he. h.2 e (all e he) he)
+
+mod _ (C : Computation) {R : C.Event → C.Event → Type 0} (X : ClosedSet R) where
+  last_exists : (p : ℕ) → (o : Option C.Event) × IsLast C X.has p o
+  last_exists p =
+      ∥∥₁_elim X.finite
+        (λ a b. Σ_prop_path (is_last_prop C X.has p) (last_unique C X.has p a.0 b.0 a.1 b.1))
+        λ l. let r = last_of_list C X.has p l.0 in (r.0, all_in C X.has p l.0 l.1 r.0 r.1)
+
+  -- The last event of process `p` in the cut, if it has one (`last_is`). The paper's `c_p`.
+  pub last : ℕ → Option C.Event
+  last p = (last_exists p).0
+
+  pub last_is : (p : ℕ) → IsLast C X.has p (last p)
+  unfolding last
+  last_is p = (last_exists p).1
+
+-- ---- Definition 5 and Theorem 6 ----
+
+-- The paper's `sup(f(0), …, f(n - 1))`.
+abbrev pub sup_below : ℕ → (ℕ → VC) → VC
+sup_below zero f = vc_zero
+sup_below (suc n) f = vc_join (sup_below n f) (f n)
+
+sup_below_le : (n : ℕ) (f : ℕ → VC) (i : ℕ) → i < n → vc_le (f i) (sup_below n f)
+sup_below_le zero f i h = absurd omega
+sup_below_le (suc n) f i h = elim (ℕ_discrete i n) [
+  | yes e ↦
+      subst (λ j. vc_le (f j) (sup_below (suc n) f)) (sym e) (vc_join_right (sup_below n f) (f n))
+  | no ne ↦ vc_le_trans (sup_below_le n f i (omega (h, ne))) (vc_join_left (sup_below n f) (f n))
+]
+
+sup_below_least :
+    (n : ℕ) (f : ℕ → VC) (u : VC) → ((i : ℕ) → vc_le (f i) u) → vc_le (sup_below n f) u
+sup_below_least zero f u h = λ p. omega
+sup_below_least (suc n) f u h =
+    (vc_join_lub (sup_below n f) (f n) u).1 (sup_below_least n f u h, h n)
+
+-- The clock of the last event of process `p` in the cut, the paper's `C(c_p)`, or zero if the cut has
+-- no event of `p`.
+abbrev pub last_clock :
+    (C : Computation) (V : C.Event → VC) {R : C.Event → C.Event → Type 0} → ClosedSet R → ℕ → VC
+last_clock C V X p = clock_or_zero V (last C X p)
+
+-- For any clocks `V` that follow the rule, with increments above zero.
+mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) where
+  up_to_le : (a b : C.Event) → UpTo C b a → vc_le (V a) (V b)
+  up_to_le a b (inl e) = subst (λ z. vc_le (V a) (V z)) e (vc_le_refl (V a))
+  up_to_le a b (inr h) = ((mattern_theorem_10 C acyclic past d above V rule a b).0.0 h).0
+
+  below_last : {R : C.Event → C.Event → Type 0} (X : ClosedSet R) (e : C.Event)
+      → X.has e ≡ true
+      → vc_le (V e) (last_clock C V X (C.proc e))
+  below_last X e he = go (last C X (C.proc e)) (last_is C X (C.proc e))
+    where
+      go : (o : Option C.Event) → IsLast C X.has (C.proc e) o → vc_le (V e) (clock_or_zero V o)
+      go none h = absurd (h e he refl)
+      go (some c) h = up_to_le e c (elim (ℕ_discrete (C.nth e) (C.nth c)) [
+        | yes eq ↦ inl (C.same_event e c (sym h.1) eq)
+        | no ne ↦ inr (hb_local (sym h.1, omega (h.2 e he refl, ne)))
+      ])
+
+  last_below : {R : C.Event → C.Event → Type 0} (X : ClosedSet R) (u : VC)
+      → ((e : C.Event) → X.has e ≡ true → vc_le (V e) u)
+      → (p : ℕ) → vc_le (last_clock C V X p) u
+  last_below X u h p = go (last C X p) (last_is C X p)
+    where
+      go : (o : Option C.Event) → IsLast C X.has p o → vc_le (clock_or_zero V o) u
+      go none k = λ i. omega
+      go (some c) k = h c k.0
+
+  time_of_lasts : {R : C.Event → C.Event → Type 0} (n : ℕ)
+      → Processes C n
+      → (X : ClosedSet R) → time V X ≡ sup_below n (last_clock C V X)
+  time_of_lasts n within X =
+      sup_unique X.has V (time_is_sup V X)
+        (λ e he.
+            vc_le_trans (below_last X e he)
+              (sup_below_le n (last_clock C V X) (C.proc e) (within e)),
+          λ u h. sup_below_least n (last_clock C V X) u (last_below X u h))
+
+  -- An event whose own entry is at most that of the last event of its process is in the cut.
+  reached : (X : Cut C) (a : C.Event) (o : Option C.Event)
+      → IsLast C X.has (C.proc a) o
+      → V a (C.proc a) ≤ clock_or_zero V o (C.proc a)
+      → X.has a ≡ true
+  reached X a none h le = absurd (
+      omega (le, above a, ap (λ f. f (C.proc a)) (rule a),
+        vc_advance_at (C.proc a) (d a) (merged C V a)))
+  reached X a (some c) h le = elim (dec_lt (C.nth a) (C.nth c)) [
+    | yes lt ↦ X.closed a c (sym h.1, lt) h.0
+    | no nlt ↦ elim (ℕ_discrete (C.nth a) (C.nth c)) [
+      | yes eq ↦ subst (λ z. X.has z ≡ true) (C.same_event c a h.1 (sym eq)) h.0
+      | no ne ↦ absurd (
+          omega
+            (before_entry_lt C acyclic past d above V rule c a (hb_local (h.1, omega (nlt, ne))),
+              le))
+    ]
+  ]
+
+  -- Theorem 6: a cut is consistent exactly when each entry of its time is the own entry of the last
+  -- event of that process in the cut, or zero if there is none. The proof is direct. The paper's goes
+  -- through time diagrams and its Theorem 4, which it does not prove.
+  pub mattern_theorem_6 :
+      (X : Cut C) → Consistent C X ↔ ((p : ℕ) → time V X p ≡ last_clock C V X p p)
+  mattern_theorem_6 X =
+      let t = time V X in
+      let sup = time_is_sup V X in
+      (λ closed p. ∥∥₁_elim (time_attained V X p) (ℕ_set (t p) (last_clock C V X p p)) λ a.
+          let ge : last_clock C V X p p ≤ t p = last_below X t sup.0 p p in
+          elim a [
+            | inl z ↦ omega (z, ge)
+            | inr w ↦ elim (knows C acyclic past d above V rule w.0 p) [
+              | inl z ↦ omega (z, w.2, ge)
+              | inr k ↦
+                  let kx : X.has k.0 ≡ true = elim k.3 [
+                    | inl eq ↦ subst (λ z. X.has z ≡ true) (sym eq) w.1
+                    | inr b ↦ closed k.0 w.0 b w.1
+                  ] in
+                  let le : V k.0 p ≤ last_clock C V X p p =
+                    subst (λ q. V k.0 p ≤ last_clock C V X q p) k.1 (below_last X k.0 kx p) in
+                  omega (w.2, k.2, le, ge)
+            ]
+          ],
+        λ own a e b he.
+          let q = C.proc a in
+          let le : V a q ≤ last_clock C V X q q =
+            omega (up_to_le a e (inr b) q, sup.0 e he q, own q) in
+          reached X a (last C X q) (last_is C X q) le)
+
+-- ---- In the paper's own terms ----
+
+-- `n` processes and no event before itself, for finitely or infinitely many events.
+mod _ (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) where
+  -- Definition 5: the time of a cut is `sup(C(c_1), …, C(c_n))`, the bound of the clocks of the last
+  -- events of the processes. A process with no event in the cut counts as zero.
+  pub mattern_definition_5 : (X : Cut C) → time V X ≡ sup_below n (last_clock C V X)
+  mattern_definition_5 =
+      time_of_lasts C acyclic (processes_finite_past C n within acyclic) d above V rule n within
+
+  -- No clock has an entry above zero from `n` on, since no event has such a process.
+  beyond : (e : C.Event) (p : ℕ) → ¬ (p < n) → V e p ≡ 0
+  beyond e p nlt =
+      elim (knows C acyclic (processes_finite_past C n within acyclic) d above V rule e p) [
+        | inl z ↦ z
+        | inr k ↦ absurd (nlt (omega (within k.0, k.1)))
+      ]
+
+  both_zero : (X : Cut C) (p : ℕ) → ¬ (p < n) → time V X p ≡ last_clock C V X p p
+  both_zero X p nlt =
+      ∥∥₁_elim (time_attained V X p) (ℕ_set (time V X p) (last_clock C V X p p)) λ a. elim a [
+        | inl z ↦ z ∙ sym (last_zero (last C X p))
+        | inr w ↦ sym w.2 ∙ beyond w.0 p nlt ∙ sym (last_zero (last C X p))
+      ]
+    where
+      last_zero : (o : Option C.Event) → clock_or_zero V o p ≡ 0
+      last_zero none = refl
+      last_zero (some c) = beyond c p nlt
+
+  -- Theorem 6: a cut is consistent exactly when `t_X = (C(c_1)[1], …, C(c_n)[n])`. From entry `n` on
+  -- there is no process, and both sides are zero.
+  pub mattern_theorem_6_n_processes :
+      (X : Cut C) → Consistent C X ↔ ((p : ℕ) → p < n → time V X p ≡ last_clock C V X p p)
+  mattern_theorem_6_n_processes X =
+      let past = processes_finite_past C n within acyclic in
+      let whole = mattern_theorem_6 C acyclic past d above V rule X in
+      (λ c p lt. whole.0 c p,
+        λ h. whole.1 λ p. elim (dec_lt p n) [ yes lt ↦ h p lt | no nlt ↦ both_zero X p nlt ])

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Bounded join-semilattices, and joins of lists of their elements.
+-- Bounded join-semilattices, joins of lists of their elements, and lattices.
 -- The monotonic semilattice property of Shapiro, Preguiça, Baquero & Zawirski (SSS 2011) asks for
 -- less than a `JoinSemilattice`: it is `MonotonicSemilattice` in `Consistency.Replicas`.
 from distributed.Network.Channel use InList, ListSubset, here, there
@@ -90,3 +90,14 @@ mod _ {ℓ} {L : JoinSemilattice {ℓ}} where
       (xs ys : List L.A) → ListSubset xs ys → ListSubset ys xs → fold_join xs ≡ fold_join ys
   fold_join_same_elements xs ys sub1 sub2 =
       le_antisymm (fold_join_list_subset xs ys sub1) (fold_join_list_subset ys xs sub2)
+
+-- A lattice: a join-semilattice in which any two elements also have a greatest lower bound. The order
+-- is `le`, the one that the join gives, so there is no second order. It has a least element, and it
+-- need not have a greatest one.
+pub record MeetLattice {ℓ} : Type (ℓ + 1) where
+  pub joins : JoinSemilattice {ℓ}
+  pub meet : joins.A → joins.A → joins.A
+  pub meet_left : (x y : joins.A) → le {L = joins} (meet x y) x
+  pub meet_right : (x y : joins.A) → le {L = joins} (meet x y) y
+  pub meet_greatest :
+      (x y z : joins.A) → le {L = joins} z x → le {L = joins} z y → le {L = joins} z (meet x y)

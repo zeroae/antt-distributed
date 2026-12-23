@@ -48,13 +48,21 @@ pub in_append_right {ℓ} : {A : Type ℓ} {x : A} (xs ys : List A) → InList x
 in_append_right [] ys h = h
 in_append_right (z ∷ xs) ys h = there (in_append_right xs ys h)
 
+-- A member of a list with a first element is that element, or a member of the rest.
+pub in_cons_inv {ℓ} :
+    {A : Type ℓ} {x y : A} {xs : List A} → InList x (y ∷ xs) → (x ≡ y) ⊎ InList x xs
+in_cons_inv here = inl refl
+in_cons_inv (there h) = inr h
+
 -- A member of two lists put together is a member of one of them.
 pub in_append_inv {ℓ} :
     {A : Type ℓ} {x : A} (xs ys : List A) → InList x (xs ++ ys) → InList x xs ⊎ InList x ys
 in_append_inv [] ys h = inr h
 in_append_inv (z ∷ xs) ys here = inl here
-in_append_inv (z ∷ xs) ys (there h) =
-    elim (in_append_inv xs ys h) [ inl m ↦ inl (there m) | inr m ↦ inr m ]
+in_append_inv (z ∷ xs) ys (there h) = elim (in_append_inv xs ys h) [
+  | inl m ↦ inl (there m)
+  | inr m ↦ inr m
+]
 
 -- Appending an element at the tail makes it a member.
 pub in_snoc_last {ℓ} : {A : Type ℓ} (xs : List A) (m : A) → InList m (xs ++ [ m ])

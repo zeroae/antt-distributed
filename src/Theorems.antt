@@ -8,6 +8,10 @@
 -- the detail.
 from Prim.Axiom use Lem
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use distributed.Algebra.Cut
+from distributed.Algebra.Cut use
+    Consistent, ConsistentCut, Cut, Within, as_cut, consistent_cut_lattice, cut_lattice, last,
+    last_clock, sup_below, time
 use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
@@ -18,7 +22,7 @@ use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
     Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
 use distributed.Algebra.Semilattice
-from distributed.Algebra.Semilattice use JoinSemilattice, fold_join
+from distributed.Algebra.Semilattice use JoinSemilattice, fold_join, le
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
@@ -61,7 +65,7 @@ use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
 from distributed.Time.VectorClock use
-    AdvanceFirstRule, AdvanceRule, VC, advance_clock, vc_incomparable, vc_lt
+    AdvanceFirstRule, AdvanceRule, VC, advance_clock, clock_or_zero, vc_incomparable, vc_lt
 use distributed.Transition.DependentChoice
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 use distributed.Transition.FairExtension
@@ -778,7 +782,7 @@ pub monotone_answer_spreads {π σ ο χ ν μ} :
     → (m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → P ((r.0.state k).replica j).state)
 monotone_answer_spreads = Replicas.monotone_answer_spreads
 
--- ---- Layer 5: Algebraic Foundations (Semilattices, PCMs, Deduplication, Network Calculus) ----
+-- ---- Layer 5: Algebraic Foundations (Semilattices, Cuts, PCMs, Deduplication, Network Calculus) ----
 
 -- Two lists with the same elements, in any order and with any duplication, have the same join: a
 -- fact about folds. The theorem on replicas is `delivery_gives_strong_eventual_consistency`.
@@ -787,6 +791,59 @@ pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.
     → ListSubset ys xs
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
 fold_join_same_elements = Semilattice.fold_join_same_elements
+
+-- Theorem 1 of Mattern (1989): the cuts of a computation form a lattice with union and intersection.
+-- A cut is a finite set of events that has, with each event, all earlier ones of its process, and it
+-- may have no event of some process. `cut_lattice` is the lattice, a `MeetLattice`, so its join and
+-- meet are the least upper and the greatest lower bound in its order `le`. The three parts say what
+-- the order, the join and the meet are: inclusion, union and intersection.
+pub mattern_theorem_1 : (C : Computation) (X Y : Cut C)
+    → (le {L = (cut_lattice C).joins} X Y ↔ Within X Y)
+      × ((e : C.Event)
+          → (((cut_lattice C).joins.join X Y).has e ≡ true) ↔ ((X.has e ≡ true) ⊎ (Y.has e ≡ true)))
+      × ((e : C.Event)
+          → (((cut_lattice C).meet X Y).has e ≡ true) ↔ ((X.has e ≡ true) × (Y.has e ≡ true)))
+mattern_theorem_1 = Cut.mattern_theorem_1
+
+-- Theorem 2 of Mattern (1989): the consistent cuts form a sublattice of the cuts. A consistent cut
+-- has, with each event, everything that happened before it. `consistent_cut_lattice` is the lattice,
+-- and its order, join and meet are those of the cuts.
+pub mattern_theorem_2 : (C : Computation) (X Y : ConsistentCut C)
+    → (le {L = (consistent_cut_lattice C).joins} X Y
+        ↔ le {L = (cut_lattice C).joins} (as_cut C X) (as_cut C Y))
+      × (as_cut C ((consistent_cut_lattice C).joins.join X Y)
+          ≡ (cut_lattice C).joins.join (as_cut C X) (as_cut C Y))
+      × (as_cut C ((consistent_cut_lattice C).meet X Y)
+          ≡ (cut_lattice C).meet (as_cut C X) (as_cut C Y))
+mattern_theorem_2 = Cut.mattern_theorem_2
+
+-- Definition 5 of Mattern (1989), with `n` processes: the time of a cut is the least upper bound of
+-- the clocks of the last events of the processes, `sup(C(c_1), …, C(c_n))`. A process with no event
+-- in the cut counts as zero. The library defines `time` for any number of processes, as the least
+-- upper bound of the clocks of all events of the cut (`Cut.time_is_sup`), and `last C X p` is the last
+-- event of process `p` in `X`, if there is one (`Cut.last_is`).
+pub mattern_definition_5 :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (X : Cut C)
+    → time V X ≡ sup_below n (last_clock C V X)
+mattern_definition_5 = Cut.mattern_definition_5
+
+-- Theorem 6 of Mattern (1989), for any number of processes: a cut is consistent exactly when, for each
+-- process, the entry of its time is the own entry of the last event of that process in the cut, or
+-- zero if there is none. The conditions are those of Theorem 10.
+pub mattern_theorem_6 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (X : Cut C)
+    → Consistent C X ↔ ((p : ℕ) → time V X p ≡ clock_or_zero V (last C X p) p)
+mattern_theorem_6 = Cut.mattern_theorem_6
+
+-- Theorem 6 in the paper's own terms: `n` processes, no event before itself, and only the first `n`
+-- entries are checked, `t_X = (C(c_1)[1], …, C(c_n)[n])`.
+pub mattern_theorem_6_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (X : Cut C)
+    → Consistent C X ↔ ((p : ℕ) → p < n → time V X p ≡ clock_or_zero V (last C X p) p)
+mattern_theorem_6_n_processes = Cut.mattern_theorem_6_n_processes
 
 -- Mutual exclusion of exclusive ownership in `excl_pcm` (Calcagno-O'Hearn-Yang 2007).
 pub excl_no_double_ownership {ℓ} :
