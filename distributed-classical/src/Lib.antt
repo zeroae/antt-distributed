@@ -10,3 +10,4 @@ pub mod FairExtension
 pub mod Pasting
 pub mod Comparable
 pub mod LinearizationPoints
+pub mod Calm

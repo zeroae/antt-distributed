@@ -1,0 +1,249 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The steps of a transducer network and its fair runs, after sections 3.1 and 3.2 of Ameloot, Neven &
+-- Van den Bussche (J. ACM 60(2), 2013). They are stated for any nodes and any local transition that is
+-- a function, so nothing here depends on queries. Each node has a buffer of messages that were sent to
+-- it and are not yet delivered. A step takes any part of one buffer, so messages arrive in any order,
+-- and what is not taken stays, so none is lost. Every finite execution goes on as a fair run.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Network.Channel use InList, ListSubset, here, in_append_left, there
+from distributed.Transition.FairExtension use Begins, Countable, OnlyFrom, extends_fairly
+from distributed.Transition.LTS use Exec, LTS
+from distributed.Transition.Temporal use
+    Enabled, Fragment, StepOrPause, TakenOften, Takes, WeakFair, of_list
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Taking a part of a buffer ----
+
+-- `Splits b m k`: each message of the buffer `b` is either taken, and is in `m`, or kept, and is in
+-- `k`. So `m` is any "submultiset" of `b` (p. 6), and `k` is the rest.
+pub data Splits {F : Type 0} : List F → List F → List F → Type 0 where
+  done : Splits [] [] []
+  take : {x : F} {b m k : List F} → Splits b m k → Splits (x ∷ b) (x ∷ m) k
+  keep : {x : F} {b m k : List F} → Splits b m k → Splits (x ∷ b) m (x ∷ k)
+
+take_all : {F : Type 0} (b : List F) → Splits b b []
+take_all [] = done
+take_all (x ∷ b) = take (take_all b)
+
+pub keep_all : {F : Type 0} (b : List F) → Splits b [] b
+keep_all [] = done
+keep_all (x ∷ b) = keep (keep_all b)
+
+cons_subset :
+    {F : Type 0} {x : F} {xs ys : List F} → ListSubset xs ys → ListSubset (x ∷ xs) (x ∷ ys)
+cons_subset s f here = here
+cons_subset s f (there h) = there (s f h)
+
+-- What is taken and what is kept were both in the buffer.
+pub splits_within : {F : Type 0} {b m k : List F} → Splits b m k → ListSubset m b × ListSubset k b
+splits_within done = (λ f h. h, λ f h. h)
+splits_within (take s) =
+    let (taken, kept) = splits_within s in (cons_subset taken, λ f h. there (kept f h))
+splits_within (keep s) =
+    let (taken, kept) = splits_within s in (λ f h. there (taken f h), cons_subset kept)
+
+-- When nothing is kept, each message of the buffer is taken.
+all_taken : {F : Type 0} (f : F) {b m k : List F} → Splits b m k → k ≡ [] → InList f b → InList f m
+all_taken f done e h = h
+all_taken f (take s) e here = here
+all_taken f (take s) e (there h) = there (all_taken f s e h)
+all_taken f (keep s) e h = absurd (cc e)
+
+-- ---- The steps ----
+
+mod _ {Node Fact Mem : Type 0} (same_node : Discrete Node)
+    -- The local transition of a node: from its memory and the messages that it gets, its new memory and
+    -- what is sent to each node. It is a function: "local transitions are deterministic" (p. 5).
+    (local : Node → Mem → List Fact → Mem × (Node → List Fact))
+    -- What each node has in memory at the start.
+    (first : Node → Mem) where
+  -- A configuration, "a pair ρ = (s, b) of functions" (p. 6): the memory of each node, and its buffer,
+  -- "the multiset of messages that have been sent to x but that have not yet been delivered to x". A
+  -- buffer is a list, in which a message counts as often as it occurs.
+  abbrev pub Configuration : Type 0
+  Configuration = (Node → Mem) × (Node → List Fact)
+
+  -- At the start all buffers are empty.
+  abbrev pub start : Configuration
+  start = (first, λ x. [])
+
+  -- What comes after `s` when node `x` takes `m` out of its buffer and keeps `k`.
+  abbrev pub moved : Configuration → Node → List Fact → List Fact → Configuration
+  moved s x m k =
+      let r = local x (s.0 x) m in
+      (λ y. elim (same_node x y) [ yes e ↦ r.0 | no e ↦ s.0 y ],
+        λ y. elim (same_node x y) [ yes e ↦ k | no e ↦ s.1 y ] ++ r.1 y)
+
+  -- The transducer network as a transition system. In a step a node `x` takes a part `m` of its buffer
+  -- and makes a local transition: a "global transition" of the paper (p. 6), with the action `(x, m)`.
+  -- "If m = ∅, we call this global transition a heartbeat transition and otherwise we call it a
+  -- delivery transition" (p. 7).
+  abbrev pub transducer_lts : LTS {0, 0}
+  transducer_lts = record {
+    State = Configuration;
+    Action = Node × List Fact;
+    Init = λ s. s ≡ start;
+    Step = λ s a t. (k : List Fact) × Splits (s.1 a.0) a.1 k × (t ≡ moved s a.0 a.1 k);
+  }
+
+  -- The transitions in which node `x` acts.
+  abbrev pub Active : Node → Configuration → Node × List Fact → Configuration → Type 0
+  Active x s a t = (a.0 ≡ x) × transducer_lts.Step s a t
+
+  -- The transitions in which the fact `f` is delivered to node `x`.
+  abbrev pub Delivers : Node → Fact → Configuration → Node × List Fact → Configuration → Type 0
+  Delivers x f s a t = (a.0 ≡ x) × InList f a.1 × transducer_lts.Step s a t
+
+  -- A run is fair "if (i) every node of N is active in an infinite number of transitions and (ii) if
+  -- for some node a fact occurs in its message buffer in an infinite number of configurations, then
+  -- this fact is delivered to that node during an infinite number of transitions" (p. 7). "In an
+  -- infinite number" is: from every position on, again at some later one.
+  abbrev pub Fair : Fragment transducer_lts → Type 0
+  Fair r =
+      ((x : Node) → TakenOften r (Active x))
+      × ((x : Node) (f : Fact)
+          → ((n : ℕ) → (m : ℕ) × (n ≤ m) × InList f ((r.state m).1 x))
+          → TakenOften r (Delivers x f))
+
+  -- ---- What a step leaves at a node ----
+
+  -- What holds of the memory of `x` after node `a` acted: if it is `x` that acted, look at its new
+  -- memory, and if not, at the old one.
+  pub node_after : (P : Mem → Type 0) (s : Configuration) (a : Node) (m k : List Fact) (x : Node)
+      → ((a ≡ x) → P (local a (s.0 a) m).0)
+      → (((a ≡ x) → ⊥) → P (s.0 x))
+      → P ((moved s a m k).0 x)
+  node_after P s a m k x same other = go (same_node a x)
+    where
+      go : (d : Dec (a ≡ x)) → P (elim d [ yes e ↦ (local a (s.0 a) m).0 | no e ↦ s.0 x ])
+      go (yes e) = same e
+      go (no e) = other e
+
+  -- The same for the buffer of `x`.
+  pub buffer_after :
+      (P : List Fact → Type 0) (s : Configuration) (a : Node) (m k : List Fact) (x : Node)
+      → ((a ≡ x) → P (k ++ (local a (s.0 a) m).1 x))
+      → (((a ≡ x) → ⊥) → P (s.1 x ++ (local a (s.0 a) m).1 x))
+      → P ((moved s a m k).1 x)
+  buffer_after P s a m k x same other = go (same_node a x)
+    where
+      go : (d : Dec (a ≡ x)) → P (elim d [ yes e ↦ k | no e ↦ s.1 x ] ++ (local a (s.0 a) m).1 x)
+      go (yes e) = same e
+      go (no e) = other e
+
+  -- ---- Every finite execution goes on as a fair run ----
+
+  -- The schedule: the nodes take turns, and each takes its whole buffer.
+  abbrev Whole : Node → Configuration → Node × List Fact → Configuration → Type 0
+  Whole x s a t = (a.0 ≡ x) × Splits (s.1 a.0) a.1 [] × (t ≡ moved s a.0 a.1 [])
+
+  -- A node can always act.
+  whole_now : (x : Node) (s : Configuration) → Enabled (Whole x) s
+  whole_now x s = ((x, s.1 x), moved s x (s.1 x) [], (refl, take_all (s.1 x), refl))
+
+  mod _ (r : Fragment transducer_lts) (e : ℕ)
+      (only : OnlyFrom r e λ s a t. (x : Node) × Whole x s a t)
+      (fair : (x : Node) → WeakFair r (Whole x)) where
+    turn : (x : Node) → TakenOften r (Whole x)
+    turn x n =
+        let f = fair x n in
+        elim f.2 [ inl t ↦ (f.0, f.1, t) | inr d ↦ absurd (d (whole_now x (r.state f.0))) ]
+
+    active : (x : Node) → TakenOften r (Active x)
+    active x n = let t = turn x n in (t.0, t.1, (t.2.0, t.2.1, (t.2.2.0, ([], t.2.2.1, t.2.2.2))))
+
+    -- A fact in the buffer of `x` is delivered in this step, or it is still there after it and `x`
+    -- did not act.
+    delivered_or_waits : (x : Node) (f : Fact) (k : ℕ)
+        → e ≤ k
+        → InList f ((r.state k).1 x)
+        → Takes r (Delivers x f) k ⊎ (InList f ((r.state (suc k)).1 x) × (Takes r (Whole x) k → ⊥))
+    delivered_or_waits x f k le h = go (r.act k) refl (r.next k)
+      where
+        go : (o : Option (Node × List Fact))
+            → r.act k ≡ o
+            → StepOrPause transducer_lts (r.state k) o (r.state (suc k))
+            → Takes r (Delivers x f) k
+              ⊎ (InList f ((r.state (suc k)).1 x) × (Takes r (Whole x) k → ⊥))
+        go none eq st = inr (subst (λ s. InList f (s.1 x)) st h, λ t. clash (sym eq ∙ t.1))
+          where
+            clash : {a : Node × List Fact} → none ≡ some a → ⊥
+            clash q = cc q
+        go (some a) eq st = whole (only k a le eq)
+          where
+            same : {b : Node × List Fact} → some a ≡ some b → a ≡ b
+            same q = cc q
+
+            whole :
+                (z : Node) × Whole z (r.state k) a (r.state (suc k))
+                → Takes r (Delivers x f) k
+                  ⊎ (InList f ((r.state (suc k)).1 x) × (Takes r (Whole x) k → ⊥))
+            whole (z, (_, sp, nx)) = elim (same_node a.0 x) [
+              | yes q ↦
+                  let there_now = subst (λ y. InList f ((r.state k).1 y)) (sym q) h in
+                  inl (a, eq, (q, all_taken f sp refl there_now, ([], sp, nx)))
+              | no q ↦
+                  inr
+                    (subst (λ s. InList f (s.1 x)) (sym nx)
+                        (buffer_after (InList f) (r.state k) a.0 a.1 [] x (λ p. absurd (q p))
+                          λ p. in_append_left ((r.state k).1 x) _ h),
+                      λ t. q (ap (λ b. b.0) (same (sym eq ∙ t.1)) ∙ t.2.0))
+            ]
+
+    -- So it is delivered no later than the next turn of `x`, `d` positions ahead.
+    delivered_by : (x : Node) (f : Fact) (d k : ℕ)
+        → e ≤ k
+        → InList f ((r.state k).1 x)
+        → Takes r (Whole x) (k + d)
+        → (m : ℕ) × (k ≤ m) × Takes r (Delivers x f) m
+    delivered_by x f zero k le h t = elim (delivered_or_waits x f k le h) [
+      | inl d ↦ (k, omega, d)
+      | inr s ↦ absurd (s.1 (subst (Takes r (Whole x)) {x = k + 0} {y = k} omega t))
+    ]
+    delivered_by x f (suc d) k le h t = elim (delivered_or_waits x f k le h) [
+      | inl d ↦ (k, omega, d)
+      | inr s ↦
+          let w =
+            delivered_by x f d (suc k) (omega le) s.0
+              (subst (Takes r (Whole x)) {x = k + suc d} {y = suc k + d} omega t) in
+          (w.0, omega w.1, w.2)
+    ]
+
+    turns_are_fair : Fair r
+    turns_are_fair = (active,
+        λ x f often n.
+          let o = often (n + e) in
+          let t = turn x o.0 in
+          let w =
+            delivered_by x f (t.0 - o.0) o.0 (omega o.1) o.2
+              (subst (Takes r (Whole x)) {x = t.0} {y = o.0 + (t.0 - o.0)} (omega t.1) t.2) in
+          (w.0, omega (w.1, o.1), w.2))
+
+  -- Every finite execution, from any configuration, goes on as a fair run. The paper uses this: "The
+  -- prefix can be extended to a full fair run" (p. 20). It is the library's `extends_fairly`, whose
+  -- condition holds because a node can always act. All that is asked for is a list of the nodes.
+  pub fair_extension : (nodes : List Node)
+      → ((x : Node) → InList x nodes)
+      → {s t : Configuration} {xs : List (Node × List Fact)} (ex : Exec transducer_lts s xs t)
+      → (r : Fragment transducer_lts) × (e : ℕ) × Begins r ex e × Fair r
+  fair_extension nodes every ex =
+      let (r, e, begins, only, fair) =
+        extends_fairly {M = transducer_lts} Whole transducer_lts.Step (listed nodes every)
+          (λ s t a h. h)
+          (λ x s.
+            let (a, t, (at_x, sp, nx)) = whole_now x s in
+            inl (a, t, ((at_x, sp, nx), ([], sp, nx))))
+          ex in
+      (r, e, begins, turns_are_fair r e (λ n a le on. (only n a le on).1) λ x. (fair x).0)
+    where
+      place : {x : Node} (xs : List Node) → InList x xs → (n : ℕ) × (of_list xs n ≡ some x)
+      place [] h = elim h [ ]
+      place (x ∷ xs) here = (0, refl)
+      place (x ∷ xs) (there h) = let (n, e) = place xs h in (suc n, e)
+
+      listed : (xs : List Node) → ((x : Node) → InList x xs) → Countable Node
+      listed xs all = (of_list xs, λ x. place xs (all x))

@@ -1,0 +1,24 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The CALM theorem for every query: Corollary 13 of the arXiv version of Ameloot, Neven & Van den
+-- Bussche (arXiv:1012.2858v1), but over the transducer networks of the journal version (J. ACM 60(2),
+-- 2013) and with the library's `Monotone`. In the arXiv version a node gets one fact at a time, and
+-- output, fairness and "monotone" are defined in other ways. The main library has it when data values
+-- can be compared and each input says whether the query is defined on it. Neither is in the paper, and
+-- excluded middle gives both. So here the data values only have to form a set, and an infinite one,
+-- which is the paper's.
+from Prim.Axiom use lem
+use distributed.Impossibility.Calm
+from distributed.Impossibility.Query use Infinite, Query, Schema, every_query
+from distributed_classical.Comparable use lem_compares
+
+-- "The following are equivalent for any query Q" (Corollary 13, p. 8): a coordination-free transducer
+-- computes it, an oblivious one does, and it is monotone. The definitions are those of the main
+-- library, which follow the journal version, with the comparison of data values from excluded middle.
+-- "Monotone" is the library's: with the definition that the arXiv version prints, the theorem is false
+-- (`printed_definition_fails` in the main library).
+pub lem_gives_calm : {V : Type 0} (set : IsSet V)
+    → Infinite V
+    → {D E : Schema} (Q : Query V D E) → Calm.Equivalent (lem_compares set) every_query Q
+lem_gives_calm set infinite Q =
+    Calm.calm_decided (lem_compares set) infinite Q λ I. lem (Q.Defined I) (Q.defined_prop I)

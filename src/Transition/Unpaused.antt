@@ -8,7 +8,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use LTS
 from distributed.Transition.Temporal use
-    Enabled, Fragment, Same, Seq, StepOrPause, StrongFair, Takes, WeakFair, add_item, items
+    Enabled, Fragment, Same, Seq, StepOrPause, StrongFair, TakenOften, Takes, WeakFair, add_item,
+    items
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -57,7 +58,7 @@ abbrev pub Ahead {ℓ} : {A : Type ℓ} → Seq A → ℕ → Type ℓ
 Ahead α p = NextItem α p ⊎ ((n : ℕ) → p ≤ n → α n ≡ none)
 
 -- A position does not hold both an item and a pause.
-item_not_pause {ℓ} : {A : Type ℓ} {o : Option A} {a : A} → o ≡ some a → o ≡ none → ⊥
+pub item_not_pause {ℓ} : {A : Type ℓ} {o : Option A} {a : A} → o ≡ some a → o ≡ none → ⊥
 item_not_pause e e' = cc (e, e')
 
 at_or_after : (p n : ℕ) → p ≤ n → (p ≡ n) ⊎ (suc p ≤ n)
@@ -112,12 +113,12 @@ mod _ {ℓ} {A : Type ℓ} where
     items_kept = kept (items α) λ n e. sym (ap (add_item (items α n)) e)
 
     -- The position just after what lies ahead of `p`. With no item ahead it is `p` itself.
-    abbrev after : {p : ℕ} → Ahead α p → ℕ
+    abbrev pub after : {p : ℕ} → Ahead α p → ℕ
     after (inl (n, i)) = suc n
     after {p} (inr quiet) = p
 
     -- The item that lies ahead, or a pause when there is none.
-    abbrev item_ahead : {p : ℕ} → Ahead α p → Option A
+    abbrev pub item_ahead : {p : ℕ} → Ahead α p → Option A
     item_ahead (inl (n, i)) = some i.0
     item_ahead (inr quiet) = none
 
@@ -135,7 +136,7 @@ mod _ {ℓ} {A : Type ℓ} where
   -- Go from each item to the next one, and pause only when there is none.
   mod _ {α : Seq A} (look : (p : ℕ) → Ahead α p) where
     -- The position in `α` after `k` moves, each to just after the next item.
-    abbrev pos : ℕ → ℕ
+    abbrev pub pos : ℕ → ℕ
     pos zero = 0
     pos (suc k) = after (look (pos k))
 
@@ -166,7 +167,7 @@ mod _ {ℓ} {A : Type ℓ} where
         go (inr quiet) ih = ih
 
     -- A later move goes to the same position or a later one.
-    pos_grows : (k j : ℕ) → k ≤ j → pos k ≤ pos j
+    pub pos_grows : (k j : ℕ) → k ≤ j → pos k ≤ pos j
     pos_grows k zero le = omega (ap pos let e : k ≡ 0 = omega in e)
     pos_grows k (suc j) le = elim (at_or_after k (suc j) le) [
       | inl eq ↦ omega (ap pos eq)
@@ -179,7 +180,8 @@ mod _ {ℓ} {A : Type ℓ} where
 
     -- No item is left out: after some number of moves, only pauses are left before position `n`.
     -- When the first `k₀` moves do not go past `n`, that number is at least `k₀`.
-    reached : (n k₀ : ℕ) → pos k₀ ≤ n → (k : ℕ) × (k₀ ≤ k) × (pos k ≤ n) × PausesBetween α (pos k) n
+    pub reached :
+        (n k₀ : ℕ) → pos k₀ ≤ n → (k : ℕ) × (k₀ ≤ k) × (pos k ≤ n) × PausesBetween α (pos k) n
     reached zero k₀ le₀ = (k₀, omega, le₀, λ m lo hi. absurd omega)
     reached (suc n) k₀ le₀ = elim (at_or_after (pos k₀) (suc n) le₀) [
       | inl eq ↦ (k₀, omega, le₀, λ m lo hi. absurd omega)
@@ -222,7 +224,7 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
 
   mod _ (look : (p : ℕ) → Ahead r.act p) where
     -- The run with its pauses taken out.
-    abbrev unpaused : Fragment M
+    abbrev pub unpaused : Fragment M
     unpaused = record {
       state = λ k. r.state (pos look k);
       act = packed look;
@@ -289,6 +291,13 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M) where
         where
           before_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
           before_or_not a b = grind
+
+      -- What the old run takes again and again, the new run takes again and again.
+      pub unpaused_taken_often : TakenOften r K → TakenOften unpaused K
+      unpaused_taken_often often k₀ =
+          let (m, le₀, t) = often (pos look k₀) in
+          let (k, late, le, quiet) = reached look m k₀ le₀ in
+          (k, late, unpaused_takes k m le quiet t)
 
       -- When each transition that the old run takes is in `K`, so is each one of the new run.
       unpaused_only :

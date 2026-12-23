@@ -23,7 +23,8 @@ use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
     Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
 use distributed.Algebra.Semilattice
-from distributed.Algebra.Semilattice use JoinSemilattice, MeetLatticeIso, fold_join, le
+from distributed.Algebra.Semilattice use
+    JoinSemilattice, MeetLatticeIso, MonotonePred, NonMonotoneConflict, fold_join, le
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
@@ -42,10 +43,19 @@ from distributed.Consistency.Replicas use
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
-from distributed.Impossibility.Calm use MonotonePred, NonMonotoneConflict
+from distributed.Impossibility.Calm use
+    ByCoordinationFree, Equivalent, HasMonotoneExtension, MonotoneAsPrinted
 use distributed.Impossibility.Cap
 from distributed.Impossibility.Cap use
     RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_val, reg0, reg_read, reg_write
+use distributed.Impossibility.Flooding
+from distributed.Impossibility.Flooding use flood
+use distributed.Impossibility.PrintedRuns
+from distributed.Impossibility.PrintedRuns use PrintedComputes, PrintedCoordinationFree
+from distributed.Impossibility.Query use
+    Infinite, Instance, Language, Monotone, Query, Schema, Total, every_query
+from distributed.Impossibility.TransducerNetwork use
+    CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
 use distributed.Network.Channel
 from distributed.Network.Channel use
     InList, ListSubset, async_channel, fifo_channel, valid_async_channel
@@ -973,6 +983,20 @@ pub fold_join_same_elements {ℓ} : {L : JoinSemilattice {ℓ}} (xs ys : List L.
     → fold_join {L = L} xs ≡ fold_join {L = L} ys
 fold_join_same_elements = Semilattice.fold_join_same_elements
 
+-- A monotone predicate that holds of the join of some updates holds of the join of any list with at
+-- least the same elements. It is a fact about joins of lists, with no program or network in it.
+pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
+    → MonotonePred L P
+    → (xs global : List L.A) → ListSubset xs global
+    → P (fold_join {L = L} xs)
+    → P (fold_join {L = L} global)
+monotone_pred_holds_of_larger_fold = Semilattice.monotone_pred_holds_of_larger_fold
+
+-- A predicate that holds of two states and not of their join is not monotone.
+pub conflict_refutes_monotonicity {ℓ μ} :
+    {L : JoinSemilattice {ℓ}} {P : L.A → Type μ} → NonMonotoneConflict L P → ¬ MonotonePred L P
+conflict_refutes_monotonicity = Semilattice.conflict_refutes_monotonicity
+
 -- Theorem 1 of Mattern (1989): the cuts of a computation form a lattice with union and intersection.
 -- A cut is a finite set of events that has, with each event, all earlier ones of its process, and it
 -- may have no event of some process. `cut_lattice` is the lattice, a `MeetLattice`, so its join and
@@ -1139,17 +1163,116 @@ pub lagging_read_cannot_certify_absence {ℓ} : {K V : Type ℓ} (k : K) (v : V)
     → ⊥
 lagging_read_cannot_certify_absence = Ambiguity.lagging_read_cannot_certify_absence
 
--- A monotone predicate that holds of the join of some updates holds of the join of any superset:
--- the monotone half of the CALM intuition (after Hellerstein / Ameloot et al. 2013). Programs and
--- coordination are not modeled.
-pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
-    → MonotonePred L P
-    → (xs global : List L.A) → ListSubset xs global
-    → P (fold_join {L = L} xs)
-    → P (fold_join {L = L} global)
-monotone_pred_holds_of_larger_fold = Calm.monotone_pred_holds_of_larger_fold
+-- The CALM theorem, Theorem 5.9 of Ameloot, Neven & Van den Bussche (J. ACM 2013), for every query
+-- language `L` and every query `Q`, which may be undefined on some inputs. `Equivalent` says that
+-- these are equivalent: a coordination-free transducer of the language computes the query, an
+-- oblivious one does, and the query is monotone.
+--
+-- It has one condition that the paper lacks, `HasMonotoneExtension`: if the query is monotone, the
+-- language also has a monotone query that is defined everywhere and agrees with it where it is
+-- defined. Without it the printed theorem is false, by an argument by hand that is not checked in
+-- AnTT (see `Impossibility.Calm`). The definition of a language also has a closure condition that is
+-- ours (`Language`, `after_copies`). That there are infinitely many data values is the paper's. That
+-- they can be compared is ours.
+pub calm : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (L : Language V) (Q : Query V D E) → (Monotone Q → HasMonotoneExtension L Q)
+    → Equivalent same L Q
+calm = Calm.calm
 
--- Non-monotone conflict refutes monotonicity.
-pub conflict_refutes_monotonicity {ℓ μ} :
-    {L : JoinSemilattice {ℓ}} {P : L.A → Type μ} → NonMonotoneConflict L P → ¬ MonotonePred L P
-conflict_refutes_monotonicity = Calm.conflict_refutes_monotonicity
+-- The CALM theorem for a query that is in the language and is defined everywhere. These two take the
+-- place of `HasMonotoneExtension`. The rest is as in `calm`, the closure condition of `Language` too.
+pub calm_total : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (L : Language V) (Q : Query V D E) → L.In Q
+    → Total Q
+    → Equivalent same L Q
+calm_total = Calm.calm_total
+
+-- The CALM theorem for all queries, in no particular language, when each input says whether the query
+-- is defined on it. This is Corollary 13 of the arXiv version, but over the journal version's
+-- transducer networks and with the library's `Monotone`. There is no other condition on the query. The
+-- classical library has it for every query (`lem_gives_calm`), since excluded middle says where a
+-- query is defined.
+pub calm_decided : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (Q : Query V D E) → ((I : Instance V D) → Dec (Q.Defined I))
+    → Equivalent same every_query Q
+calm_decided = Calm.calm_decided
+
+-- With the arXiv version's definition of "monotone" the CALM theorem is false. That definition also asks
+-- that the query is defined on the larger input (`MonotoneAsPrinted`). Some query is computed by a
+-- coordination-free transducer and is not monotone in that sense.
+pub printed_definition_fails : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → ((D E : Schema) (Q : Query V D E)
+        → ByCoordinationFree same every_query Q
+        → MonotoneAsPrinted Q)
+    → ⊥
+printed_definition_fails = Calm.printed_definition_fails
+
+-- A transducer computes a query over the runs of Ameloot, Neven & Van den Bussche, which never pause,
+-- exactly when it does over the library's runs, which may.
+pub computes_iff_printed :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) (Q : Query V D E)
+    → DistributedlyComputes same Π Q ↔ PrintedComputes same Π Q
+computes_iff_printed = PrintedRuns.computes_iff_printed
+
+-- A transducer is coordination-free over the paper's runs exactly when it is over the library's.
+pub coordination_free_iff_printed :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E)
+    → CoordinationFree same Π ↔ PrintedCoordinationFree same Π
+coordination_free_iff_printed = PrintedRuns.coordination_free_iff_printed
+
+-- The flooding transducer, for a monotone query `P` that is defined everywhere. Every node sends all
+-- the input facts that it has, keeps those that it gets, and outputs the answer of `P` on what it
+-- has. This transducer computes `P` on every transducer network (Theorem 4.10).
+pub flood_computes :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
+    → Monotone P
+    → DistributedlyComputes same (flood P total) P
+flood_computes = Flooding.flood_computes
+
+-- The flooding transducer reads neither the name of its node nor the names of the others, whether `P`
+-- is monotone or not (Theorem 4.10).
+pub flood_oblivious :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
+    → Oblivious same (flood P total)
+flood_oblivious = Flooding.flood_oblivious
+
+-- For a monotone query the flooding transducer is coordination-free (Proposition 5.2): when every
+-- node starts with the whole input, one heartbeat gives the whole answer.
+pub flood_coordination_free :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (P : Query V D E) (total : Total P)
+    → Monotone P
+    → CoordinationFree same (flood P total)
+flood_coordination_free = Flooding.flood_coordination_free
+
+-- The queries of the flooding transducer are in every language that has `P`. There has to be a data
+-- value, since a rule derives a fact by giving values to its variables.
+pub flood_uses : {V : Type 0}
+    → V
+    → {D E : Schema} (P : Query V D E) (total : Total P) (L : Language V) → L.In P
+    → Uses (flood P total) L
+flood_uses = Flooding.flood_uses
+
+-- Theorem 5.8 of Ameloot, Neven & Van den Bussche (J. ACM 2013), one direction of the CALM theorem: the
+-- query that a coordination-free transducer computes is monotone. The transducer is in no particular
+-- language, and the query may be undefined on some inputs. That there are infinitely many data values
+-- is the paper's. That they can be compared is ours. Nothing else is assumed.
+pub coordination_free_monotone : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (Π : Transducer V D E) (Q : Query V D E) → DistributedlyComputes same Π Q
+    → CoordinationFree same Π
+    → Monotone Q
+coordination_free_monotone = Calm.coordination_free_monotone
+
+-- The query that an oblivious transducer computes is monotone, under the same two conditions. The paper
+-- gets this from "oblivious implies coordination-free" (Proposition 5.7), which can fail when the query is
+-- undefined on some inputs. Here it is proved directly.
+pub oblivious_monotone : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (Π : Transducer V D E) (Q : Query V D E) → DistributedlyComputes same Π Q
+    → Oblivious same Π
+    → Monotone Q
+oblivious_monotone = Calm.oblivious_monotone

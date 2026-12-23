@@ -1,0 +1,310 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The query that collects the input facts a node has: those of its own input, those in the messages
+-- that it gets now, and those in its memory. It is what a flooding node stores, sends and runs its
+-- query on (`Impossibility.Flooding`). It is a union of conjunctive queries whose rules only copy a
+-- relation (`gather_expressed`, `gather_copies`), so it can be used in every query language.
+from Prim.Native.Nat use suc, zero, ℕ
+from distributed.Impossibility.FiniteSet use in_flat_map, in_flat_map_inv, same_elements_refl
+from distributed.Impossibility.Query use
+    Both, Copies, Derives, Expresses, Fact, Instance, Query, Rule, Schema, UCQ, beside, fact_path,
+    left_fact, rename, right_fact, upto
+from distributed.Impossibility.TransducerNetwork use Reads, System
+from distributed.Network.Channel use InList, ListSubset, here, in_cons_inv, there
+from native.List use length, length-map
+from std.List use List, [], append-nil, append_assoc, flat_map, map, map-append, map-map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Unions of families, `flat_map g xs` ----
+
+flat_map_append : {A B : Type 0} (g : A → List B) (xs ys : List A)
+    → flat_map g (xs ++ ys) ≡ flat_map g xs ++ flat_map g ys
+unfolding flat_map
+flat_map_append g [] ys = refl
+flat_map_append g (x ∷ xs) ys =
+    ap (λ l. g x ++ l) (flat_map_append g xs ys)
+    ∙ sym (append_assoc (g x) (flat_map g xs) (flat_map g ys))
+
+flat_map_of_map : {A B C : Type 0} (g : B → List C) (h : A → B) (xs : List A)
+    → flat_map g (map h xs) ≡ flat_map (λ x. g (h x)) xs
+unfolding flat_map
+flat_map_of_map g h [] = refl
+flat_map_of_map g h (x ∷ xs) = ap (λ l. g (h x) ++ l) (flat_map_of_map g h xs)
+
+-- A renaming that `g` respects can be done before or after.
+flat_map_commutes :
+    {A A' B B' : Type 0} (g : A → List B) (g' : A' → List B') (h : A → A') (k : B → B')
+    → ((a : A) → g' (h a) ≡ map k (g a))
+    → (xs : List A) → flat_map g' (map h xs) ≡ map k (flat_map g xs)
+unfolding flat_map
+flat_map_commutes g g' h k e [] = refl
+flat_map_commutes g g' h k e (x ∷ xs) =
+    ap (λ l. g' (h x) ++ l) (flat_map_commutes g g' h k e xs)
+    ∙ ap (λ l. l ++ map k (flat_map g xs)) (e x)
+    ∙ sym (map-append k (g x) (flat_map g xs))
+
+flat_map_none : {A B : Type 0} (xs : List A) → flat_map {B = B} (λ x. []) xs ≡ []
+unfolding flat_map
+flat_map_none [] = refl
+flat_map_none (x ∷ xs) = flat_map_none xs
+
+flat_map_single : {A : Type 0} (xs : List A) → flat_map (λ x. [ x ]) xs ≡ xs
+unfolding flat_map
+flat_map_single [] = refl
+flat_map_single (x ∷ xs) = ap (λ l. x ∷ l) (flat_map_single xs)
+
+flat_map_mono : {A B : Type 0} (g : A → List B) (xs ys : List A)
+    → ListSubset xs ys
+    → ListSubset (flat_map g xs) (flat_map g ys)
+flat_map_mono g xs ys w y h = let (x, i, k) = in_flat_map_inv g xs h in in_flat_map g (w x i) k
+
+-- ---- Variables ----
+
+length_upto : (k : ℕ) → length (upto k) ≡ k
+length_upto zero = refl
+length_upto (suc k) = ap suc (length-map (upto k) suc ∙ length_upto k)
+
+-- The values that give the variables 0, …, k - 1 the list `vs`. The other variables get `v`.
+abbrev pick : {V : Type 0} → V → List V → ℕ → V
+pick v [] n = v
+pick v (w ∷ ws) zero = w
+pick v (w ∷ ws) (suc n) = pick v ws n
+
+pick_all : {V : Type 0} (v : V) (vs : List V) → map (pick v vs) (upto (length vs)) ≡ vs
+pick_all v [] = refl
+pick_all v (w ∷ ws) =
+    ap (λ l. w ∷ l) (map-map (pick v (w ∷ ws)) suc (upto (length ws)) ∙ pick_all v ws)
+
+mod _ (D E : Schema) where
+  -- ---- The query ----
+
+  -- What a flooding node reads. Its messages and its memory hold input facts.
+  abbrev pub Seen : Schema
+  Seen = Reads D E D D
+
+  mod _ {V : Type 0} where
+    abbrev in_input : Fact V D → Fact V Seen
+    in_input f = (inl f.0, f.1, f.2)
+
+    abbrev in_message : Fact V D → Fact V Seen
+    in_message f = (inr (inr (inl f.0)), f.1, f.2)
+
+    abbrev in_memory : Fact V D → Fact V Seen
+    in_memory f = (inr (inr (inr (inl f.0))), f.1, f.2)
+
+    -- The input fact that a fact stands for, if any. Output and system facts stand for none.
+    abbrev pub meant : Fact V Seen → List (Fact V D)
+    meant (inl R, vs, p) = [ (R, vs, p) ]
+    meant (inr (inl R), vs, p) = []
+    meant (inr (inr (inl R)), vs, p) = [ (R, vs, p) ]
+    meant (inr (inr (inr (inl R))), vs, p) = [ (R, vs, p) ]
+    meant (inr (inr (inr (inr S))), vs, p) = []
+
+  meant_rename : {V W : Type 0} (h : V → W) (c : Fact V Seen)
+      → meant (rename {D = Seen} h c) ≡ map (rename {D = D} h) (meant c)
+  meant_rename h (inl R, vs, p) = refl
+  meant_rename h (inr (inl R), vs, p) = refl
+  meant_rename h (inr (inr (inl R)), vs, p) = refl
+  meant_rename h (inr (inr (inr (inl R))), vs, p) = refl
+  meant_rename h (inr (inr (inr (inr S))), vs, p) = refl
+
+  pub gather_generic : {V : Type 0} (h : V → V) (I : Instance V Seen)
+      → flat_map meant (map (rename {D = Seen} h) I) ≡ map (rename {D = D} h) (flat_map meant I)
+  gather_generic h =
+      flat_map_commutes meant meant (rename {D = Seen} h) (rename {D = D} h) (meant_rename h)
+
+  pub gather_mono : {V : Type 0} (I J : Instance V Seen)
+      → ListSubset I J
+      → ListSubset (flat_map meant I) (flat_map meant J)
+  gather_mono = flat_map_mono meant
+
+  -- All the input facts that the node has.
+  abbrev pub gather : {V : Type 0} → Query V Seen D
+  gather {V} = record {
+    Defined = λ I. Unit;
+    defined_prop = λ I x y. refl;
+    answer = λ I d. flat_map meant I;
+    same_defined = λ I J s d. d;
+    same_answer = λ I J s d e. (gather_mono I J s.0, gather_mono J I s.1);
+    generic = λ h I d. (tt,
+        subst
+          (λ l.
+            ListSubset l (map (rename {D = D} h.to) (flat_map meant I))
+            × ListSubset (map (rename {D = D} h.to) (flat_map meant I)) l)
+          (sym (gather_generic h.to I)) (same_elements_refl _));
+  }
+
+  -- The query whose answer is always empty.
+  abbrev pub nothing : {V : Type 0} {F : Schema} → Query V Seen F
+  nothing = record {
+    Defined = λ I. Unit;
+    defined_prop = λ I x y. refl;
+    answer = λ I d. [];
+    same_defined = λ I J s d. d;
+    same_answer = λ I J s d e. same_elements_refl [];
+    generic = λ h I d. (tt, same_elements_refl []);
+  }
+
+  -- With the input `I`, the messages `m` and the memory `M`, the node has the facts of all three.
+  pub gathered : {V : Type 0} (I m M : Instance V D) (o : Instance V E) (sys : Instance V System)
+      → flat_map meant (
+          beside D (Both E (Both D (Both D System))) I (
+            beside E
+              (Both D (Both D System))
+              o
+              (beside D (Both D System) m (beside D System M sys))))
+        ≡ I ++ (m ++ M)
+  gathered {V} I m M o sys =
+      let R3 = Both D System in
+      let R2 = Both D R3 in
+      let R1 = Both E R2 in
+      let g1 : Fact V R1 → List (Fact V D) = λ x. meant (right_fact D R1 x) in
+      let g2 : Fact V R2 → List (Fact V D) = λ x. g1 (right_fact E R2 x) in
+      let g3 : Fact V R3 → List (Fact V D) = λ x. g2 (right_fact D R3 x) in
+      let e3 : flat_map g3 (beside D System M sys) ≡ M =
+        split D System g3 M sys
+        ∙ ap (λ l. l ++ flat_map {B = Fact V D} (λ x. []) sys) (flat_map_single M)
+        ∙ ap (λ l. M ++ l) (flat_map_none {B = Fact V D} sys)
+        ∙ append-nil M in
+      let e2 : flat_map g2 (beside D R3 m (beside D System M sys)) ≡ m ++ M =
+        split D R3 g2 m _
+        ∙ ap (λ l. l ++ flat_map g3 (beside D System M sys)) (flat_map_single m)
+        ∙ ap (λ l. m ++ l) e3 in
+      let e1 : flat_map g1 (beside E R2 o (beside D R3 m (beside D System M sys))) ≡ m ++ M =
+        split E R2 g1 o _
+        ∙ ap (λ l. l ++ flat_map g2 (beside D R3 m (beside D System M sys)))
+            (flat_map_none {B = Fact V D} o)
+        ∙ e2 in
+      split D R1 meant I _
+      ∙ ap (λ l. l ++ flat_map g1 (beside E R2 o (beside D R3 m (beside D System M sys))))
+          (flat_map_single I)
+      ∙ ap (λ l. I ++ l) e1
+    where
+      split :
+          (A B : Schema) (g : Fact V (Both A B) → List (Fact V D)) (I : Instance V A)
+          (J : Instance V B)
+          → flat_map g (beside A B I J)
+            ≡ flat_map (λ x. g (left_fact A B x)) I ++ flat_map (λ x. g (right_fact A B x)) J
+      split A B g I J =
+          flat_map_append g (map (left_fact A B) I) (map (right_fact A B) J)
+          ∙ ap (λ l. l ++ flat_map g (map (right_fact A B) J)) (flat_map_of_map g (left_fact A B) I)
+          ∙ ap (λ l. flat_map (λ x. g (left_fact A B x)) I ++ l)
+              (flat_map_of_map g (right_fact A B) J)
+
+  -- ---- It is a union of conjunctive queries ----
+
+  -- `R(0, …, k - 1)`.
+  abbrev atom : D.Rel → Fact ℕ D
+  atom R = (R, upto (D.arity R), length_upto (D.arity R))
+
+  -- `R(0, …, k - 1) ← R′(0, …, k - 1)`, for a copy `R′` of `R`.
+  abbrev copy_rule :
+      (c : Fact ℕ D → Fact ℕ Seen) → ((f : Fact ℕ D) → (c f).1 ≡ f.1) → D.Rel → Rule Seen D
+  copy_rule c keeps R = record {
+    head = atom R;
+    body = [ c (atom R) ];
+    safe = λ v h. (c (atom R), here, subst (InList v) (sym (keeps (atom R))) h);
+  }
+
+  abbrev rules_of : D.Rel → UCQ Seen D
+  rules_of R = [ copy_rule in_input (λ f. refl) R, copy_rule in_message (λ f. refl) R,
+      copy_rule in_memory (λ f. refl) R ]
+
+  -- Three rules for each input relation: one for the input, one for the messages, one for the memory.
+  pub gather_rules : UCQ Seen D
+  gather_rules = flat_map rules_of D.rels
+
+  -- What holds of the three rules for each relation holds of every rule.
+  each_rule {ℓ} : (P : Rule Seen D → Type ℓ)
+      → ((R : D.Rel) → P (copy_rule in_input (λ f. refl) R))
+      → ((R : D.Rel) → P (copy_rule in_message (λ f. refl) R))
+      → ((R : D.Rel) → P (copy_rule in_memory (λ f. refl) R))
+      → (r : Rule Seen D) → InList r gather_rules
+      → P r
+  unfolding gather_rules
+  each_rule P a b c r h = let (R, _, at) = in_flat_map_inv rules_of D.rels h in one_of R at
+    where
+      one_of : {r : Rule Seen D} (R : D.Rel) → InList r (rules_of R) → P r
+      one_of R here = a R
+      one_of R (there here) = b R
+      one_of R (there (there here)) = c R
+      one_of R (there (there (there h))) = elim h [ ]
+
+  mod _ {V : Type 0} (v : V) (I : Instance V Seen) where
+    -- With the values of a fact for its variables, an atom becomes that fact.
+    values : (R : D.Rel) (vs : List V) (p : length vs ≡ D.arity R)
+        → rename {D = D} (pick v vs) (atom R) ≡ (R, vs, p)
+    values R vs p =
+        fact_path {D = D} (ap (λ k. map (pick v vs) (upto k)) (sym p) ∙ pick_all v vs) _ p
+
+    -- A copy `copy f` of the input fact `f` that the node reads gives `f`, by the rule for that copy.
+    derive :
+        (c : Fact ℕ D → Fact ℕ Seen) (keeps : (f : Fact ℕ D) → (c f).1 ≡ f.1)
+        (copy : Fact V D → Fact V Seen)
+        → ((h : ℕ → V) (f : Fact ℕ D) → rename {D = Seen} h (c f) ≡ copy (rename {D = D} h f))
+        → (f : Fact V D) → InList (copy_rule c keeps f.0) (rules_of f.0)
+        → InList (copy f) I
+        → Derives Seen D gather_rules I f
+    unfolding gather_rules
+    derive c keeps copy e f at i =
+        let q = values f.0 f.1 f.2 in
+        let there_now : InList (rename {D = Seen} (pick v f.1) (c (atom f.0))) I =
+          subst (λ z. InList z I) (sym (e (pick v f.1) (atom f.0) ∙ ap copy q)) i in
+        (copy_rule c keeps f.0, in_flat_map rules_of (D.listed f.0) at, pick v f.1,
+          λ a h. elim (in_cons_inv h) [
+            | inl b ↦ subst (λ z. InList (rename {D = Seen} (pick v f.1) z) I) (sym b) there_now
+            | inr n ↦ elim n [ ]
+          ],
+          q)
+
+    derived : {g : Fact V D} (c : Fact V Seen)
+        → InList c I
+        → InList g (meant c)
+        → Derives Seen D gather_rules I g
+    derived (inl R, vs, p) i here =
+        derive in_input (λ f. refl) in_input (λ h f. refl) (R, vs, p) here i
+    derived (inr (inr (inl R)), vs, p) i here =
+        derive in_message (λ f. refl) in_message (λ h f. refl) (R, vs, p) (there here) i
+    derived (inr (inr (inr (inl R))), vs, p) i here =
+        derive in_memory (λ f. refl) in_memory (λ h f. refl) (R, vs, p) (there (there here)) i
+    derived (inl R, vs, p) i (there n) = elim n [ ]
+    derived (inr (inl R), vs, p) i n = elim n [ ]
+    derived (inr (inr (inl R)), vs, p) i (there n) = elim n [ ]
+    derived (inr (inr (inr (inl R))), vs, p) i (there n) = elim n [ ]
+    derived (inr (inr (inr (inr S))), vs, p) i n = elim n [ ]
+
+    -- What a rule gives, when its body is in `I`, is gathered.
+    Sound : Rule Seen D → Type 0
+    Sound r =
+        (val : ℕ → V)
+        → ((a : Fact ℕ Seen) → InList a r.body → InList (rename {D = Seen} val a) I)
+        → InList (rename {D = D} val r.head) (flat_map meant I)
+
+    rules_sound : (r : Rule Seen D) → InList r gather_rules → Sound r
+    unfolding Sound
+    rules_sound =
+        each_rule Sound (λ R val body. in_flat_map meant (body _ here) here)
+          (λ R val body. in_flat_map meant (body _ here) here)
+          λ R val body. in_flat_map meant (body _ here) here
+
+  -- The rules express the query. There has to be a data value, since a rule derives a fact by giving
+  -- values to its variables.
+  pub gather_expressed : {V : Type 0} → V → Expresses {V = V} gather_rules gather
+  unfolding Sound
+  gather_expressed v = (λ I. tt,
+      λ I d g. (λ h. let (c, i, m) = in_flat_map_inv meant I h in derived v I c i m,
+        λ (r, at, val, body, e).
+          subst (λ z. InList z (flat_map meant I)) e (rules_sound v I r at val body)))
+
+  pub gather_copies : Copies Seen D gather_rules
+  gather_copies =
+      each_rule _ (λ R. (variables R, (in_input (atom R), refl, refl)))
+        (λ R. (variables R, (in_message (atom R), refl, refl)))
+        λ R. (variables R, (in_memory (atom R), refl, refl))
+    where
+      variables : (R : D.Rel) → (atom R).1 ≡ upto (length (atom R).1)
+      variables R = ap upto (sym (length_upto (D.arity R)))
+
+  pub nothing_expressed : {V : Type 0} {F : Schema} → Expresses {V = V} [] (nothing {F = F})
+  nothing_expressed = (λ I. tt, λ I d g. (λ h. elim h [ ], λ x. elim x.1 [ ]))

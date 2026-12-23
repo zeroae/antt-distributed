@@ -1,0 +1,271 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Relational databases and queries, after section 2.1 of Ameloot, Neven & Van den Bussche,
+-- "Relational Transducers for Declarative Networking" (J. ACM 60(2), 2013). Page numbers here and in
+-- the modules on transducers are those of the peer-reviewed author version. An instance is a finite
+-- list of facts, and two lists with the same facts stand for one instance. A query may be undefined
+-- on some instances, and is monotone when its answer only grows as its input grows. A query language
+-- is a class of queries that contains the unions of conjunctive queries, and in which a query may
+-- read one relation as the union of several.
+from Prim.Native.Nat use suc, zero, ℕ
+from distributed.Impossibility.FiniteSet use
+    SameElements, append_same, in_map, map_same, same_elements_refl, same_elements_sym,
+    same_elements_trans
+from distributed.Network.Channel use InList, ListSubset, in_append_left, in_append_right
+from native.Decide use ℕ_discrete
+from native.List use length, length-map
+from std.HLevel use hedberg, Σ_prop, Σ_prop_path
+from std.List use List, List-discrete, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, subst, ◌∙◌, ◌≡◌
+from std.Sum use discrete
+
+-- ---- Data values ----
+
+-- "We assume some infinite universe dom of atomic data values" (p. 3): whatever finite list of values
+-- is given, there is a value outside it.
+abbrev pub Infinite : Type 0 → Type 0
+Infinite V = (vs : List V) → (v : V) × (InList v vs → ⊥)
+
+-- "all permutations h of dom" (p. 4): a map of the data values to themselves, with its inverse.
+pub record Permutation (V : Type 0) : Type 0 where
+  pub to : V → V
+  pub back : V → V
+  pub back_to : (v : V) → back (to v) ≡ v
+  pub to_back : (v : V) → to (back v) ≡ v
+
+-- ---- Schemas, facts and instances ----
+
+-- "A database schema is a finite set D of pairs (R, k) where R is a relation name and k ∈ N is the
+-- associated arity of R" (p. 3). `rels` lists the relation names. They can be compared, as the
+-- elements of a finite set of names can.
+pub record Schema : Type 1 where
+  pub Rel : Type 0
+  pub arity : Rel → ℕ
+  pub same_rel : Discrete Rel
+  pub rels : List Rel
+  pub listed : (R : Rel) → InList R rels
+
+-- "A fact f is a pair (R, ā), often denoted as R(ā), where R is a relation name and ā is a tuple of
+-- values over dom" (p. 3). There are as many values as the arity of `R` says.
+abbrev pub Fact : Type 0 → Schema → Type 0
+Fact V D = (R : D.Rel) × (vs : List V) × (length vs ≡ D.arity R)
+
+-- "A database instance I over a database schema D is a finite set of facts" (p. 3). It is a list, and
+-- two lists with the same facts (`SameElements`) stand for one instance. I ⊆ J is `ListSubset I J`.
+abbrev pub Instance : Type 0 → Schema → Type 0
+Instance V D = List (Fact V D)
+
+-- `h(I) = {R(h(a₁), …, h(aₖ)) | R(a₁, …, aₖ) ∈ I}` (p. 4), for one fact. For an instance it is
+-- `map (rename h)`.
+abbrev pub rename : {V W : Type 0} {D : Schema} → (V → W) → Fact V D → Fact W D
+rename h f = (f.0, map h f.1, length-map f.1 h ∙ f.2)
+
+-- Facts are equal when their relation names and their values are.
+pub fact_path :
+    {V : Type 0} {D : Schema} {R : D.Rel} {vs ws : List V} (e : vs ≡ ws) (p : length vs ≡ D.arity R)
+    (q : length ws ≡ D.arity R)
+    → Path (Fact V D) (R, vs, p) (R, ws, q)
+fact_path {V} {D} {R} e p q =
+    ap (λ (x : (vs : List V) × (length vs ≡ D.arity R)). let f : Fact V D = (R, x.0, x.1) in f)
+      (Σ_prop_path {B = λ (vs : List V). length vs ≡ D.arity R} (λ vs. hedberg ℕ_discrete _ _)
+        {u = (_, p)} {v = (_, q)} e)
+
+-- Facts can be compared when data values can.
+pub same_fact : {V : Type 0} {D : Schema} → Discrete V → Discrete (Fact V D)
+same_fact {V} {D} same f g = go (D.same_rel f.0 g.0)
+  where
+    values : {R : D.Rel} (vs ws : List V) (p : length vs ≡ D.arity R) (q : length ws ≡ D.arity R)
+        → Dec (vs ≡ ws)
+        → Dec (Path (Fact V D) (R, vs, p) (R, ws, q))
+    values vs ws p q (yes e) = yes (fact_path {D = D} e p q)
+    values vs ws p q (no n) = no λ e. n (ap (λ (f : Fact V D). f.1) e)
+
+    of_relations :
+        {R S : D.Rel} (e : R ≡ S) (vs ws : List V) (p : length vs ≡ D.arity R)
+        (q : length ws ≡ D.arity S)
+        → Dec (Path (Fact V D) (R, vs, p) (S, ws, q))
+    of_relations {R} e =
+        subst
+          (λ S.
+            (vs ws : List V) (p : length vs ≡ D.arity R) (q : length ws ≡ D.arity S)
+            → Dec (Path (Fact V D) (R, vs, p) (S, ws, q)))
+          e λ vs ws p q. values vs ws p q (List-discrete same vs ws)
+
+    go : Dec (f.0 ≡ g.0) → Dec (f ≡ g)
+    go (yes e) = of_relations e f.1 g.1 f.2 g.2
+    go (no n) = no λ e. n (ap (λ (f : Fact V D). f.0) e)
+
+-- ---- Two schemas side by side ----
+
+pub both_listed : (D E : Schema) (R : D.Rel ⊎ E.Rel) → InList R (map inl D.rels ++ map inr E.rels)
+both_listed D E (inl R) = in_append_left (map inl D.rels) (map inr E.rels) (in_map inl (D.listed R))
+both_listed D E (inr R) =
+    in_append_right (map inl D.rels) (map inr E.rels) (in_map inr (E.listed R))
+
+-- The relations of `D` and those of `E`. No name is in both, since each is marked with its side.
+abbrev pub Both : Schema → Schema → Schema
+Both D E = record {
+  Rel = D.Rel ⊎ E.Rel;
+  arity = λ R. elim R [ inl R ↦ D.arity R | inr S ↦ E.arity S ];
+  same_rel = discrete D.same_rel E.same_rel;
+  rels = map inl D.rels ++ map inr E.rels;
+  listed = both_listed D E;
+}
+
+mod _ {V : Type 0} (D E : Schema) where
+  abbrev pub left_fact : Fact V D → Fact V (Both D E)
+  left_fact f = (inl f.0, f.1, f.2)
+
+  abbrev pub right_fact : Fact V E → Fact V (Both D E)
+  right_fact f = (inr f.0, f.1, f.2)
+
+  -- The instance that is `I` on the relations of `D` and `J` on those of `E`.
+  abbrev pub beside : Instance V D → Instance V E → Instance V (Both D E)
+  beside I J = map left_fact I ++ map right_fact J
+
+  pub beside_same : {I I' : Instance V D} {J J' : Instance V E}
+      → SameElements I I'
+      → SameElements J J'
+      → SameElements (beside I J) (beside I' J')
+  beside_same d e = append_same (map_same left_fact d) (map_same right_fact e)
+
+-- ---- Queries ----
+
+-- "A query Q over input database schema D and output database schema D′ is a partial function mapping
+-- database instances of D to database instances of D′", and it is generic: "for all input instances I
+-- and all permutations h of dom the query Q is also defined on the isomorphic instance h(I) and
+-- Q(h(I)) = h(Q(I))" (p. 4). `Defined` says on which instances it is defined. The two fields that begin
+-- with `same_` say that it is a function of sets of facts: which list stands for an instance makes no
+-- difference.
+pub record Query (V : Type 0) (D E : Schema) : Type 1 where
+  pub Defined : Instance V D → Type 0
+  pub defined_prop : (I : Instance V D) → IsProp (Defined I)
+  pub answer : (I : Instance V D) → Defined I → Instance V E
+  pub same_defined : (I J : Instance V D) → SameElements I J → Defined I → Defined J
+  pub same_answer : (I J : Instance V D)
+      → SameElements I J
+      → (d : Defined I) (e : Defined J) → SameElements (answer I d) (answer J e)
+  pub generic : (h : Permutation V) (I : Instance V D) (d : Defined I)
+      → (e : Defined (map (rename {D = D} h.to) I)) × SameElements
+          (answer (map (rename {D = D} h.to) I) e)
+          (map (rename {D = E} h.to) (answer I d))
+
+mod _ {V : Type 0} {D E : Schema} where
+  -- The query is defined on every instance.
+  abbrev pub Total : Query V D E → Type 0
+  Total Q = (I : Instance V D) → Q.Defined I
+
+  -- The answer only grows when the input grows, between any two inputs on which the query is defined.
+  -- The journal version uses the word without defining it. For a query that is defined everywhere this
+  -- is the usual meaning. The arXiv version also asks that the query is defined on `J`, and with that the
+  -- CALM theorem is false (`Impossibility.Calm`, `MonotoneAsPrinted`).
+  abbrev pub Monotone : Query V D E → Type 0
+  Monotone Q =
+      (I J : Instance V D) (d : Q.Defined I) (e : Q.Defined J)
+      → ListSubset I J
+      → ListSubset (Q.answer I d) (Q.answer J e)
+
+  -- `P` is defined everywhere, and answers as `Q` does where `Q` is defined.
+  abbrev pub Extends : Query V D E → Query V D E → Type 0
+  Extends P Q =
+      (total : Total P) × ((I : Instance V D) (d : Q.Defined I)
+        → SameElements (P.answer I (total I)) (Q.answer I d))
+
+  -- A query that is defined everywhere extends itself.
+  pub extends_itself : (Q : Query V D E) → Total Q → Extends Q Q
+  extends_itself Q total = (total, λ I d. Q.same_answer I I (same_elements_refl I) (total I) d)
+
+-- First `P`, then `Q` on the answer. It is defined where both steps are.
+abbrev pub after : {V : Type 0} {D D' E : Schema} → Query V D' E → Query V D D' → Query V D E
+after {V} {D} {D'} {E} Q P = record {
+  Defined = λ I. (d : P.Defined I) × Q.Defined (P.answer I d);
+  defined_prop = λ I. Σ_prop (P.defined_prop I) λ d. Q.defined_prop (P.answer I d);
+  answer = λ I d. Q.answer (P.answer I d.0) d.1;
+  same_defined = λ I J s d.
+      let e = P.same_defined I J s d.0 in (e, Q.same_defined _ _ (P.same_answer I J s d.0 e) d.1);
+  same_answer = λ I J s d e. Q.same_answer _ _ (P.same_answer I J s d.0 e.0) d.1 e.1;
+  generic = λ h I d.
+      let p = P.generic h I d.0 in
+      let q = Q.generic h (P.answer I d.0) d.1 in
+      let e = Q.same_defined _ _ (same_elements_sym p.1) q.0 in
+      ((p.0, e), same_elements_trans (Q.same_answer _ _ p.1 e q.0) q.1);
+}
+
+-- ---- Unions of conjunctive queries ----
+
+-- A conjunctive query, written as a rule `head ← body`. The variables are the numbers 0, 1, 2 and so
+-- on, so a fact over the variables is an atom. Each variable of the head is in the body. There are no
+-- constants, since a query treats all data values alike.
+pub record Rule (D E : Schema) : Type 0 where
+  pub head : Fact ℕ E
+  pub body : List (Fact ℕ D)
+  pub safe : (v : ℕ) → InList v head.1 → (a : Fact ℕ D) × InList a body × InList v a.1
+
+-- "UCQ: unions of conjunctive queries" (p. 4). The rules may have different relations in their heads,
+-- so one union gives a whole output database.
+abbrev pub UCQ : Schema → Schema → Type 0
+UCQ D E = List (Rule D E)
+
+-- A rule of `u` derives the fact `g` from `I`: some values for the variables make each atom of its
+-- body a fact of `I`, and its head the fact `g`.
+abbrev pub Derives : {V : Type 0} (D E : Schema) → UCQ D E → Instance V D → Fact V E → Type 0
+Derives {V} D E u I g =
+    (r : Rule D E) × InList r u
+    × (val : ℕ → V) × ((a : Fact ℕ D) → InList a r.body → InList (rename {D = D} val a) I)
+    × (rename {D = E} val r.head ≡ g)
+
+-- `u` expresses `Q`: the query is defined everywhere, and its answer has the facts that `u` derives
+-- and no others.
+abbrev pub Expresses : {V : Type 0} {D E : Schema} → UCQ D E → Query V D E → Type 0
+Expresses {V} {D} {E} u Q =
+    Total Q
+    × ((I : Instance V D) (d : Q.Defined I) (g : Fact V E)
+        → InList g (Q.answer I d) ↔ Derives D E u I g)
+
+-- ---- Query languages ----
+
+-- The variables 0, …, k - 1.
+abbrev pub upto : ℕ → List ℕ
+upto zero = []
+upto (suc k) = zero ∷ map suc (upto k)
+
+-- Each rule of `u` only copies a relation: `R(0, …, k - 1) ← S(0, …, k - 1)`. Several rules may copy
+-- into the same `R`, and then `R` is the union of the relations that they read.
+abbrev pub Copies : (D E : Schema) → UCQ D E → Type 0
+Copies D E u =
+    (r : Rule D E)
+    → InList r u
+    → (r.head.1 ≡ upto (length r.head.1)) × ((a : Fact ℕ D) × (r.body ≡ [ a ]) × (a.1 ≡ r.head.1))
+
+-- Theorems 4.10 and 5.9 are for "a query language containing UCQ" (pp. 14 and 20). A language here is
+-- a class of queries, not of texts, with two closure conditions:
+--   1. `has_ucq` is the paper's: each query that a union of conjunctive queries expresses is in it.
+--   2. `after_copies` is ours: a query of the language may read one relation as the union of several.
+--      The library's flooding transducer needs it (`Impossibility.Flooding`), since its output query
+--      reads the input, the messages and the memory of a node in one step. The paper needs less. There a
+--      node gathers its input and its messages in memory, and the output query reads only "the part of
+--      the input already accumulated in memory" (p. 14). So a query only has to read its relations under
+--      other names, inside a larger schema. The paper does not state that.
+-- The seven languages that the paper lists (p. 4), Datalog and first-order logic among them, have
+-- both. That is an argument by hand and is not checked in AnTT.
+pub record Language (V : Type 0) : Type 1 where
+  pub In : {D E : Schema} → Query V D E → Type 0
+  pub has_ucq : {D E : Schema} (u : UCQ D E) (Q : Query V D E) → Expresses u Q → In Q
+  pub after_copies : {D D' E : Schema} (u : UCQ D D') (P : Query V D D') (Q : Query V D' E)
+      → Copies D D' u
+      → Expresses u P
+      → In Q
+      → In (after Q P)
+
+-- The language of all queries.
+abbrev pub every_query : {V : Type 0} → Language V
+every_query = record { In = λ Q. Unit; has_ucq = λ u Q x. tt; after_copies = λ u P Q c x i. tt }
+
+-- The language of the queries that are defined everywhere.
+abbrev pub total_queries : {V : Type 0} → Language V
+total_queries = record {
+  In = λ Q. Total Q;
+  has_ucq = λ u Q x. x.0;
+  after_copies = λ u P Q c x t I. (x.0 I, t (P.answer I (x.0 I)));
+}

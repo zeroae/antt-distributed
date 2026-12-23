@@ -1,0 +1,374 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a node of a transducer network outputs by heartbeats alone, that is before it gets any message.
+-- These are the steps behind Theorem 5.8 of Ameloot, Neven & Van den Bussche (J. ACM 60(2), 2013),
+-- which is in `Impossibility.Calm`. Such a node goes through states that depend only on its own input
+-- and on the names it can read (`beats`). On a transducer network with a second node, all that it
+-- outputs is in the answer on every larger input, since the rest of that input may be at the other
+-- node (`heartbeats_sound`). A node that is alone in its transducer network only ever has heartbeats,
+-- and an oblivious node cannot tell whether it is alone (`beats_ignore`).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Impossibility.FiniteSet use
+    SameElements, append_same, difference_same, in_flat_map, in_flat_map_inv, same_elements_refl,
+    same_elements_trans
+from distributed.Impossibility.Query use Both, Instance, Query, Schema, beside_same, same_fact
+from distributed.Impossibility.TransducerNetwork use
+    Computes, FairRun, Inputs, Joined, Local, Network, Oblivious, Spread, System, Transducer,
+    act_at, arrived, blank, every_finite_execution_goes_on, hop, local_step, out_at, reads, system,
+    update
+from distributed.Impossibility.TransducerRun use
+    Configuration, Splits, buffer_after, done, keep, keep_all, moved, node_after, start, take,
+    transducer_lts
+from distributed.Network.Channel use
+    InList, ListSubset, here, in_append_inv, in_append_left, in_snoc_last, there
+from distributed.Transition.LTS use Exec, LTS, exec_snoc, nil
+from distributed.Transition.Temporal use Fragment, Seq, StepOrPause, add_item, items
+from std.Bool use Bool, Bool-discrete, false, false≢true, true, true≢false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One position of a run ----
+
+-- A position of a run is a pause, which keeps the state, or a step.
+pub pause_or_step {ℓ κ} : {M : LTS {ℓ, κ}} (r : Fragment M) (n : ℕ)
+    → ((r.act n ≡ none) × (r.state n ≡ r.state (suc n)))
+      ⊎ ((a : M.Action) × (r.act n ≡ some a) × M.Step (r.state n) a (r.state (suc n)))
+pause_or_step {M} r n = go (r.act n) refl (r.next n)
+  where
+    go : (o : Option M.Action)
+        → r.act n ≡ o
+        → StepOrPause M (r.state n) o (r.state (suc n))
+        → ((r.act n ≡ none) × (r.state n ≡ r.state (suc n)))
+          ⊎ ((a : M.Action) × (r.act n ≡ some a) × M.Step (r.state n) a (r.state (suc n)))
+    go none e h = inl (e, h)
+    go (some a) e h = inr (a, e, h)
+
+last_or_before : (j n : ℕ) → j ≤ n → (j ≡ n) ⊎ (j < n)
+last_or_before j n le = grind
+
+-- An action before position `n` is among the items before it.
+in_items : {A : Type 0} (α : Seq A) (n j : ℕ) {a : A} → j < n → α j ≡ some a → InList a (items α n)
+in_items α zero j lt e = absurd omega
+in_items {A} α (suc n) j {a} lt e = go (last_or_before j n (omega lt)) λ l. in_items α n j l e
+  where
+    still : (xs : List A) (o : Option A) → InList a xs → InList a (add_item xs o)
+    still xs none h = h
+    still xs (some b) h = in_append_left xs [ b ] h
+
+    added : (xs : List A) (o : Option A) → o ≡ some a → InList a (add_item xs o)
+    added xs o e = subst (λ o. InList a (add_item xs o)) (sym e) (in_snoc_last xs a)
+
+    go : (j ≡ n) ⊎ (j < n) → (j < n → InList a (items α n)) → InList a (add_item (items α n) (α n))
+    go (inl q) ih = added (items α n) (α n) (ap α (sym q) ∙ e)
+    go (inr l) ih = still (items α n) (α n) (ih l)
+
+-- Nothing is taken from an empty buffer, and nothing is left in it.
+nothing_taken : {F : Type 0} {b m k : List F} → Splits b m k → b ≡ [] → (m ≡ []) × (k ≡ [])
+nothing_taken done e = (refl, refl)
+nothing_taken (take s) e = absurd (cc e)
+nothing_taken (keep s) e = absurd (cc e)
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) where
+  -- The output and memory of a node with input `I` after `n` heartbeats.
+  abbrev pub beats : Instance V D → Instance V System → ℕ → Local same Π
+  beats I sys zero = ([], [])
+  beats I sys (suc n) = local_step same Π I sys (beats I sys n) []
+
+  mod _ (N : Network V) where
+    abbrev pub ConfigurationOn : Inputs same Π N → Type 0
+    ConfigurationOn H = Configuration N.same_node (act_at same Π N H) λ x. blank same Π
+
+    abbrev no_state : N.Node → Local same Π
+    no_state x = blank same Π
+
+    -- ---- Outputs grow ----
+
+    mod _ {H : Inputs same Π N} (r : FairRun same Π N H) where
+      node_output_grows :
+          (x : N.Node) (n : ℕ) → ListSubset ((r.0.0.state n).0 x).0 ((r.0.0.state (suc n)).0 x).0
+      node_output_grows x n f h = elim (pause_or_step r.0.0 n) [
+        | inl p ↦ subst (λ (s : ConfigurationOn H). InList f (s.0 x).0) p.1 h
+        | inr a ↦
+            let s = r.0.0.state n in
+            subst (λ (s : ConfigurationOn H). InList f (s.0 x).0) (sym a.2.2)
+              (node_after N.same_node (act_at same Π N H) no_state (λ m. InList f m.0) s a.0.0 a.0.1
+                a.2.0 x (λ e. in_append_left _ _ (subst (λ y. InList f (s.0 y).0) (sym e) h))
+                λ n. h)
+      ]
+
+      -- "Output facts can not be removed", so what the nodes together have output only grows.
+      pub output_grows : (m n : ℕ) → m ≤ n → ListSubset (out_at same Π N r m) (out_at same Π N r n)
+      output_grows m zero le f h =
+          subst (λ k. InList f (out_at same Π N r k)) {x = m} {y = 0} omega h
+      output_grows m (suc n) le f h = elim (last_or_before m (suc n) le) [
+        | inl e ↦ subst (λ k. InList f (out_at same Π N r k)) e h
+        | inr lt ↦
+            let g =
+              in_flat_map_inv (λ x. ((r.0.0.state n).0 x).0) N.nodes
+                (output_grows m n (omega lt) f h) in
+            in_flat_map (λ x. ((r.0.0.state (suc n)).0 x).0) g.1 (node_output_grows g.0 n f g.2)
+      ]
+
+    -- ---- A node that only has heartbeats ----
+
+    -- As long as a run has only heartbeats, each node is where its own heartbeats led it.
+    pub beats_of_run : {H : Inputs same Π N} (r : FairRun same Π N H) (i : ℕ)
+        → ((j : ℕ) (a : N.Node × Instance V Π.Msg) → j < i → r.0.0.act j ≡ some a → a.1 ≡ [])
+        → (j : ℕ) → j ≤ i
+        → (x : N.Node) → (n : ℕ) × ((r.0.0.state j).0 x ≡ beats (H x) (system same Π N x) n)
+    beats_of_run r i only zero le x = (0, ap (λ s. s.0 x) r.0.1)
+    beats_of_run {H} r i only (suc j) le x =
+        let ih = beats_of_run r i only j (omega le) in
+        elim (pause_or_step r.0.0 j) [
+          | inl p ↦ ((ih x).0, ap (λ (s : ConfigurationOn H). s.0 x) (sym p.1) ∙ (ih x).1)
+          | inr a ↦
+              let s = r.0.0.state j in
+              subst
+                (λ (s : ConfigurationOn H). (n : ℕ) × (s.0 x ≡ beats (H x) (system same Π N x) n))
+                (sym a.2.2)
+                (node_after N.same_node (act_at same Π N H) no_state
+                  (λ m. (n : ℕ) × (m ≡ beats (H x) (system same Π N x) n)) s a.0.0 a.0.1 a.2.0 x
+                  (λ e.
+                    subst
+                      (λ y.
+                        (n : ℕ) × ((act_at same Π N H y (s.0 y) a.0.1).0
+                          ≡ beats (H x) (system same Π N x) n))
+                      (sym e) (suc (ih x).0,
+                        ap (λ m. (act_at same Π N H x (s.0 x) m).0) (only j a.0 (omega le) a.1)
+                          ∙ ap (λ m. (act_at same Π N H x m []).0) (ih x).1))
+                  λ n. ih x)
+        ]
+
+    -- A node can start with any number of heartbeats, and the run goes on as a fair one.
+    pub solo_run : (H : Inputs same Π N) (x : N.Node) (n : ℕ)
+        → (r : FairRun same Π N H) × (e : ℕ) × ((r.0.0.state e).0 x
+            ≡ beats (H x) (system same Π N x) n)
+          × ((j : ℕ) (a : N.Node × Instance V Π.Msg) → j < e → r.0.0.act j ≡ some a → a.1 ≡ [])
+    solo_run H x n =
+        let (t, xs, (ex, there_now, silent)) = prefix n in
+        let (r, e, begins) = every_finite_execution_goes_on same Π N H ex in
+        (r, e, ap (λ (s : ConfigurationOn H). s.0 x) begins.2 ∙ there_now,
+          λ j a lt on. silent a (subst (InList a) begins.1 (in_items r.0.0.act e j lt on)))
+      where
+        prefix : (n : ℕ)
+            → (t : ConfigurationOn H) × (xs : List (N.Node × Instance V Π.Msg)) × (Exec
+                  (transducer_lts N.same_node (act_at same Π N H) no_state)
+                  (start N.same_node (act_at same Π N H) no_state)
+                  xs t
+                × (t.0 x ≡ beats (H x) (system same Π N x) n)
+                × ((a : N.Node × Instance V Π.Msg) → InList a xs → a.1 ≡ []))
+        prefix zero = (_, [], (nil, refl, λ a h. elim h [ ]))
+        prefix (suc n) =
+            let p = prefix n in
+            let b = p.0.1 x in
+            (moved N.same_node (act_at same Π N H) no_state p.0 x [] b, p.1 ++ [ (x, []) ],
+              (exec_snoc p.2.0 (b, keep_all b, refl),
+              node_after N.same_node (act_at same Π N H) no_state
+                (λ m. m ≡ beats (H x) (system same Π N x) (suc n)) p.0 x [] b x
+                (λ e. ap (λ m. (act_at same Π N H x m []).0) p.2.1) λ no_way. absurd (no_way refl),
+              λ a h. elim (in_append_inv p.1 [ (x, []) ] h) [
+                | inl l ↦ p.2.2 a l
+                | inr l ↦ last a l
+              ]))
+          where
+            last : (a : N.Node × Instance V Π.Msg) → InList a [ (x, []) ] → a.1 ≡ []
+            last a here = refl
+            last a (there h) = elim h [ ]
+
+    -- ---- The step that needs two nodes ----
+
+    -- What node `x` outputs by heartbeats alone, when its input is part of `J`, is in the answer on
+    -- `J`: all of `J` may be at another node, from which `x` has heard nothing.
+    pub heartbeats_sound : (Q : Query V D E)
+        → Computes same Π N Q
+        → (x y : N.Node) → ((x ≡ y) → ⊥)
+        → (I J : Instance V D) (d : Q.Defined J) → ListSubset I J
+        → (n : ℕ) → ListSubset (beats I (system same Π N x) n).0 (Q.answer J d)
+    heartbeats_sound Q computes x y apart I J d within n f h =
+        let (r, e, at_e, _) = solo_run H x n in
+        let (i, settled) = computes.1 J d H spread r in
+        let output_at_e : InList f (out_at same Π N r e) =
+          in_flat_map (λ z. ((r.0.0.state e).0 z).0) (N.every x)
+            (subst (λ (m : Local same Π). InList f m.0) (sym at_e)
+              (subst (λ (K : Instance V D). InList f (beats K (system same Π N x) n).0) (sym at_x)
+                h)) in
+        (settled (e + i) omega).0 f (output_grows r e (e + i) omega f output_at_e)
+      where
+        input_of : {z : N.Node} → Dec (x ≡ z) → Instance V D
+        input_of (yes e) = I
+        input_of (no e) = J
+
+        H : Inputs same Π N
+        H z = input_of (N.same_node x z)
+
+        at_x : H x ≡ I
+        at_x = go (N.same_node x x)
+          where
+            go : (c : Dec (x ≡ x)) → input_of c ≡ I
+            go (yes e) = refl
+            go (no e) = absurd (e refl)
+
+        at_y : H y ≡ J
+        at_y = go (N.same_node x y)
+          where
+            go : (c : Dec (x ≡ y)) → input_of c ≡ J
+            go (yes e) = absurd (apart e)
+            go (no e) = refl
+
+        spread : Spread same Π N J H
+        spread = (λ g i. let a = in_flat_map_inv H N.nodes i in part (N.same_node x a.0) g a.2,
+            λ g i. in_flat_map H (N.every y) (subst (InList g) (sym at_y) i))
+          where
+            part : {z : N.Node} (c : Dec (x ≡ z)) → ListSubset (input_of c) J
+            part (yes e) = within
+            part (no e) = λ g i. i
+
+  -- ---- Oblivious nodes ----
+
+  update_same : {M M' A A' B B' : Instance V Π.Mem}
+      → SameElements M M'
+      → SameElements A A'
+      → SameElements B B'
+      → SameElements (update same Π M A B) (update same Π M' A' B')
+  update_same m a b =
+      let fact = same_fact {D = Π.Mem} same in
+      difference_same fact (append_same m (difference_same fact a b)) (difference_same fact b a)
+
+  reads_same : (I : Instance V D) (s s' : Local same Π) (sys : Instance V System)
+      → SameElements s.0 s'.0
+      → SameElements s.1 s'.1
+      → SameElements (reads same Π I s [] sys) (reads same Π I s' [] sys)
+  reads_same I s s' sys out mem =
+      let from_mem = Both Π.Mem System in
+      let from_msg = Both Π.Msg from_mem in
+      beside_same D (Both E from_msg) (same_elements_refl I) (
+        beside_same E from_msg out (
+          beside_same Π.Msg from_mem (same_elements_refl [])
+            (beside_same Π.Mem System mem (same_elements_refl sys))))
+
+  -- By heartbeats alone, an oblivious node outputs and stores the same whatever names it could read. So
+  -- it cannot tell one transducer network from another.
+  pub beats_ignore :
+      Oblivious same Π
+      → (I : Instance V D) (sys sys' : Instance V System) (n : ℕ)
+      → SameElements (beats I sys n).0 (beats I sys' n).0
+        × SameElements (beats I sys n).1 (beats I sys' n).1
+  beats_ignore blind I sys sys' zero = (same_elements_refl [], same_elements_refl [])
+  beats_ignore blind I sys sys' (suc n) =
+      let ih = beats_ignore blind I sys sys' n in
+      let s = beats I sys n in
+      let s' = beats I sys' n in
+      let k = reads_same I s s' sys ih.0 ih.1 in
+      (append_same ih.0 (
+          same_elements_trans (Π.output.same_answer _ _ k _ (Π.output_total _))
+            (blind.0 I s' [] sys sys' _ _)),
+        update_same ih.1
+          (same_elements_trans (Π.insert.same_answer _ _ k _ (Π.insert_total _))
+            (blind.1 I s' [] sys sys' _ _))
+          (same_elements_trans (Π.delete.same_answer _ _ k _ (Π.delete_total _))
+            (blind.2 I s' [] sys sys' _ _)))
+
+-- ---- Two small networks ----
+
+-- One node, with the name `v`, and no link.
+abbrev pub one_node : {V : Type 0} → V → Network V
+one_node v = record {
+  Node = Unit {0};
+  same_node = λ x y. yes refl;
+  nodes = [ tt ];
+  every = λ x. here;
+  some_node = tt;
+  name = λ x. v;
+  name_apart = λ x y e. refl;
+  linked = λ x y. false;
+  linked_back = λ x y e. e;
+  not_self = λ x. refl;
+  connected = λ x y. arrived;
+}
+
+abbrev pub other_side : Bool → Bool → Bool
+other_side true true = false
+other_side true false = true
+other_side false true = true
+other_side false false = false
+
+mod _ {V : Type 0} (v w : V) (apart : (v ≡ w) → ⊥) where
+  abbrev pub two_names : Bool → V
+  two_names true = v
+  two_names false = w
+
+  pub two_every : (x : Bool) → InList x [ true, false ]
+  two_every true = here
+  two_every false = there here
+
+  pub two_apart : (x y : Bool) → two_names x ≡ two_names y → x ≡ y
+  two_apart true true e = refl
+  two_apart true false e = absurd (apart e)
+  two_apart false true e = absurd (apart (sym e))
+  two_apart false false e = refl
+
+  pub two_back : (x y : Bool) → other_side x y ≡ true → other_side y x ≡ true
+  two_back true true e = e
+  two_back true false e = e
+  two_back false true e = e
+  two_back false false e = e
+
+  pub two_self : (x : Bool) → other_side x x ≡ false
+  two_self true = refl
+  two_self false = refl
+
+  pub two_joined : (x y : Bool) → Joined other_side x y
+  two_joined true true = arrived
+  two_joined true false = hop refl arrived
+  two_joined false true = hop refl arrived
+  two_joined false false = arrived
+
+  -- Two nodes, with the names `v` and `w`, linked to each other.
+  abbrev pub two_nodes : Network V
+  two_nodes = record {
+    Node = Bool;
+    same_node = Bool-discrete;
+    nodes = [ true, false ];
+    every = two_every;
+    some_node = true;
+    name = two_names;
+    name_apart = two_apart;
+    linked = other_side;
+    linked_back = two_back;
+    not_self = two_self;
+    connected = two_joined;
+  }
+
+pub the_other : (x : Bool) → (y : Bool) × ((x ≡ y) → ⊥)
+the_other true = (false, true≢false)
+the_other false = (true, false≢true)
+
+-- ---- A node that is alone ----
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) (v : V)
+    {H : Inputs same Π (one_node v)} (r : FairRun same Π (one_node v) H) where
+  -- Its buffer is always empty, since it has no neighbour.
+  alone_empty : (n : ℕ) (x : Unit {0}) → (r.0.0.state n).1 x ≡ []
+  alone_empty zero x = ap (λ s. s.1 x) r.0.1
+  alone_empty (suc n) x = elim (pause_or_step r.0.0 n) [
+    | inl p ↦ ap (λ (s : ConfigurationOn same Π (one_node v) H). s.1 x) (sym p.1) ∙ alone_empty n x
+    | inr a ↦
+        let s = r.0.0.state n in
+        let kept = (nothing_taken a.2.1 (alone_empty n a.0.0)).1 in
+        subst (λ (s : ConfigurationOn same Π (one_node v) H). s.1 x ≡ []) (sym a.2.2)
+          (buffer_after (one_node v).same_node (act_at same Π (one_node v) H) (λ x. blank same Π)
+            (λ b. b ≡ []) s a.0.0 a.0.1 a.2.0 x (λ e. ap (λ k. k ++ []) kept)
+            λ no_way. absurd (no_way refl))
+  ]
+
+  -- So all its steps are heartbeats.
+  pub alone_silent : (j : ℕ) (a : Unit {0} × Instance V Π.Msg) → r.0.0.act j ≡ some a → a.1 ≡ []
+  alone_silent j a on = elim (pause_or_step r.0.0 j) [
+    | inl p ↦ absurd (cc (sym p.0 ∙ on))
+    | inr c ↦
+        let c_is_a : c.0 ≡ a = cc (sym c.1 ∙ on) in
+        ap (λ (a : Unit {0} × Instance V Π.Msg). a.1) (sym c_is_a)
+        ∙ (nothing_taken c.2.1 (alone_empty j c.0.0)).0
+  ]

@@ -1,44 +1,368 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- The monotone half of the CALM intuition (after Hellerstein / Ameloot, Neven & Van den Bussche, JACM 2013):
---   1. A monotone predicate over join-semilattice state is preserved by merging in more updates.
---   2. A predicate with a conflict witness (two safe states whose join is unsafe) is not monotone.
--- There is no model of a distributed program or of coordination here, so this is not the CALM theorem.
-from distributed.Algebra.Semilattice use
-    JoinSemilattice, fold_join, fold_join_list_subset, le, le_join_left
-from distributed.Network.Channel use ListSubset
-from std.List use List
+-- The CALM theorem of Ameloot, Neven & Van den Bussche, "Relational Transducers for Declarative
+-- Networking" (J. ACM 60(2), 2013, Theorem 5.9): a query can be computed without coordination exactly
+-- when it is monotone. Hellerstein (2010) conjectured it. For a query language L and a query Q, these
+-- are equivalent (`calm`): a coordination-free transducer of L computes Q, an oblivious one does, and
+-- Q is monotone. The query may be undefined on some inputs.
+--
+-- The theorem has one condition that the paper lacks (`HasMonotoneExtension`): if Q is monotone, L
+-- also has a monotone query that is defined everywhere and agrees with Q where Q is defined. The
+-- definition says why. In two cases the condition holds by itself. One is a query of L that is defined
+-- everywhere (`calm_total`). The other is every query, when L is all queries. That is Corollary 13 of
+-- the arXiv version of the paper, but over the journal version's transducer networks and with the
+-- library's `Monotone`. For it, each input has to say whether the query is defined on it
+-- (`calm_decided`), and with excluded middle each does. The arXiv version's own definition of
+-- "monotone" makes the theorem false (`printed_definition_fails`).
+--
+-- That what is computed so is monotone is stated on its own, for a transducer in no particular
+-- language (`coordination_free_monotone`, Theorem 5.8, and `oblivious_monotone`). The
+-- converse is by the flooding transducer (`Impossibility.Flooding`).
+--
+-- The definition of a query language (`Language`) also has a closure condition that is ours. Besides
+-- these, the theorems ask for two things of the data values:
+--   1. There are infinitely many (`Infinite`). This is the paper's: "We assume some infinite universe
+--      dom of atomic data values" (p. 3). The proofs take from it the names of two different nodes.
+--   2. They can be compared (`Discrete V`). This is ours, and the paper does not mention it. A step of a
+--      transducer takes the difference of two sets of facts, so the definitions need it already.
+--      Excluded middle gives it for the values of any set.
+from Prim.Native.Nat use ◌+◌
+from distributed.Impossibility.FiniteSet use
+    append_subset, find_subset, in_flat_map, in_flat_map_inv, in_map, in_map_inv, map_mono,
+    same_elements_refl, same_elements_sym, same_elements_trans, subsets, subsets_within
+from distributed.Impossibility.Flooding use
+    flood, flood_computes, flood_coordination_free, flood_oblivious, flood_uses
+from distributed.Impossibility.Heartbeats use
+    alone_silent, beats_ignore, beats_of_run, heartbeats_sound, one_node, solo_run, the_other,
+    two_nodes
+from distributed.Impossibility.Query use
+    Extends, Fact, Infinite, Instance, Language, Monotone, Permutation, Query, Schema, Total,
+    every_query, extends_itself, fact_path, rename, same_fact
+from distributed.Impossibility.TransducerNetwork use
+    CoordinationFree, DistributedlyComputes, Inputs, Local, Network, Oblivious, Spread, Transducer,
+    Uses, out_at, system
+from distributed.Network.Channel use InList, ListSubset, here, in_append_left
+from std.Bool use false, true, true≢false
+from std.List use List, [], flat_map, map, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- A predicate `P` on a join-semilattice `L` is monotone if growing state preserves `P`.
-abbrev pub MonotonePred {ℓ μ} : (L : JoinSemilattice {ℓ}) → (L.A → Type μ) → Type (ℓ ⊔ μ)
-MonotonePred L P = (x y : L.A) → le {L = L} x y → P x → P y
+-- ---- What is computed without coordination is monotone ----
 
--- Theorem 1 (a monotone predicate holds of a larger fold):
--- If `P` is monotone on `L`, every element of `xs` is an element of `global`
--- (`ListSubset xs global`), and `P` holds of the join of `xs`, then `P` holds of the join of
--- `global`.
-pub monotone_pred_holds_of_larger_fold {ℓ μ} : (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
-    → MonotonePred L P
-    → (xs global : List L.A) → ListSubset xs global
-    → P (fold_join {L = L} xs)
-    → P (fold_join {L = L} global)
-monotone_pred_holds_of_larger_fold L P mono xs global sub px =
-    mono _ _ (fold_join_list_subset {L = L} xs global sub) px
+mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (Π : Transducer V D E)
+    (Q : Query V D E) (computes : DistributedlyComputes same Π Q) where
+  -- Two different data values, to name two nodes.
+  v : V
+  v = (infinite []).0
 
--- A non-monotone safety invariant witness: two local replica states `x` and `y` each satisfy
--- the guard `P` independently, yet their merged state `L.join x y` violates `P`.
-pub record NonMonotoneConflict {ℓ μ} (L : JoinSemilattice {ℓ}) (P : L.A → Type μ)
-    : Type (ℓ ⊔ μ) where
-  pub left_local : L.A
-  pub right_local : L.A
-  pub left_safe : P left_local
-  pub right_safe : P right_local
-  pub merged_unsafe : ¬ P (L.join left_local right_local)
+  w : V
+  w = (infinite [ v ]).0
 
--- Theorem 2 (a conflict refutes monotonicity):
--- A predicate with a `NonMonotoneConflict` on `L` is not monotone on `L`.
-pub conflict_refutes_monotonicity {ℓ μ} :
-    {L : JoinSemilattice {ℓ}} {P : L.A → Type μ} → NonMonotoneConflict L P → ¬ MonotonePred L P
-conflict_refutes_monotonicity {L = L} c mono = c.merged_unsafe (
-    mono c.left_local (L.join c.left_local c.right_local)
-      (le_join_left {L = L} c.left_local c.right_local) c.left_safe)
+  apart : (v ≡ w) → ⊥
+  unfolding w
+  apart e = (infinite [ v ]).1 (subst (λ x. InList x [ v ]) e here)
+
+  Two : Network V
+  Two = two_nodes v w apart
+
+  -- Theorem 5.8: "Every query that is distributedly computed by a coordination-free L-transducer is
+  -- monotone" (p. 19), for a transducer in no particular language.
+  --
+  -- A fact in the answer on `I` is output at some node after heartbeats only. That node may have the same
+  -- input when the whole input is `J`, with all of `J` at the other node. Then it outputs the fact again
+  -- before it hears anything, so the fact is in the answer on `J`.
+  pub coordination_free_monotone : CoordinationFree same Π → Monotone Q
+  unfolding Two
+  coordination_free_monotone free I J d e within f h =
+      let (H, spread, r, i, silent, quiet) = free Two I in
+      let (o, settled) = (computes Two).1 I d H spread r in
+      let early : InList f (out_at same Π Two r i) =
+        (quiet (i + o) omega).0 f ((settled (i + o) omega).1 f h) in
+      let (x, _, at_x) = in_flat_map_inv (λ x. ((r.0.0.state i).0 x).0) Two.nodes early in
+      let (n, after_n) = beats_of_run same Π Two r i silent i omega x in
+      let (y, x_not_y) = the_other x in
+      heartbeats_sound same Π Two Q (computes Two) x y x_not_y (H x) J e
+        (λ g k. within g (spread.0 g (in_flat_map H (Two.every x) k))) n f
+        (subst (λ (s : Local same Π). InList f s.0) after_n at_x)
+
+  -- The query that an oblivious transducer computes is monotone.
+  --
+  -- The paper goes another way: an oblivious transducer that computes a query is coordination-free
+  -- (Proposition 5.7), and then Theorem 5.8 applies. That way is not taken, because the proposition
+  -- can fail for a query that is undefined on some inputs. Coordination-free asks, on every input, for
+  -- a final output before any message is read. Where the query is undefined, nothing says that a
+  -- larger transducer network has the same output as a node alone, so its nodes may output more when
+  -- messages come.
+  --
+  -- The proof runs the transducer on one node, which has all of `I` and only ever has heartbeats. An
+  -- oblivious node cannot tell that transducer network from one with two nodes, where the rest of `J`
+  -- is at the other node.
+  pub oblivious_monotone : Oblivious same Π → Monotone Q
+  unfolding Two flat_map
+  oblivious_monotone blind I J d e within f h =
+      let One = one_node v in
+      let H : Inputs same Π One = λ x. I in
+      let r = (solo_run same Π One H tt 0).0 in
+      let spread : Spread same Π One I H =
+        (append_subset (λ g i. i) λ g i. elim i [ ], λ g i. in_append_left I [] i) in
+      let (o, settled) = (computes One).1 I d H spread r in
+      let (x, _, at_x) =
+        in_flat_map_inv (λ x. ((r.0.0.state o).0 x).0) One.nodes ((settled o omega).1 f h) in
+      let (n, after_n) =
+        beats_of_run same Π One r o (λ j a lt on. alone_silent same Π v r j a on) o omega x in
+      heartbeats_sound same Π Two Q (computes Two) true false true≢false I J e within n f (
+        (beats_ignore same Π blind I (system same Π One x) (system same Π Two true) n).0.0 f
+          (subst (λ (s : Local same Π). InList f s.0) after_n at_x))
+
+-- ---- The statement of the theorem ----
+
+-- The condition of the theorem, which the paper does not have: the language has a monotone query that
+-- is defined everywhere and agrees with `Q` where `Q` is defined.
+--
+-- It is there because a transducer network gives an output on every input, also where `Q` is
+-- undefined. So what a transducer computes is defined everywhere, and agrees with `Q` where `Q` is
+-- defined. A language can hold a monotone query and no such extension of it, and then the printed
+-- theorem can be false. It is false for the computable queries. Let `Q` be defined on a directed
+-- cycle of n edges when program n halts on input n with 0 or with 1, and let it answer yes for 1. No
+-- cycle is a part of a longer one, so `Q` is monotone. No computable function that gives an answer on
+-- every cycle agrees with `Q`, since it would separate the programs that halt with 0 from those that
+-- halt with 1. So `Q` has no such extension among the computable queries, and no transducer whose
+-- queries are computable computes it, because the output of such a transducer can be computed on
+-- every input. To see that, take a transducer network of one node, where every step is a heartbeat.
+-- The queries bring in no new data values, so the transducer has finitely many states for one input,
+-- and it can be run until a state comes back. This counterexample is an argument by hand and is not
+-- checked in AnTT.
+abbrev pub HasMonotoneExtension : {V : Type 0} {D E : Schema} → Language V → Query V D E → Type 1
+HasMonotoneExtension {V} {D} {E} L Q = (P : Query V D E) × L.In P × Extends P Q × Monotone P
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (L : Language V) (Q : Query V D E) where
+  -- "Q can be distributedly computed by a coordination-free L-transducer" (p. 20).
+  abbrev pub ByCoordinationFree : Type 1
+  ByCoordinationFree =
+      (Π : Transducer V D E) × Uses Π L × DistributedlyComputes same Π Q × CoordinationFree same Π
+
+  -- "Q can be distributedly computed by an oblivious L-transducer" (p. 20).
+  abbrev pub ByOblivious : Type 1
+  ByOblivious =
+      (Π : Transducer V D E) × Uses Π L × DistributedlyComputes same Π Q × Oblivious same Π
+
+  -- "The following are equivalent" (p. 20): each of the two holds exactly when "Q is monotone".
+  abbrev pub Equivalent : Type 1
+  Equivalent = (ByCoordinationFree ↔ Monotone Q) × (ByOblivious ↔ Monotone Q)
+
+-- ---- The theorem ----
+
+-- A transducer that computes a query also computes each query that it extends.
+computes_part :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) (P Q : Query V D E)
+    → Extends P Q
+    → DistributedlyComputes same Π P
+    → DistributedlyComputes same Π Q
+computes_part same Π P Q (total, agree) computes N = ((computes N).0,
+    λ I d H spread r.
+      let (i, settled) = (computes N).1 I (total I) H spread r in
+      (i, λ j le. same_elements_trans (settled j le) (agree I d)))
+
+mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (L : Language V)
+    (Q : Query V D E) where
+  -- Theorem 5.9, the CALM theorem, for every query language and every query. The query need not be in
+  -- the language: the condition asks for a query of the language that extends it.
+  pub calm : (Monotone Q → HasMonotoneExtension L Q) → Equivalent same L Q
+  calm extension =
+      ((λ (Π, _, computes, free). coordination_free_monotone same infinite Π Q computes free,
+          λ mono. let (Π, uses, computes, free, _) = flooding mono in (Π, uses, computes, free)),
+        (λ (Π, _, computes, blind). oblivious_monotone same infinite Π Q computes blind,
+        λ mono. let (Π, uses, computes, _, blind) = flooding mono in (Π, uses, computes, blind)))
+    where
+      -- The flooding transducer of the extension does for both.
+      flooding :
+          Monotone Q
+          → (Π : Transducer V D E) × Uses Π L
+            × DistributedlyComputes same Π Q
+            × CoordinationFree same Π
+            × Oblivious same Π
+      flooding mono =
+          let (P, in_L, ext, grows) = extension mono in
+          (flood P ext.0, flood_uses (infinite []).0 P ext.0 L in_L,
+            computes_part same (flood P ext.0) P Q ext (flood_computes same P ext.0 grows),
+            flood_coordination_free same P ext.0 grows, flood_oblivious same P ext.0)
+
+  -- For a query of the language that is defined everywhere the condition holds: it extends itself.
+  pub calm_total : L.In Q → Total Q → Equivalent same L Q
+  calm_total in_L total = calm λ mono. (Q, in_L, extends_itself Q total, mono)
+
+-- ---- All queries ----
+
+-- Renaming by a permutation undoes renaming by its inverse.
+rename_back : {V : Type 0} {F : Schema} (h : Permutation V) (f : Fact V F)
+    → rename {D = F} h.to (rename {D = F} h.back f) ≡ f
+rename_back {V} {F} h f = fact_path {D = F} (values f.1) _ f.2
+  where
+    values : (vs : List V) → map h.to (map h.back vs) ≡ vs
+    values [] = refl
+    values (v ∷ vs) =
+        ap (λ x. x ∷ map h.to (map h.back vs)) (h.to_back v) ∙ ap (λ l. v ∷ l) (values vs)
+
+abbrev inverse : {V : Type 0} → Permutation V → Permutation V
+inverse h = record { to = h.back; back = h.to; back_to = h.to_back; to_back = h.back_to }
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Q : Query V D E)
+    (says : (I : Instance V D) → Dec (Q.Defined I)) where
+  -- The answer of `Q` on `I`, and nothing where `Q` is undefined.
+  abbrev answer_if : (I : Instance V D) → Dec (Q.Defined I) → Instance V E
+  answer_if I (yes d) = Q.answer I d
+  answer_if I (no n) = []
+
+  -- All that `Q` answers on the subsets of `J` on which it is defined.
+  abbrev union_on : Instance V D → Instance V E
+  union_on J = flat_map (λ I. answer_if I (says I)) (subsets J)
+
+  -- The fact `g` is in the answer of `Q` on some part of `J`.
+  abbrev FromPart : Instance V D → Fact V E → Type 0
+  FromPart J g = (I : Instance V D) × ListSubset I J × (d : Q.Defined I) × InList g (Q.answer I d)
+
+  in_union_inv : (J : Instance V D) (g : Fact V E) → InList g (union_on J) → FromPart J g
+  in_union_inv J g h =
+      let (I, at_I, k) = in_flat_map_inv (λ I. answer_if I (says I)) (subsets J) h in
+      go I (subsets_within J at_I) (says I) k
+    where
+      go : (I : Instance V D)
+          → ListSubset I J
+          → (c : Dec (Q.Defined I)) → InList g (answer_if I c)
+          → FromPart J g
+      go I within (yes d) h = (I, within, d, h)
+      go I within (no n) h = elim h [ ]
+
+  in_union : (J : Instance V D) (g : Fact V E) → FromPart J g → InList g (union_on J)
+  in_union J g (I, within, d, h) =
+      let (S, at_S, same_S) = find_subset (same_fact {D = D} same) J I within in
+      let I_S = same_elements_sym same_S in
+      let e = Q.same_defined I S I_S d in
+      in_flat_map (λ I. answer_if I (says I)) at_S
+        (go S e ((Q.same_answer I S I_S d e).0 g h) (says S))
+    where
+      go : (I : Instance V D) (d : Q.Defined I)
+          → InList g (Q.answer I d)
+          → (c : Dec (Q.Defined I)) → InList g (answer_if I c)
+      go I d h (yes e) = (Q.same_answer I I (same_elements_refl I) d e).0 g h
+      go I d h (no n) = absurd (n d)
+
+  union_grows : (I J : Instance V D) → ListSubset I J → ListSubset (union_on I) (union_on J)
+  union_grows I J within g h =
+      let (P, part, d, k) = in_union_inv I g h in in_union J g (P, λ x i. within x (part x i), d, k)
+
+  -- The union treats all data values alike, since `Q` does. The two halves of `generic`:
+  renamed_union_within : (h : Permutation V) (J : Instance V D)
+      → ListSubset (map (rename {D = E} h.to) (union_on J)) (union_on (map (rename {D = D} h.to) J))
+  renamed_union_within h J g i =
+      let (g₀, at_g₀, e) = in_map_inv (rename {D = E} h.to) (union_on J) i in
+      let (I, within, d, k) = in_union_inv J g₀ at_g₀ in
+      let (d', same_answer) = Q.generic h I d in
+      in_union (map (rename {D = D} h.to) J) g (map (rename {D = D} h.to) I,
+        map_mono (rename {D = D} h.to) within, d',
+        same_answer.1 g (
+          subst (λ x. InList x (map (rename {D = E} h.to) (Q.answer I d))) e
+            (in_map (rename {D = E} h.to) k)))
+
+  within_renamed_union : (h : Permutation V) (J : Instance V D)
+      → ListSubset (union_on (map (rename {D = D} h.to) J)) (map (rename {D = E} h.to) (union_on J))
+  within_renamed_union h J g i =
+      let (I, within, d, k) = in_union_inv (map (rename {D = D} h.to) J) g i in
+      let (d', same_answer) = Q.generic (inverse h) I d in
+      let back_within : ListSubset (map (rename {D = D} h.back) I) J = λ x j.
+        let (y, at_y, e) = in_map_inv (rename {D = D} h.back) I j in
+        let (z, at_z, e') = in_map_inv (rename {D = D} h.to) J (within y at_y) in
+        subst (λ x. InList x J)
+          (sym (rename_back {F = D} (inverse h) z) ∙ ap (rename {D = D} h.back) e' ∙ e) at_z in
+      subst (λ x. InList x (map (rename {D = E} h.to) (union_on J))) (rename_back {F = E} h g)
+        (in_map (rename {D = E} h.to) (
+          in_union J (rename {D = E} h.back g) (map (rename {D = D} h.back) I, back_within, d',
+            same_answer.1 _ (in_map (rename {D = E} h.back) k))))
+
+  -- The query that sends `J` to the union of all `Q(I)` with I ⊆ J and `Q` defined on I. It is defined
+  -- everywhere.
+  abbrev union_query : Query V D E
+  union_query = record {
+    Defined = λ I. Unit;
+    defined_prop = λ I x y. refl;
+    answer = λ I d. union_on I;
+    same_defined = λ I J s d. d;
+    same_answer = λ I J s d e. (union_grows I J s.0, union_grows J I s.1);
+    generic = λ h J d. (tt, (within_renamed_union h J, renamed_union_within h J));
+  }
+
+  union_monotone : Monotone union_query
+  union_monotone I J d e within = union_grows I J within
+
+  -- When `Q` is monotone, nothing in the union on `I` is outside `Q(I)`.
+  union_extends : Monotone Q → Extends union_query Q
+  union_extends mono = (λ I. tt,
+      λ I d. (λ g h. let (P, within, e, k) = in_union_inv I g h in mono P I e d within g k,
+        λ g h. in_union I g (I, λ x i. i, d, h)))
+
+-- The CALM theorem for all queries: "The following are equivalent for any query Q" (arXiv:1012.2858v1,
+-- Corollary 13, p. 8), over the journal version's transducer networks and with the library's
+-- `Monotone`, when each input says whether the query is defined on it. There is no other condition on
+-- `Q`: the union query is the monotone extension.
+pub calm_decided : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (Q : Query V D E) → ((I : Instance V D) → Dec (Q.Defined I))
+    → Equivalent same every_query Q
+calm_decided same infinite Q says = calm same infinite every_query Q λ mono.
+    (union_query same Q says, tt, union_extends same Q says mono, union_monotone same Q says)
+
+-- ---- The definition of monotone in the arXiv version ----
+
+-- "A query Q is monotone if for any two instances I ⊆ J, if Q(I) is defined then so is Q(J), and
+-- Q(I) ⊆ Q(J)" (arXiv:1012.2858v1, p. 2). The library's `Monotone` differs: it asks for Q(I) ⊆ Q(J)
+-- only where Q is defined on both. To compute a query, a transducer has to give its answer where it is
+-- defined, and may do anything elsewhere. So that a query is computed says nothing about where it is
+-- defined, and the half "if Q(I) is defined then so is Q(J)" does not follow.
+abbrev pub MonotoneAsPrinted : {V : Type 0} {D E : Schema} → Query V D E → Type 0
+MonotoneAsPrinted {V} {D} Q =
+    (I J : Instance V D) (d : Q.Defined I)
+    → ListSubset I J
+    → (e : Q.Defined J) × ListSubset (Q.answer I d) (Q.answer J e)
+
+-- One relation, with no columns.
+abbrev OneBit : Schema
+OneBit = record {
+  Rel = Unit;
+  arity = λ R. 0;
+  same_rel = λ R S. yes refl;
+  rels = [ tt ];
+  listed = λ R. here;
+}
+
+-- The query that is defined on the empty instance only, with the empty answer.
+abbrev only_empty : {V : Type 0} → Query V OneBit OneBit
+only_empty {V} = record {
+  Defined = λ I. (f : Fact V OneBit) → InList f I → ⊥;
+  defined_prop = λ I d e. fun_ext λ f. fun_ext λ h. absurd (d f h);
+  answer = λ I d. [];
+  same_defined = λ I J s d f h. d f (s.1 f h);
+  same_answer = λ I J s d e. same_elements_refl [];
+  generic = λ h I d.
+      (λ f i. let (g, at_g, _) = in_map_inv (rename {D = OneBit} h.to) I i in d g at_g,
+        same_elements_refl []);
+}
+
+only_empty_says : {V : Type 0} (I : Instance V OneBit) → Dec ((f : Fact V OneBit) → InList f I → ⊥)
+only_empty_says [] = yes λ f h. elim h [ ]
+only_empty_says (x ∷ xs) = no λ d. d x here
+
+-- With that definition the theorem is false, for the language of all queries: `only_empty` is computed
+-- by a coordination-free transducer and is not monotone in that sense, since it is undefined on every
+-- larger input.
+pub printed_definition_fails : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → ((D E : Schema) (Q : Query V D E)
+        → ByCoordinationFree same every_query Q
+        → MonotoneAsPrinted Q)
+    → ⊥
+printed_definition_fails {V} same infinite claim =
+    let computed =
+      (calm_decided same infinite only_empty only_empty_says).0.1 λ I J d e within f h. h in
+    let bit : Fact V OneBit = (tt, [], refl) in
+    (claim OneBit OneBit only_empty computed [] [ bit ] (λ f h. elim h [ ]) λ f h. elim h [ ]).0 bit
+      here
