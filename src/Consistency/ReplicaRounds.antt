@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- With a finite set of processes that has at least one in it, every finite run of the replicas of a
--- state-based object goes on as a strongly eventually consistent one, whoever has crashed. So for such a
--- set the assumption on the channels in "Conflict-free Replicated Data Types" (Shapiro, Preguiça, Baquero
--- & Zawirski, SSS 2011, section 2.1) can always be met, and the theorems of `Consistency.Replicas` that
--- rest on it are about something. The paper's set of processes is such a set, while `Consistency.Replicas`
--- allows any set. The paper does not state this.
+-- With a finite set of processes that has at least one in it, every finite run of the replicas of an
+-- object with the monotonic semilattice property goes on as a strongly eventually consistent one, whoever
+-- has crashed. So for such a set the assumption on the channels in "Conflict-free Replicated Data Types"
+-- (Shapiro, Preguiça, Baquero & Zawirski, SSS 2011, section 2.1) can always be met, and the theorems of
+-- `Consistency.Replicas` that rest on it are about something. The paper's set of processes is such a set,
+-- while `Consistency.Replicas` allows any set. The paper does not state this.
 --
 -- The run that goes on takes the pairs of processes in turn, one pair in each round: the first process
 -- sends its state, and the second merges it. Nobody crashes or recovers any more. Only
