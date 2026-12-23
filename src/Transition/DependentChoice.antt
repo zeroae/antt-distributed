@@ -1,9 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- What Lemma 18 of Lynch & Tuttle (1987), MIT/LCS/TR-387, takes for granted. The paper extends any
--- finite execution to a fair one, with no condition. If every system has fair runs, then excluded
--- middle holds and dependent choice holds, so a proof of the lemma has to get both from somewhere.
--- That is proved here with no axiom. The classical library proves the converse.
+-- What fair runs for all systems take for granted. If from each state of every system there is a run
+-- that is weakly fair to each of countably many sets of transitions (`FairRunsExist`), then excluded
+-- middle holds and dependent choice holds. That is proved here with no axiom. The classical library
+-- proves the converse.
+-- Lemma 18 of Lynch & Tuttle (1987), MIT/LCS/TR-387, extends any finite execution to a fair one, with
+-- no condition. It is about classes of actions, not any sets of transitions, and what it needs is not
+-- proved here.
 from Prim.Axiom use Lem
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
 from distributed.Transition.LTS use LTS

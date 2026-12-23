@@ -255,7 +255,9 @@ weak_leads_to = Progress.weak_leads_to
 -- WF1 as printed (Lamport 1994, Fig. 5). `N` and `A` are his actions, relations between two states,
 -- and `f` is a state function. `Square N f` is his `[N]_f`, `Angle A f` is `⟨A⟩_f`, and `WF f A` is
 -- `WF_f(A)`, his formula 17. The three premises are those above the line, and what follows them is
--- `□[N]_f ∧ WF_f(A) ⇒ (P ↝ Q)`. It assumes nothing else.
+-- `□[N]_f ∧ WF_f(A) ⇒ (P ↝ Q)`. It has no other premise. Its words are read as in the rest of the
+-- library, so a proof of a premise gives more than the paper asks: "or" is a choice, in the first
+-- premise and in `WF_f(A)`; "eventually" gives the position; and "Enabled" gives the new state.
 pub lamport_wf1 {ℓ μ ν} :
     {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
     → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
@@ -280,9 +282,11 @@ pub strong_leads_to {ℓ κ α μ ν} :
 strong_leads_to = Progress.strong_leads_to
 
 -- SF1 on a run of a transition system (after Lamport 1994, Fig. 5), with `F` a predicate on runs, and
--- `from_on n r` the part of `r` from position `n` on. It is proved from Markov's principle (`Markov`):
--- a sequence of marks that is not without a mark has one somewhere. That is not a hypothesis of the
--- paper.
+-- `from_on n r` the part of `r` from position `n` on. The third premise is about every run of the
+-- system on which `P` and `F` hold from every position on: `K` is enabled at some position of it. The
+-- last premise is that `F` holds on every later part of `r`, and on every later part of that. It is
+-- proved from Markov's principle (`Markov`): a sequence of marks that is not without a mark has one
+-- somewhere. That is not a hypothesis of the paper.
 pub markov_gives_strong_leads_to {ℓ κ α μ ν ξ} :
     {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
     (P : M.State → Type μ) (Q : M.State → Type ν)
@@ -302,7 +306,9 @@ markov_gives_strong_leads_to = Progress.markov_gives_strong_leads_to
 -- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included. `SF f A` is `SF_f(A)`, his
 -- formula 18, and the other names are those of `lamport_wf1`. What follows the three premises is
 -- `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`. It is proved from Markov's principle (`Markov`), which is not a
--- hypothesis of the paper. The classical library has the rule with no assumption (`lamport_sf1`).
+-- hypothesis of the paper. "Or", "eventually" and "Enabled" are read as in `lamport_wf1`, so the third
+-- premise gives the position and the new state. The classical library has the rule without the
+-- principle (`lamport_sf1`).
 pub markov_gives_lamport_sf1 {ℓ μ ν ξ} :
     {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
     → Markov
@@ -387,15 +393,16 @@ pub lpo_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
       × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))
 lpo_gives_lynch_tuttle_extension = FairExtension.lpo_gives_lynch_tuttle_extension
 
--- What Lemma 18 takes for granted: if every system has fair runs, excluded middle holds. Fair runs
--- for all systems (`FairRunsExist`) means that from each state there is a run that is weakly fair to
--- each of countably many sets, where states, actions and transitions are sets. No axiom is used.
+-- If every system has fair runs, excluded middle holds. Fair runs for all systems (`FairRunsExist`)
+-- means that from each state there is a run that is weakly fair to each of countably many sets of
+-- transitions, where states, actions and transitions are sets. Lemma 18 is about classes of actions,
+-- and this does not say what it needs. No axiom is used.
 pub fair_runs_give_lem {ℓ} : FairRunsExist {ℓ} → Lem {ℓ}
 fair_runs_give_lem = DependentChoice.fair_runs_give_lem
 
--- It also takes dependent choice for granted (`DependentChoice`): if a step leads on from every point
--- of a set, then from every point a sequence of steps goes on for ever. The classical library has the
--- converse of these two (`choice_gives_fair_runs`).
+-- If every system has fair runs, dependent choice holds too (`DependentChoice`): if a step leads on
+-- from every point of a set, then from every point a sequence of steps goes on for ever. The classical
+-- library has the converse of these two (`choice_gives_fair_runs`).
 pub fair_runs_give_choice {ℓ} : FairRunsExist {ℓ} → DependentChoice {ℓ}
 fair_runs_give_choice = DependentChoice.fair_runs_give_choice
 

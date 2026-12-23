@@ -278,8 +278,10 @@ mod _ {ℓ} {S V : Type ℓ} where
     sf_strong_fair σ h (inl t) = inl (angle_taken_often σ h t)
     sf_strong_fair σ h (inr d) = inr (d.0, λ k le. angle_not_enabled σ omega (d.1 (k - d.0)))
 
-    -- WF1 as printed: the three premises of Fig. 5 give `□[N]_f ∧ WF_f(A) ⇒ (P ↝ Q)`. It assumes
-    -- nothing else.
+    -- WF1 as printed: the three premises of Fig. 5 give `□[N]_f ∧ WF_f(A) ⇒ (P ↝ Q)`. It has no other
+    -- premise. Its words are read as in the rest of the library, so a proof of a premise gives more
+    -- than the paper asks: "or" is a choice, in the first premise and in `WF_f(A)`; "eventually" gives
+    -- the position; and "Enabled" gives the new state.
     pub lamport_wf1 :
         ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
         → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
@@ -294,7 +296,9 @@ mod _ {ℓ} {S V : Type ℓ} where
 
     -- SF1 as printed: the three premises of Fig. 5 give `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`. `F` is any
     -- temporal formula, and the third premise is `□P ∧ □[N]_f ∧ □F ⇒ ◇Enabled ⟨A⟩_f`. It is proved from
-    -- Markov's principle (`Markov`), which is not a hypothesis of the paper.
+    -- Markov's principle (`Markov`), which is not a hypothesis of the paper. "Or", "eventually" and
+    -- "Enabled" are read as in `lamport_wf1`, so the third premise gives the position and the new
+    -- state.
     pub markov_gives_lamport_sf1 {ξ} :
         Markov
         → (F : Behavior S → Type ξ) → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)

@@ -62,11 +62,13 @@ pub weak_fair_implies_lynch_tuttle {ℓ κ α} :
     → LynchTuttleFair r K
 weak_fair_implies_lynch_tuttle = PrintedFairness.weak_fair_implies_lynch_tuttle
 
--- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included, with no assumption that he
--- does not make. `N` and `A` are his actions, relations between two states, and `f` is a state
--- function. `Square N f` is his `[N]_f`, `Angle A f` is `⟨A⟩_f`, and `SF f A` is `SF_f(A)`, his formula
--- 18. The three premises are those above the line, and what follows them is
--- `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`.
+-- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included, with no other premise.
+-- `N` and `A` are his actions, relations between two states, and `f` is a state function.
+-- `Square N f` is his `[N]_f`, `Angle A f` is `⟨A⟩_f`, and `SF f A` is `SF_f(A)`, his formula 18. The
+-- three premises are those above the line, and what follows them is `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`.
+-- Its words are read as in the main library, so a proof of a premise gives more than the paper
+-- asks: "or" is a choice, in the first premise and in `SF_f(A)`; "eventually" gives the position;
+-- and "Enabled" gives the new state.
 pub lamport_sf1 {ℓ μ ν ξ} :
     {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
     (F : Behavior S → Type ξ)
