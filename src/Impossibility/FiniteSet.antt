@@ -1,13 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Finite sets as lists. Order and repetition do not count: two lists stand for the same set when each
--- element of one is an element of the other (`SameElements`). Union, image and difference, as facts
--- about the elements. A database instance is such a list of facts, and a message buffer a list in
+-- element of one is an element of the other (`SameElements`). Union, image, difference and the list of
+-- all subsets, as facts about the elements. A database instance is such a list of facts, and a message buffer a list in
 -- which repetition does count.
 from distributed.Network.Channel use
     InList, ListSubset, here, in_append_inv, in_append_left, in_append_right, in_cons_inv, there
 from std.List use List, [], flat_map, map, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use refl, subst, sym, ◌≡◌
 
 -- The two lists have the same elements, so they stand for one set.
@@ -59,7 +59,7 @@ in_map_inv g [] h = elim h [ ]
 in_map_inv g (x ∷ xs) here = (x, here, refl)
 in_map_inv g (x ∷ xs) (there h) = let (z, i, e) = in_map_inv g xs h in (z, there i, e)
 
-map_mono : {A B : Type 0} (g : A → B) {xs ys : List A}
+pub map_mono : {A B : Type 0} (g : A → B) {xs ys : List A}
     → ListSubset xs ys
     → ListSubset (map g xs) (map g ys)
 map_mono g {xs} {ys} s y h =
@@ -170,3 +170,74 @@ mod _ {A : Type 0} (same : Discrete A) where
             | inr j ↦ ih.1 y j
           ])
       go (no i) ih = append_same {xs = [ x ]} {xs' = [ x ]} (same_elements_refl [ x ]) ih
+
+-- ---- The subsets of a finite set ----
+
+-- For each choice of elements of the list, the list of those chosen.
+abbrev pub subsets : {A : Type 0} → List A → List (List A)
+subsets [] = [ [] ]
+subsets (x ∷ xs) = subsets xs ++ map (λ s. x ∷ s) (subsets xs)
+
+pub subsets_within :
+    {A : Type 0} (xs : List A) {s : List A} → InList s (subsets xs) → ListSubset s xs
+subsets_within [] here y h = h
+subsets_within [] (there i) y h = elim i [ ]
+subsets_within (x ∷ xs) i y h = elim (in_append_inv (subsets xs) _ i) [
+  | inl l ↦ there (subsets_within xs l y h)
+  | inr r ↦
+      let (t, at_t, e) = in_map_inv (λ s. x ∷ s) (subsets xs) r in
+      elim (in_cons_inv (subst (InList y) (sym e) h)) [
+        | inl q ↦ subst (λ z. InList y (z ∷ xs)) q here
+        | inr j ↦ there (subsets_within xs at_t y j)
+      ]
+]
+
+-- Each set within `xs` is, as a set, one of the subsets.
+pub find_subset : {A : Type 0} (same : Discrete A) (xs ys : List A)
+    → ListSubset ys xs
+    → (s : List A) × InList s (subsets xs) × SameElements s ys
+find_subset same [] ys within = ([], here, (λ y h. elim h [ ], within))
+find_subset {A} same (x ∷ xs) ys within = go (dec_in_list same x ys) (find_subset same xs)
+  where
+    rest : List A
+    rest = difference same ys [ x ]
+
+    rest_within : ListSubset rest xs
+    rest_within y h =
+        let (at_y, not_x) = in_difference_inv same ys h in
+        elim (in_cons_inv (within y at_y)) [
+          | inl e ↦ absurd (not_x (subst (λ z. InList y [ z ]) e here))
+          | inr i ↦ i
+        ]
+
+    first_or_rest : (y : A) → InList y ys → (x ≡ y) ⊎ InList y rest
+    first_or_rest y h = elim (same x y) [
+      | yes e ↦ inl e
+      | no n ↦ inr (
+          in_difference same ys h
+            λ i. elim (in_cons_inv i) [ inl e ↦ n (sym e) | inr j ↦ elim j [ ] ])
+    ]
+
+    go :
+        Dec (InList x ys)
+        → ((zs : List A)
+            → ListSubset zs xs
+            → (s : List A) × InList s (subsets xs) × SameElements s zs)
+        → (s : List A) × InList s (subsets (x ∷ xs)) × SameElements s ys
+    go (yes i) find =
+        let (s, at_s, same_s) = find rest rest_within in
+        (x ∷ s, in_append_right (subsets xs) _ (in_map (λ s. x ∷ s) at_s),
+          (λ y h. elim (in_cons_inv h) [
+            | inl e ↦ subst (λ z. InList z ys) (sym e) i
+            | inr j ↦ (in_difference_inv same ys (same_s.0 y j)).0
+          ],
+          λ y h. elim (first_or_rest y h) [
+            | inl e ↦ subst (λ z. InList z (x ∷ s)) e here
+            | inr j ↦ there (same_s.1 y j)
+          ]))
+    go (no n) find =
+        let (s, at_s, same_s) = find ys λ y h. elim (in_cons_inv (within y h)) [
+          | inl e ↦ absurd (n (subst (λ z. InList z ys) e h))
+          | inr i ↦ i
+        ] in
+        (s, in_append_left (subsets xs) _ at_s, same_s)

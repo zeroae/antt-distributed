@@ -158,7 +158,8 @@ mod _ {V : Type 0} {D E : Schema} where
 
   -- The answer only grows when the input grows, between any two inputs on which the query is defined.
   -- The journal version uses the word without defining it. For a query that is defined everywhere this
-  -- is the usual meaning.
+  -- is the usual meaning. The arXiv version also asks that the query is defined on `J`, and with that the
+  -- CALM theorem is false (`Impossibility.Calm`, `MonotoneAsPrinted`).
   abbrev pub Monotone : Query V D E → Type 0
   Monotone Q =
       (I J : Instance V D) (d : Q.Defined I) (e : Q.Defined J)

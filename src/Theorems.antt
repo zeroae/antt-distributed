@@ -43,13 +43,17 @@ from distributed.Consistency.Replicas use
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
-from distributed.Impossibility.Calm use Equivalent, HasMonotoneExtension
+from distributed.Impossibility.Calm use
+    ByCoordinationFree, Equivalent, HasMonotoneExtension, MonotoneAsPrinted
 use distributed.Impossibility.Cap
 from distributed.Impossibility.Cap use
     RegOp, RegResp, SingleObj, atomic_reg_spec, one_object, read_val, reg0, reg_read, reg_write
 use distributed.Impossibility.Flooding
 from distributed.Impossibility.Flooding use flood
-from distributed.Impossibility.Query use Infinite, Language, Monotone, Query, Schema, Total
+use distributed.Impossibility.PrintedRuns
+from distributed.Impossibility.PrintedRuns use PrintedComputes, PrintedCoordinationFree
+from distributed.Impossibility.Query use
+    Infinite, Instance, Language, Monotone, Query, Schema, Total, every_query
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
 use distributed.Network.Channel
@@ -1183,6 +1187,40 @@ pub calm_total : {V : Type 0} (same : Discrete V)
     → Total Q
     → Equivalent same L Q
 calm_total = Calm.calm_total
+
+-- The CALM theorem for all queries, in no particular language: Corollary 13 of the arXiv version, when
+-- each input says whether the query is defined on it. There is no other condition on the query. The
+-- classical library has it for every query (`lem_gives_calm`), since excluded middle says where a query
+-- is defined.
+pub calm_decided : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → {D E : Schema} (Q : Query V D E) → ((I : Instance V D) → Dec (Q.Defined I))
+    → Equivalent same every_query Q
+calm_decided = Calm.calm_decided
+
+-- With the arXiv version's definition of "monotone" the CALM theorem is false. That definition also asks
+-- that the query is defined on the larger input (`MonotoneAsPrinted`). Some query is computed by a
+-- coordination-free transducer and is not monotone in that sense.
+pub printed_definition_fails : {V : Type 0} (same : Discrete V)
+    → Infinite V
+    → ((D E : Schema) (Q : Query V D E)
+        → ByCoordinationFree same every_query Q
+        → MonotoneAsPrinted Q)
+    → ⊥
+printed_definition_fails = Calm.printed_definition_fails
+
+-- A transducer computes a query over the runs of Ameloot, Neven & Van den Bussche, which never pause,
+-- exactly when it does over the library's runs, which may.
+pub computes_iff_printed :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) (Q : Query V D E)
+    → DistributedlyComputes same Π Q ↔ PrintedComputes same Π Q
+computes_iff_printed = PrintedRuns.computes_iff_printed
+
+-- A transducer is coordination-free over the paper's runs exactly when it is over the library's.
+pub coordination_free_iff_printed :
+    {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E)
+    → CoordinationFree same Π ↔ PrintedCoordinationFree same Π
+coordination_free_iff_printed = PrintedRuns.coordination_free_iff_printed
 
 -- The flooding transducer, for a monotone query `P` that is defined everywhere. Every node sends all
 -- the input facts that it has, keeps those that it gets, and outputs the answer of `P` on what it

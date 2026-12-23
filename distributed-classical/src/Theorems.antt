@@ -4,6 +4,8 @@
 from Prim.Native.Nat use suc, ℕ
 from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History
+from distributed.Impossibility.Calm use Equivalent
+from distributed.Impossibility.Query use Infinite, Query, Schema, every_query
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
 from distributed.Transition.IOA use IOA, is_external, participates
@@ -16,6 +18,7 @@ from distributed.Transition.Temporal use
     Always, Behavior, ByClass, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo,
     LiftPred, LynchTuttleFair, Same, Seq, StrongFair, WeakFair
 from distributed.Transition.Unpaused use LPO, Unpaused
+use distributed_classical.Calm
 use distributed_classical.Comparable
 use distributed_classical.FairExtension
 use distributed_classical.LinearizationPoints
@@ -203,3 +206,14 @@ pub linearizable_iff_points {ℓ} :
     {H : History Obj Op Resp}
     → Linearizable set specs H ↔ Pointed set specs H
 linearizable_iff_points = LinearizationPoints.linearizable_iff_points
+
+-- The CALM theorem for every query, Corollary 13 of the arXiv version of Ameloot, Neven & Van den
+-- Bussche (arXiv:1012.2858v1): these are equivalent (`Equivalent`): a coordination-free transducer
+-- computes the query, an oblivious one does, and the query is monotone. The query may be undefined on
+-- some inputs. The data values form an infinite set, as in the paper, and nothing else is assumed. The
+-- transducers and the queries are those of the main library, with the comparison of data values that
+-- `lem_compares` gives.
+pub lem_gives_calm : {V : Type 0} (set : IsSet V)
+    → Infinite V
+    → {D E : Schema} (Q : Query V D E) → Equivalent (Comparable.lem_compares set) every_query Q
+lem_gives_calm = Calm.lem_gives_calm

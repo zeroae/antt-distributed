@@ -1,0 +1,190 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The runs of Ameloot, Neven & Van den Bussche (J. ACM 60(2), 2013), which never pause: "A run R of a
+-- transducer network T on a distributed input database instance H is an infinite sequence of global
+-- transitions" (p. 7). The library's runs may pause, and that changes neither of the two definitions
+-- that quantify over runs. A transducer computes a query over the paper's fair runs exactly when it
+-- does over the library's (`computes_iff_printed`), and the same holds for coordination-free
+-- (`coordination_free_iff_printed`). Being oblivious is not about runs.
+--
+-- A run of the paper is one of ours. The other way, take the pauses out. In general that needs a
+-- principle that says whether another action comes (`Transition.Unpaused`). Here it needs nothing: in a
+-- fair run each node acts again and again, so there is always a next action.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from distributed.Impossibility.FiniteSet use SameElements
+from distributed.Impossibility.Heartbeats use output_grows
+from distributed.Impossibility.Query use Instance, Query, Schema
+from distributed.Impossibility.TransducerNetwork use
+    CoordinationFree, DistributedlyComputes, FairRun, Inputs, Local, Network, Outputs, Spread,
+    Transducer, act_at, blank, out_at
+from distributed.Impossibility.TransducerRun use Active, Delivers
+from distributed.Network.Channel use InList, ListSubset
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use Fragment
+from distributed.Transition.Unpaused use
+    Ahead, NextItem, next_item, pos, pos_grows, reached, state_kept, unpaused, unpaused_taken_often
+from std.List use [], flat_map
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Taking the pauses out of a run that acts again and again ----
+
+-- Each position of the run is an action.
+abbrev pub NeverPauses {ℓ κ} : {M : LTS {ℓ, κ}} → Fragment M → Type κ
+NeverPauses {M} r = (n : ℕ) → (a : M.Action) × (r.act n ≡ some a)
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} (r : Fragment M)
+    (acts : (n : ℕ) → (m : ℕ) × (n ≤ m) × ((a : M.Action) × (r.act m ≡ some a))) where
+  next_action : (p : ℕ) → NextItem r.act p
+  next_action p = let (m, le, (a, here)) = acts p in next_item (m - p) p (ap r.act omega ∙ here)
+
+  abbrev look : (p : ℕ) → Ahead r.act p
+  look p = inl (next_action p)
+
+  -- The position in `r` of position `k` of the run without pauses.
+  abbrev place : ℕ → ℕ
+  place = pos look
+
+  abbrev without_pauses : Fragment M
+  without_pauses = unpaused r look
+
+  never_pauses : NeverPauses without_pauses
+  never_pauses k = ((next_action (place k)).1.0, refl)
+
+  place_ahead : (k : ℕ) → k ≤ place k
+  place_ahead zero = omega
+  place_ahead (suc k) = omega (place_ahead k, (next_action (place k)).1.1)
+
+  -- Each state of `r` is, from any position on, a state of the run without pauses.
+  state_reached : (m k : ℕ)
+      → place k ≤ m
+      → (j : ℕ) × (k ≤ j) × (place j ≤ m) × (without_pauses.state j ≡ r.state m)
+  state_reached m k le =
+      let (j, late, before, quiet) = reached look m k le in
+      (j, late, before, state_kept r (place j) m before quiet)
+
+  -- What the run without pauses does before position `k`, `r` does before `place k`.
+  done_before : (j k : ℕ) (a : M.Action)
+      → j < k
+      → without_pauses.act j ≡ some a
+      → (n : ℕ) × (n < place k) × (r.act n ≡ some a)
+  done_before j k a lt on =
+      let (n, (b, le, here, quiet)) = next_action (place j) in
+      (n, omega (pos_grows look (suc j) k lt), here ∙ on)
+
+-- ---- The paper's definitions ----
+
+mod _ {V : Type 0} (same : Discrete V) {D E : Schema} (Π : Transducer V D E) where
+  mod _ (N : Network V) where
+    -- A fair run of the paper: a fair run in which each position is a transition.
+    abbrev pub PrintedRun : Inputs same Π N → Type 0
+    PrintedRun H = (r : FairRun same Π N H) × NeverPauses r.0.0
+
+    -- `Consistent`, over the paper's runs.
+    abbrev pub PrintedConsistent : Type 0
+    PrintedConsistent =
+        (I : Instance V D)
+        → (O : Instance V E) × ((H : Inputs same Π N)
+            → Spread same Π N I H
+            → (r : PrintedRun H) → Outputs same Π N r.0 O)
+
+    -- `HeartbeatsSuffice`, over the paper's runs.
+    abbrev pub PrintedHeartbeatsSuffice : Type 0
+    PrintedHeartbeatsSuffice =
+        (I : Instance V D)
+        → (H : Inputs same Π N) × Spread same Π N I H
+          × (r : PrintedRun H) × (i : ℕ) × ((j : ℕ) (a : N.Node × Instance V Π.Msg)
+              → j < i
+              → r.0.0.0.act j ≡ some a
+              → a.1 ≡ [])
+          × ((j : ℕ) → i ≤ j → SameElements (out_at same Π N r.0 j) (out_at same Π N r.0 i))
+
+  -- `DistributedlyComputes`, over the paper's runs.
+  abbrev pub PrintedComputes : Query V D E → Type 1
+  PrintedComputes Q =
+      (N : Network V)
+      → PrintedConsistent N
+        × ((I : Instance V D) (d : Q.Defined I) (H : Inputs same Π N)
+            → Spread same Π N I H
+            → (r : PrintedRun N H) → Outputs same Π N r.0 (Q.answer I d))
+
+  -- `CoordinationFree`, over the paper's runs.
+  abbrev pub PrintedCoordinationFree : Type 1
+  PrintedCoordinationFree = (N : Network V) → PrintedHeartbeatsSuffice N
+
+  -- ---- They say the same as the library's ----
+
+  mod _ (N : Network V) {H : Inputs same Π N} (r : FairRun same Π N H) where
+    -- Some node acts again and again.
+    busy : (n : ℕ) → (m : ℕ) × (n ≤ m) × ((a : N.Node × Instance V Π.Msg) × (r.0.0.act m ≡ some a))
+    busy n = let (m, le, (a, on, _)) = r.1.0 N.some_node n in (m, le, (a, on))
+
+    -- The run without its pauses is fair, so it is a run of the paper. A fact that is in a buffer again
+    -- and again in the new run is so in the old one.
+    abbrev printed_run : PrintedRun N H
+    printed_run =
+        let first = λ (x : N.Node). blank same Π in
+        let K = act_at same Π N H in
+        (((without_pauses r.0.0 busy, r.0.1),
+            (λ x.
+              unpaused_taken_often r.0.0 (look r.0.0 busy) (Active N.same_node K first x) (r.1.0 x),
+            λ x f often.
+              unpaused_taken_often r.0.0 (look r.0.0 busy) (Delivers N.same_node K first x f) (
+                r.1.1 x f λ n.
+                  let (m, le, h) = often n in
+                  (place r.0.0 busy m, omega (le, place_ahead r.0.0 busy m), h)))),
+          never_pauses r.0.0 busy)
+
+    -- What the nodes together have output in a configuration.
+    abbrev out_of : (N.Node → Local same Π) × (N.Node → Instance V Π.Msg) → Instance V E
+    out_of s = flat_map (λ x. (s.0 x).0) N.nodes
+
+    outputs_back : (O : Instance V E) → Outputs same Π N printed_run.0 O → Outputs same Π N r O
+    outputs_back O (i, settled) = (place r.0.0 busy i,
+        λ j le.
+          let (k, late, _, e) = state_reached r.0.0 busy j i le in
+          subst (λ s. SameElements (out_of s) O) e (settled k late))
+
+    grows : (m n : ℕ) → m ≤ n → ListSubset (out_at same Π N r m) (out_at same Π N r n)
+    grows m n le f h =
+        subst (λ n. InList f (out_at same Π N r n)) {x = m + (n - m)} {y = n} omega
+          (output_grows same Π N r m (n - m) f h)
+
+  -- A transducer computes a query over the paper's runs exactly when it does over ours.
+  pub computes_iff_printed : (Q : Query V D E) → DistributedlyComputes same Π Q ↔ PrintedComputes Q
+  computes_iff_printed Q =
+      (λ computes N. (λ I. let (O, out) = (computes N).0 I in (O, λ H spread r. out H spread r.0),
+          λ I d H spread r. (computes N).1 I d H spread r.0),
+        λ computes N.
+          (λ I.
+              let (O, out) = (computes N).0 I in
+              (O, λ H spread r. outputs_back N r O (out H spread (printed_run N r))),
+            λ I d H spread r.
+              outputs_back N r (Q.answer I d) ((computes N).1 I d H spread (printed_run N r))))
+
+  -- A transducer is coordination-free over the paper's runs exactly when it is over ours. The run
+  -- without pauses comes to the same final output, after heartbeats only.
+  pub coordination_free_iff_printed : CoordinationFree same Π ↔ PrintedCoordinationFree
+  coordination_free_iff_printed =
+      (λ free N I.
+          let (H, spread, r, i, silent, settled) = free N I in
+          let b = busy N r in
+          let (k, _, before, e) = state_reached r.0.0 b i 0 omega in
+          let at_k : out_at same Π N r (place r.0.0 b k) ≡ out_at same Π N r i =
+            ap (out_of N r) e in
+          (H, spread, printed_run N r, k,
+            λ j a lt on.
+              let (n, early, on') = done_before r.0.0 b j k a lt on in
+              silent n a (omega (early, before)) on',
+            λ j le.
+              (λ f h. subst (InList f) (sym at_k) (elim (either (place r.0.0 b j) i) [
+                | inl early ↦ grows N r _ _ early f h
+                | inr late ↦ (settled (place r.0.0 b j) late).0 f h
+              ]),
+                grows N r _ _ (pos_grows (look r.0.0 b) k j le))),
+        λ free N I.
+          let (H, spread, r, i, silent, settled) = free N I in (H, spread, r.0, i, silent, settled))
+    where
+      either : (m n : ℕ) → (m ≤ n) ⊎ (n ≤ m)
+      either m n = grind

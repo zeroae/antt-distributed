@@ -6,10 +6,11 @@
 -- all its neighbours, and loses no message. This is not the network of the CAP theorem, whose nodes
 -- run different code and whose messages can be lost.
 --
--- Two things differ from the paper. Runs may pause, as everywhere in this library. And the definitions
--- take `same : Discrete V`, a comparison of the data values, which the paper does not mention: what a
--- node forgets is a difference of two sets of facts, and a message is sent once, so facts have to be
--- compared.
+-- Two things differ from the paper. Runs may pause, as everywhere in this library, and that changes
+-- neither what a transducer computes nor whether it is coordination-free (`Impossibility.PrintedRuns`).
+-- And the definitions take `same : Discrete V`, a comparison of the data values, which the paper does
+-- not mention: what a node forgets is a difference of two sets of facts, and a message is sent once, so
+-- facts have to be compared.
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Impossibility.FiniteSet use SameElements, difference, without_repeats
 from distributed.Impossibility.Query use
