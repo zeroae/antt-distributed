@@ -9,3 +9,4 @@ pub mod LinearizationPoints
 pub mod Axiomatic
 pub mod Store
 pub mod Replicas
+pub mod ReplicaRounds

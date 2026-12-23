@@ -29,10 +29,11 @@ from distributed.Consistency.Linearizability use
     complete, events, history_on, inv, res
 use distributed.Consistency.LinearizationPoints
 from distributed.Consistency.LinearizationPoints use Pointed
+use distributed.Consistency.ReplicaRounds
 use distributed.Consistency.Replicas
 from distributed.Consistency.Replicas use
-    Delivered, EventualDelivery, MonotonicSemilattice, Object, StrongEventualConsistency, Update,
-    replica_lts
+    Correct, Delivered, EventualDelivery, FairChannels, MonotoneAnswer, MonotonicSemilattice,
+    Object, ReplicaAct, Replicas, StrongEventualConsistency, Update, replica_lts
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
@@ -676,6 +677,66 @@ pub more_updates_more_state {π σ ο χ ν} :
     → ((u : Update Proc o.Args) → Delivered o (r.0.state n) i u → Delivered o (r.0.state m) j u)
     → sl.le ((r.0.state n).replica i).state ((r.0.state m).replica j).state
 more_updates_more_state = Replicas.more_updates_more_state
+
+-- Channels that work as section 2.1 of the paper says give eventual delivery: for two different correct
+-- replicas `i` and `j`, from every position on, `j` later merges a state that `i` has at that position
+-- or later (`FairChannels`). The paper's proof of Theorem 1 begins with this (INRIA RR-7687, pp. 6–7).
+pub fair_channels_give_eventual_delivery {π σ ο χ ν} :
+    {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (r : Fragment (replica_lts same o))
+    → FairChannels same o r
+    → EventualDelivery same o r
+fair_channels_give_eventual_delivery = Replicas.fair_channels_give_eventual_delivery
+
+-- So Theorem 1 holds of a run whose channels work, with nothing assumed about delivery.
+pub fair_channels_give_strong_eventual_consistency {π σ ο χ ν} :
+    {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    → MonotonicSemilattice o
+    → (r : Run (replica_lts same o)) → FairChannels same o r.0
+    → StrongEventualConsistency same o r.0
+fair_channels_give_strong_eventual_consistency =
+    Replicas.fair_channels_give_strong_eventual_consistency
+
+-- Every finite execution from an initial state goes on as a strongly eventually consistent run, whoever
+-- has crashed. The run begins with the very execution given, whose last state is at position `e`
+-- (`Begins`). It asks for a list of all processes, and for at least one process. The paper's set of
+-- processes {p₀, …, pₙ₋₁} meets both. The paper does not state this theorem.
+pub every_finite_run_goes_on {π σ ο χ ν} :
+    {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    → MonotonicSemilattice o
+    → (all : List Proc) → ((p : Proc) → InList p all)
+    → Proc
+    → {s t : Replicas o} {xs : List (ReplicaAct o)} → (replica_lts same o).Init s
+    → (ex : Exec (replica_lts same o) s xs t)
+    → (r : Run (replica_lts same o)) × (e : ℕ) × Begins r.0 ex e
+      × StrongEventualConsistency same o r.0
+every_finite_run_goes_on = ReplicaRounds.every_finite_run_goes_on
+
+-- A predicate `P` that stays true as the state grows (`MonotoneAnswer`), and holds at one replica, holds
+-- at every replica that has at least the same updates, at any two moments. Nothing is assumed about
+-- delivery. Not in the paper, and not the CALM theorem.
+pub monotone_answer_holds {π σ ο χ ν μ} :
+    {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) (r : Run (replica_lts same o)) (P : o.State → Type μ)
+    → MonotoneAnswer sl P
+    → (i j : Proc) (n m : ℕ)
+    → ((u : Update Proc o.Args) → Delivered o (r.0.state n) i u → Delivered o (r.0.state m) j u)
+    → P ((r.0.state n).replica i).state
+    → P ((r.0.state m).replica j).state
+monotone_answer_holds = Replicas.monotone_answer_holds
+
+-- With eventual delivery, such a predicate that holds at one correct replica holds at every correct
+-- replica from some later position on, and stays true there. Not in the paper, and not the CALM theorem.
+pub monotone_answer_spreads {π σ ο χ ν μ} :
+    {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) (r : Run (replica_lts same o))
+    → EventualDelivery same o r.0
+    → (P : o.State → Type μ) → MonotoneAnswer sl P
+    → (i j : Proc) → Correct same o r.0 i
+    → Correct same o r.0 j
+    → (n : ℕ) → P ((r.0.state n).replica i).state
+    → (m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → P ((r.0.state k).replica j).state)
+monotone_answer_spreads = Replicas.monotone_answer_spreads
 
 -- ---- Layer 5: Algebraic Foundations (Semilattices, PCMs, Deduplication, Network Calculus) ----
 

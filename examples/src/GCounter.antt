@@ -3,13 +3,15 @@
 -- Example 1: The grow-only counter of two replicas, a state-based object (Shapiro et al., SSS 2011).
 -- `gcounter` is complete: the object, its proof of the monotonic semilattice property, and Theorem 1
 -- applied to it. Each of its replicas raises its own entry. In `named_gcounter` the caller names the
--- entry, and the same execution shows that this counter loses an update.
+-- entry, and the same execution shows that this counter loses an update. "The count is at least `k`" is
+-- a monotone answer of `gcounter`: true at one replica, it can be relied on at the others.
 -- Demonstrates `Consistency.Replicas` + `Time.VectorClock`.
-from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
 from distributed.Consistency.Replicas use
-    EventualDelivery, MonotonicSemilattice, Object, ReplicaAct, Replicas, StateWithCausalHistory,
-    StrongEventualConsistency, delivery_gives_strong_eventual_consistency, do_merge, do_send,
-    do_update, merge, merged, put, replica_lts, send, update, updated
+    Correct, Delivered, EventualDelivery, MonotoneAnswer, MonotonicSemilattice, Object, ReplicaAct,
+    Replicas, StateWithCausalHistory, StrongEventualConsistency, Update,
+    delivery_gives_strong_eventual_consistency, do_merge, do_send, do_update, merge, merged,
+    monotone_answer_holds, monotone_answer_spreads, put, replica_lts, send, update, updated
 from distributed.Network.Channel use here
 from distributed.Time.VectorClock use
     VC, vc_join, vc_join_left, vc_join_lub, vc_join_right, vc_le, vc_le_refl, vc_le_trans, vc_tick,
@@ -56,6 +58,39 @@ pub gcounter_strong_eventual_consistency : (r : Run (replica_lts Bool-discrete g
     → StrongEventualConsistency Bool-discrete gcounter r.0
 gcounter_strong_eventual_consistency =
     delivery_gives_strong_eventual_consistency Bool-discrete gcounter gcounter_semilattice
+
+-- "The count is at least `k`", which stays true as the state grows.
+abbrev pub CountAtLeast : ℕ → VC → Type 0
+CountAtLeast k s = k ≤ gcounter.read s tt
+
+pub count_at_least_is_monotone : (k : ℕ) → MonotoneAnswer gcounter_semilattice (CountAtLeast k)
+unfolding gcounter_semilattice
+count_at_least_is_monotone k s t le p = omega (p, le 0, le 1)
+
+-- When one replica reads a count of at least `k`, so does every replica that has at least the same
+-- updates, at any two moments.
+pub gcounter_count_at_least_holds :
+    (r : Run (replica_lts Bool-discrete gcounter)) (k : ℕ) (i j : Bool) (n m : ℕ)
+    → ((u : Update Bool Unit)
+        → Delivered gcounter (r.0.state n) i u
+        → Delivered gcounter (r.0.state m) j u)
+    → CountAtLeast k ((r.0.state n).replica i).state
+    → CountAtLeast k ((r.0.state m).replica j).state
+gcounter_count_at_least_holds r k =
+    monotone_answer_holds Bool-discrete gcounter gcounter_semilattice r (CountAtLeast k)
+      (count_at_least_is_monotone k)
+
+-- With eventual delivery, when one correct replica reads a count of at least `k`, every correct
+-- replica does so from some later position on.
+pub gcounter_count_at_least_spreads : (r : Run (replica_lts Bool-discrete gcounter))
+    → EventualDelivery Bool-discrete gcounter r.0
+    → (k : ℕ) (i j : Bool) → Correct Bool-discrete gcounter r.0 i
+    → Correct Bool-discrete gcounter r.0 j
+    → (n : ℕ) → CountAtLeast k ((r.0.state n).replica i).state
+    → (m : ℕ) × (n ≤ m) × ((l : ℕ) → m ≤ l → CountAtLeast k ((r.0.state l).replica j).state)
+gcounter_count_at_least_spreads r delivery k =
+    monotone_answer_spreads Bool-discrete gcounter gcounter_semilattice r delivery (CountAtLeast k)
+      (count_at_least_is_monotone k)
 
 -- The counter whose caller names the entry to raise, as in the vector object of the paper (section
 -- 4.1), so two replicas may raise the same one. All else is as in `gcounter`.

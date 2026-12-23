@@ -4,14 +4,16 @@
 -- Zawirski define them in "Conflict-free Replicated Data Types" (SSS 2011, sections 2.1 to 2.3). The
 -- replicas update, answer reads, send their state, merge a state that was sent, crash, and recover with
 -- their memory intact. Theorem 1 of the paper: every run with eventual delivery, finite or infinite,
--- of an object with the monotonic semilattice property is strongly eventually consistent.
+-- of an object with the monotonic semilattice property is strongly eventually consistent. Channels that
+-- work as section 2.1 says give eventual delivery. Two theorems on monotone answers, which are not in
+-- the paper, say what an answer at one replica is worth at the others.
 --
 -- The system takes `same : Discrete Proc`, which compares the names of the processes. The paper has a
 -- finite set of processes, {p₀, …, pₙ₋₁}, whose names can always be compared, so it does not ask for
 -- this. It is needed here because a step changes the replica at one process and keeps all the others,
 -- so the state after it depends on whether a process is the one that acted. The set of processes need
 -- not be finite.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from distributed.Network.Channel use
     InList, here, in_append_inv, in_append_left, in_append_right, there
 from distributed.Transition.LTS use LTS
@@ -204,6 +206,21 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
       → (u : Update Proc o.Args) (n : ℕ) → Delivered o (r.state n) i u
       → (m : ℕ) × (n ≤ m) × Delivered o (r.state m) j u
 
+  -- The assumption on the channels (section 2.1, p. 3): "we will assume hereafter a fully connected
+  -- communication graph, where every arc is a fair-lossy channel. Infinitely often, the replica at pᵢ
+  -- sends (if it is correct) its current state to pⱼ; replica pⱼ (if it is correct) merges the received
+  -- state into its local state by executing method m." So for two different correct replicas `i` and
+  -- `j`, from every position on, `j` later merges a state that `i` has at that position or later. That
+  -- `j` merges states of `i` infinitely often would say too little, since they could all be old ones.
+  abbrev pub FairChannels : Fragment replica_lts → Type (π ⊔ σ ⊔ ο)
+  FairChannels r =
+      (i j : Proc)
+      → (i ≡ j → ⊥)
+      → Correct r i
+      → Correct r j
+      → (n : ℕ)
+      → (t : ℕ) × (n ≤ t) × ((m : ℕ) × (t ≤ m) × (r.act m ≡ some (merge j ((r.state t).replica i))))
+
   -- Definition 2, convergence: "Correct replicas that have delivered the same updates eventually reach
   -- equivalent state: ∀i, j : □cᵢ = cⱼ ⇒ ◇□sᵢ ≡ sⱼ." It is asked from every position on, and of all
   -- replicas, as the formula is.
@@ -263,11 +280,12 @@ mod _ {π} {Proc : Type π} (same : Discrete Proc) where
       (p : Proc) (count : Proc → ℕ) (q : Proc) → count q ≤ put same p (suc (count p)) count q
   put_count p count = put_all (λ q n. count q ≤ n) p (suc (count p)) count omega λ q. omega
 
-  put_at : (p : Proc) (count : Proc → ℕ) → suc (count p) ≤ put same p (suc (count p)) count p
-  put_at p count = go (same p p)
+  -- At `p` itself it is `x`.
+  put_here {ξ} : {X : Type ξ} (p : Proc) (x : X) (f : Proc → X) → put same p x f p ≡ x
+  put_here p x f = go (same p p)
     where
-      go : (d : Dec (p ≡ p)) → suc (count p) ≤ elim d [ yes _ ↦ suc (count p) | no _ ↦ count p ]
-      go (yes _) = omega
+      go : (d : Dec (p ≡ p)) → elim d [ yes _ ↦ x | no _ ↦ f p ] ≡ x
+      go (yes _) = refl
       go (no e) = absurd (e refl)
 
 mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
@@ -430,7 +448,8 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
           replicas =
               put_all same (λ i x. Sound res' count' x) p (updated o c p a) c.replica
                 (sound_updated res' count' p a (c.replica p) (suc (c.count p)) (old p)
-                  (recorded_new res p (suc (c.count p)) new) (put_at same p c.count))
+                  (recorded_new res p (suc (c.count p)) new)
+                  (omega (put_here same p (suc (c.count p)) c.count)))
                 old;
           transit = λ m h. sound_later ext (g.transit m h);
         })
@@ -533,3 +552,150 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
       termination = termination;
       strong_convergence = strong_convergence;
     }
+
+-- ---- What is delivered stays delivered ----
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc) where
+  step_keeps : (c d : Replicas o) (a : ReplicaAct o) (i : Proc) (u : Update Proc o.Args)
+      → ReplicaStep same o c a d
+      → Delivered o c i u
+      → Delivered o d i u
+  step_keeps c _ _ i u (do_read up) h = h
+  step_keeps c _ _ i u (do_update {p = p} {a = a} up) h =
+      put_all same (λ j x. Delivered o c j u → InList u x.causal_history) p (updated o c p a)
+        c.replica (λ k. there k) (λ j k. k) i h
+  step_keeps c _ _ i u (do_send up) h = h
+  step_keeps c _ _ i u (do_merge {p = p} {m = m} up hm) h =
+      put_all same (λ j x. Delivered o c j u → InList u x.causal_history) p
+        (merged o (c.replica p) m) c.replica
+        (λ k. in_append_right m.causal_history (c.replica p).causal_history k) (λ j k. k) i h
+  step_keeps c _ _ i u (do_crash up) h = h
+  step_keeps c _ _ i u (do_recover up) h = h
+
+  mod _ (r : Fragment (replica_lts same o)) where
+    next_keeps : (n : ℕ) (i : Proc) (u : Update Proc o.Args)
+        → Delivered o (r.state n) i u
+        → Delivered o (r.state (suc n)) i u
+    next_keeps n i u h = go (r.act n) (r.next n)
+      where
+        go : (a : Option (ReplicaAct o))
+            → StepOrPause (replica_lts same o) (r.state n) a (r.state (suc n))
+            → Delivered o (r.state (suc n)) i u
+        go none eq = subst (λ c. Delivered o c i u) eq h
+        go (some a) st = step_keeps (r.state n) (r.state (suc n)) a i u st h
+
+    -- An update that is delivered at a replica is delivered there at every later position.
+    pub delivered_stays_delivered : (n m : ℕ) (i : Proc) (u : Update Proc o.Args)
+        → n ≤ m
+        → Delivered o (r.state n) i u
+        → Delivered o (r.state m) i u
+    delivered_stays_delivered n m i u le h =
+        subst (λ k. Delivered o (r.state k) i u) {x = (m - n) + n} {y = m} omega (after (m - n))
+      where
+        after : (d : ℕ) → Delivered o (r.state (d + n)) i u
+        after zero = subst (λ k. Delivered o (r.state k) i u) {x = n} {y = 0 + n} omega h
+        after (suc d) =
+            subst (λ k. Delivered o (r.state k) i u) {x = suc (d + n)} {y = suc d + n} omega
+              (next_keeps (d + n) i u (after d))
+
+    -- ---- Working channels give eventual delivery ----
+
+    merge_delivers : (m : ℕ) (j : Proc) (x : StateWithCausalHistory o) (u : Update Proc o.Args)
+        → r.act m ≡ some (merge j x)
+        → InList u x.causal_history
+        → Delivered o (r.state (suc m)) j u
+    merge_delivers m j x u eq h = go (r.state m) (r.state (suc m)) (
+        subst (λ a. StepOrPause (replica_lts same o) (r.state m) a (r.state (suc m))) eq (r.next m))
+      where
+        go : (c d : Replicas o) → ReplicaStep same o c (merge j x) d → Delivered o d j u
+        go c _ (do_merge up hm) =
+            subst (λ y. InList u y.causal_history)
+              (sym (put_here same j (merged o (c.replica j) x) c.replica))
+              (in_append_left x.causal_history (c.replica j).causal_history h)
+
+    -- The first step of the paper's proof of Theorem 1: "As we assumed earlier a fully connected
+    -- communication graph and that replicas transmit and merge state infinitely often, the conditions
+    -- for eventual delivery are fulfilled" (INRIA RR-7687, pp. 6–7).
+    pub fair_channels_give_eventual_delivery : FairChannels same o r → EventualDelivery same o r
+    fair_channels_give_eventual_delivery fair i j ci cj u n h = elim (same i j) [
+      | yes e ↦ (n, omega, subst (λ k. Delivered o (r.state n) k u) e h)
+      | no e ↦
+          let (t, le, (m, le', merges)) = fair i j e ci cj n in
+          (suc m, omega (le, le'),
+            merge_delivers m j ((r.state t).replica i) u merges
+              (delivered_stays_delivered n t i u le h))
+    ]
+
+    -- With eventual delivery, a finite list of updates arrives as a whole.
+    all_arrive :
+        EventualDelivery same o r
+        → (i j : Proc) → Correct same o r i
+        → Correct same o r j
+        → (n : ℕ) (us : List (Update Proc o.Args))
+        → ((u : Update Proc o.Args) → InList u us → Delivered o (r.state n) i u)
+        → (m : ℕ) × (n ≤ m) × ((u : Update Proc o.Args) → InList u us → Delivered o (r.state m) j u)
+    all_arrive ed i j ci cj n [] h = (n, omega, λ u k. elim k [ ])
+    all_arrive ed i j ci cj n (v ∷ us) h =
+        let one = ed i j ci cj v n (h v here) in
+        let rest = all_arrive ed i j ci cj n us λ u k. h u (there k) in
+        (one.0 + rest.0, omega (one.1, rest.1), λ u k. both one.0 rest.0 one.2 rest.2 u k)
+      where
+        both : (a b : ℕ)
+            → Delivered o (r.state a) j v
+            → ((u : Update Proc o.Args) → InList u us → Delivered o (r.state b) j u)
+            → (u : Update Proc o.Args) → InList u (v ∷ us)
+            → Delivered o (r.state (a + b)) j u
+        both a b hv hs _ here = delivered_stays_delivered a (a + b) j v omega hv
+        both a b hv hs u (there k) = delivered_stays_delivered b (a + b) j u omega (hs u k)
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) (r : Run (replica_lts same o)) where
+  -- Theorem 1 with nothing assumed about delivery: the channels work as section 2.1 says.
+  pub fair_channels_give_strong_eventual_consistency :
+      FairChannels same o r.0 → StrongEventualConsistency same o r.0
+  fair_channels_give_strong_eventual_consistency fair =
+      delivery_gives_strong_eventual_consistency same o sl r
+        (fair_channels_give_eventual_delivery same o r.0 fair)
+
+-- ---- Monotone answers ----
+
+-- `P` stays true as the state grows, for example "the count is at least 10".
+abbrev pub MonotoneAnswer {π σ ο χ ν μ} : {Proc : Type π} {o : Object {π, σ, ο, χ, ν} Proc}
+    → MonotonicSemilattice o
+    → (o.State → Type μ)
+    → Type (σ ⊔ μ)
+MonotoneAnswer {o = o} sl P = (s t : o.State) → sl.le s t → P s → P t
+
+-- The two theorems below are not in the paper, and they are not the CALM theorem, which is about the
+-- queries that a network of nodes can compute without coordination.
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (sl : MonotonicSemilattice o) (r : Run (replica_lts same o)) where
+  -- A monotone answer that holds at one replica holds at every replica that has at least the same
+  -- updates, at any two moments, in either order. Nothing is assumed about delivery, and either replica
+  -- may be crashed. Not in the paper, and not the CALM theorem.
+  pub monotone_answer_holds {μ} : (P : o.State → Type μ)
+      → MonotoneAnswer sl P
+      → (i j : Proc) (n m : ℕ)
+      → ((u : Update Proc o.Args) → Delivered o (r.0.state n) i u → Delivered o (r.0.state m) j u)
+      → P ((r.0.state n).replica i).state
+      → P ((r.0.state m).replica j).state
+  monotone_answer_holds P grows i j n m sub =
+      grows _ _ (more_updates_more_state same o sl r i j n m sub)
+
+  -- With eventual delivery, a monotone answer that holds at one correct replica holds at every correct
+  -- replica from some later position on, and stays true there. Not in the paper, and not the CALM
+  -- theorem.
+  pub monotone_answer_spreads {μ} :
+      EventualDelivery same o r.0
+      → (P : o.State → Type μ) → MonotoneAnswer sl P
+      → (i j : Proc) → Correct same o r.0 i
+      → Correct same o r.0 j
+      → (n : ℕ) → P ((r.0.state n).replica i).state
+      → (m : ℕ) × (n ≤ m) × ((k : ℕ) → m ≤ k → P ((r.0.state k).replica j).state)
+  monotone_answer_spreads ed P grows i j ci cj n p =
+      let (m, le, arrived) =
+        all_arrive same o r.0 ed i j ci cj n ((r.0.state n).replica i).causal_history λ u h. h in
+      (m, le,
+        λ k later.
+          monotone_answer_holds P grows i j n k
+            (λ u h. delivered_stays_delivered same o r.0 m k j u later (arrived u h)) p)

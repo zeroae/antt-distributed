@@ -1,0 +1,301 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Every finite run of the replicas of a state-based object goes on as a strongly eventually consistent
+-- one, whoever has crashed. So the assumption on the channels in "Conflict-free Replicated Data Types"
+-- (Shapiro, Preguiça, Baquero & Zawirski, SSS 2011, section 2.1) can always be met, and the theorems of
+-- `Consistency.Replicas` that rest on it are about something. The paper does not state this.
+--
+-- The run that goes on takes the pairs of processes in turn, one pair in each round: the first process
+-- sends its state, and the second merges it. Nobody crashes or recovers any more. Only
+-- `every_finite_run_goes_on` is for use elsewhere.
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from distributed.Consistency.Replicas use
+    Correct, FairChannels, MonotonicSemilattice, Object, ReplicaAct, ReplicaStep, Replicas,
+    StateWithCausalHistory, StrongEventualConsistency, do_merge, do_send,
+    fair_channels_give_strong_eventual_consistency, merge, merged, put, replica_lts, send
+from distributed.Network.Channel use
+    InList, here, in_append_left, in_append_right, in_snoc_last, there
+from distributed.Transition.FairExtension use Begins, front, front_begins
+from distributed.Transition.LTS use Exec, nil, step
+from distributed.Transition.Temporal use Fragment, Run, StepOrPause, exec_states
+from std.Bool use Bool, false, true
+from std.HLevel use Discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The pairs of processes in turn ----
+
+-- A sequence of ordered pairs in which each pair comes back again and again.
+abbrev PairsInTurn {π} : Type π → Type π
+PairsInTurn Proc =
+    (pick : ℕ → Proc × Proc) × ((i j : Proc) (n : ℕ) → (k : ℕ) × (n ≤ k) × (pick k ≡ (i, j)))
+
+-- Go through the list `all`, and start again at its end. `d` stands in when `all` is empty.
+mod _ {ℓ} {A : Type ℓ} (all : List A) (d : A) where
+  -- What is left of the list at turn `n`.
+  abbrev rest : ℕ → List A
+  rest zero = all
+  rest (suc n) = elim (rest n) [ [] ↦ all | x ∷ xs ↦ xs ]
+
+  abbrev turn : ℕ → A
+  turn n = elim (rest n) [ [] ↦ d | x ∷ xs ↦ x ]
+
+  restarts : (n : ℕ) (ys : List A) → rest n ≡ ys → (k : ℕ) × (n ≤ k) × (rest k ≡ all)
+  restarts n [] e = (suc n, omega, ap (λ l. elim l [ [] ↦ all | x ∷ xs ↦ xs ]) e)
+  restarts n (y ∷ ys) e =
+      let r = restarts (suc n) ys (ap (λ l. elim l [ [] ↦ all | x ∷ xs ↦ xs ]) e) in
+      (r.0, omega r.1, r.2)
+
+  comes :
+      {x : A} (n : ℕ) (ys : List A) → rest n ≡ ys → InList x ys → (k : ℕ) × (n ≤ k) × (turn k ≡ x)
+  comes n [] e h = elim h [ ]
+  comes n (y ∷ ys) e here = (n, omega, ap (λ l. elim l [ [] ↦ d | x ∷ xs ↦ x ]) e)
+  comes n (y ∷ ys) e (there h) =
+      let r = comes (suc n) ys (ap (λ l. elim l [ [] ↦ all | x ∷ xs ↦ xs ]) e) h in
+      (r.0, omega r.1, r.2)
+
+  comes_back : {x : A} → InList x all → (n : ℕ) → (k : ℕ) × (n ≤ k) × (turn k ≡ x)
+  comes_back h n =
+      let s = restarts n (rest n) refl in
+      let r = comes s.0 all s.2 h in (r.0, omega (s.1, r.1), r.2)
+
+abbrev with_all {ℓ} : {A : Type ℓ} → A → List A → List (A × A)
+with_all x [] = []
+with_all x (y ∷ ys) = (x, y) ∷ with_all x ys
+
+abbrev pairs {ℓ} : {A : Type ℓ} → List A → List A → List (A × A)
+pairs [] ys = []
+pairs (x ∷ xs) ys = with_all x ys ++ pairs xs ys
+
+in_with_all {ℓ} : {A : Type ℓ} {x y : A} (ys : List A) → InList y ys → InList (x, y) (with_all x ys)
+in_with_all [] h = elim h [ ]
+in_with_all (y ∷ ys) here = here
+in_with_all (z ∷ ys) (there h) = there (in_with_all ys h)
+
+in_pairs {ℓ} : {A : Type ℓ} {x y : A} (xs ys : List A)
+    → InList x xs
+    → InList y ys
+    → InList (x, y) (pairs xs ys)
+in_pairs [] ys h k = elim h [ ]
+in_pairs (x ∷ xs) ys here k = in_append_left (with_all x ys) (pairs xs ys) (in_with_all ys k)
+in_pairs (z ∷ xs) ys (there h) k =
+    in_append_right (with_all z ys) (pairs xs ys) (in_pairs xs ys h k)
+
+-- A finite set of processes, given as a list of all of them with at least one in it, has its pairs in
+-- turn.
+finite_pairs_in_turn {π} :
+    {Proc : Type π} (all : List Proc) → ((p : Proc) → InList p all) → Proc → PairsInTurn Proc
+finite_pairs_in_turn all every p = (turn (pairs all all) (p, p),
+    λ i j n. comes_back (pairs all all) (p, p) (in_pairs all all (every i) (every j)) n)
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    (turns : PairsInTurn Proc) where
+  -- ---- The rounds ----
+
+  -- Where round `k` stands: before the first process of the pair sends, or before the second merges the
+  -- state `x` that was sent. A process that is crashed does nothing, and the round is over.
+  data Stage (c : Replicas o) : Type (π ⊔ σ ⊔ ο) where
+    to_send : ℕ → Stage c
+    to_merge : ℕ → (x : StateWithCausalHistory o) → InList x c.sent → Stage c
+
+  abbrev Staged : Type (π ⊔ σ ⊔ ο)
+  Staged = (c : Replicas o) × Stage c
+
+  abbrev Move : Replicas o → Type (π ⊔ σ ⊔ ο)
+  Move c = (a : Option (ReplicaAct o)) × (t : Staged) × StepOrPause (replica_lts same o) c a t.0
+
+  abbrev move_send : (c : Replicas o) (k : ℕ) (b : Bool) → c.up (turns.0 k).0 ≡ b → Move c
+  move_send c k true e =
+      let i = (turns.0 k).0 in
+      (some (send i), (record c { sent = c.sent ++ [ c.replica i ] },
+          to_merge k (c.replica i) (in_snoc_last c.sent (c.replica i))),
+        do_send e)
+  move_send c k false e = (none, (c, to_send (suc k)), refl)
+
+  abbrev move_merge : (c : Replicas o) (k : ℕ) (x : StateWithCausalHistory o)
+      → InList x c.sent
+      → (b : Bool) → c.up (turns.0 k).1 ≡ b
+      → Move c
+  move_merge c k x h true e =
+      let j = (turns.0 k).1 in
+      (some (merge j x),
+        (record c {
+          replica = put same j (merged o (c.replica j) x) c.replica;
+          count = put same j (suc (c.count j)) c.count;
+        },
+          to_send (suc k)),
+        do_merge e h)
+  move_merge c k x h false e = (none, (c, to_send (suc k)), refl)
+
+  abbrev move : (s : Staged) → Move s.0
+  move (c, to_send k) = move_send c k (c.up (turns.0 k).0) refl
+  move (c, to_merge k x h) = move_merge c k x h (c.up (turns.0 k).1) refl
+
+  abbrev next : Staged → Staged
+  next s = (move s).1
+
+  abbrev at : Replicas o → ℕ → Staged
+  at c zero = (c, to_send 0)
+  at c (suc n) = next (at c n)
+
+  -- From any state on, round after round.
+  abbrev onward : Replicas o → Fragment (replica_lts same o)
+  onward c = record {
+    state = λ n. (at c n).0;
+    act = λ n. (move (at c n)).0;
+    next = λ n. (move (at c n)).2;
+  }
+
+  -- ---- The channels work ----
+
+  -- Nobody crashes or recovers.
+  next_up : (s : Staged) (i : Proc) → (next s).0.up i ≡ s.0.up i
+  next_up (c, to_send k) i = go (c.up (turns.0 k).0) refl
+    where
+      go : (b : Bool) (e : c.up (turns.0 k).0 ≡ b) → (move_send c k b e).1.0.up i ≡ c.up i
+      go true e = refl
+      go false e = refl
+  next_up (c, to_merge k x h) i = go (c.up (turns.0 k).1) refl
+    where
+      go : (b : Bool) (e : c.up (turns.0 k).1 ≡ b) → (move_merge c k x h b e).1.0.up i ≡ c.up i
+      go true e = refl
+      go false e = refl
+
+  at_up : (c : Replicas o) (n : ℕ) (i : Proc) → (at c n).0.up i ≡ c.up i
+  at_up c zero i = refl
+  at_up c (suc n) i = next_up (at c n) i ∙ at_up c n i
+
+  -- Round `k` begins here.
+  abbrev RoundBegins : Staged → ℕ → Type 0
+  RoundBegins (c, to_send j) k = j ≡ k
+  RoundBegins (c, to_merge j x h) k = ⊥
+
+  after_merge : (c : Replicas o) (k : ℕ) (x : StateWithCausalHistory o) (h : InList x c.sent)
+      → RoundBegins (next (c, to_merge k x h)) (suc k)
+  after_merge c k x h = go (c.up (turns.0 k).1) refl
+    where
+      go : (b : Bool) (e : c.up (turns.0 k).1 ≡ b) → RoundBegins (move_merge c k x h b e).1 (suc k)
+      go true e = refl
+      go false e = refl
+
+  -- A round takes one or two positions.
+  round : (s : Staged) (k : ℕ)
+      → RoundBegins s k
+      → RoundBegins (next s) (suc k) ⊎ RoundBegins (next (next s)) (suc k)
+  round (c, to_send j) k e = go (c.up (turns.0 j).0) refl
+    where
+      go : (b : Bool) (q : c.up (turns.0 j).0 ≡ b)
+          → RoundBegins (move_send c j b q).1 (suc k)
+            ⊎ RoundBegins (next (move_send c j b q).1) (suc k)
+      go true q =
+          let x = c.replica (turns.0 j).0 in
+          let d : Replicas o = record c { sent = c.sent ++ [ x ] } in
+          let h : InList x d.sent = in_snoc_last c.sent x in
+          inr (subst (RoundBegins (next (d, to_merge j x h))) (ap suc e) (after_merge d j x h))
+      go false q = inl (ap suc e)
+  round (c, to_merge j x h) k e = absurd e
+
+  round_begins : (c : Replicas o) (k : ℕ) → (m : ℕ) × (k ≤ m) × RoundBegins (at c m) k
+  round_begins c zero = (0, omega, refl)
+  round_begins c (suc k) =
+      let s = round_begins c k in
+      elim (round (at c s.0) k s.2) [
+        | inl e ↦ (suc s.0, omega s.1, e)
+        | inr e ↦ (suc (suc s.0), omega s.1, e)
+      ]
+
+  -- In a round of `i` and `j`, both up, `j` merges the state that `i` has when the round begins.
+  exchange : (s : Staged) (k : ℕ) (i j : Proc)
+      → RoundBegins s k
+      → turns.0 k ≡ (i, j)
+      → s.0.up i ≡ true
+      → s.0.up j ≡ true
+      → (move (next s)).0 ≡ some (merge j (s.0.replica i))
+  exchange (c, to_send l) k i j e p ui uj = go (c.up (turns.0 l).0) refl
+    where
+      pl : turns.0 l ≡ (i, j)
+      pl = ap turns.0 e ∙ p
+
+      clash : {b : Bool} → b ≡ false → b ≡ true → ⊥
+      clash u v = cc (u, v)
+
+      merges :
+          (d : Replicas o) (x : StateWithCausalHistory o) (h : InList x d.sent) (b : Bool)
+          (q : d.up (turns.0 l).1 ≡ b)
+          → d.up j ≡ true
+          → (move_merge d l x h b q).0 ≡ some (merge j x)
+      merges d x h true q u = ap (λ z. some (merge z.1 x)) pl
+      merges d x h false q u = absurd (clash (ap (λ z. d.up z.1) (sym pl) ∙ q) u)
+
+      go : (b : Bool) (q : c.up (turns.0 l).0 ≡ b)
+          → (move (move_send c l b q).1).0 ≡ some (merge j (c.replica i))
+      go true q =
+          let x = c.replica (turns.0 l).0 in
+          let d : Replicas o = record c { sent = c.sent ++ [ x ] } in
+          let h : InList x d.sent = in_snoc_last c.sent x in
+          merges d x h (c.up (turns.0 l).1) refl uj ∙ ap (λ z. some (merge j (c.replica z.0))) pl
+      go false q = absurd (clash (ap (λ z. c.up z.0) (sym pl) ∙ q) ui)
+  exchange (c, to_merge l x h) k i j e p ui uj = absurd e
+
+  onward_fair : (c : Replicas o) → FairChannels same o (onward c)
+  onward_fair c i j apart ci cj n =
+      let live : (p : Proc) → Correct same o (onward c) p → (m : ℕ) → (at c m).0.up p ≡ true =
+        λ p h m. at_up c m p ∙ sym (at_up c (h 0).0 p) ∙ (h 0).2 in
+      let k = turns.1 i j n in
+      let s = round_begins c k.0 in
+      (s.0, omega (k.1, s.1), (suc s.0, omega,
+        exchange (at c s.0) k.0 i j s.2 k.2 (live i ci s.0) (live j cj s.0)))
+
+  -- ---- After a finite execution ----
+
+  -- One transition in front changes nothing about the channels.
+  front_fair :
+      {c d : Replicas o} {a : ReplicaAct o} (r : Fragment (replica_lts same o)) (eq : r.state 0 ≡ d)
+      (st : ReplicaStep same o c a d)
+      → FairChannels same o r
+      → FairChannels same o (front r eq st)
+  unfolding front
+  front_fair {c} r eq st fair i j apart ci cj n =
+      let f = fair i j apart (λ m. later i (ci (suc m))) (λ m. later j (cj (suc m))) n in
+      (suc f.0, omega f.1, (suc f.2.0, omega f.2.1, f.2.2))
+    where
+      later : (p : Proc) {m : ℕ}
+          → (k : ℕ) × (suc m ≤ k) × (((front r eq st).state k).up p ≡ true)
+          → (k : ℕ) × (m ≤ k) × ((r.state k).up p ≡ true)
+      later p (zero, le, u) = absurd omega
+      later p (suc k, le, u) = (k, omega, u)
+
+  goes_on : {s t : Replicas o} {xs : List (ReplicaAct o)} (ex : Exec (replica_lts same o) s xs t)
+      → (r : Fragment (replica_lts same o)) × (e : ℕ) × Begins r ex e × FairChannels same o r
+  unfolding exec_states
+  goes_on (nil {s = s}) = (onward s, 0, (refl, refl, refl, at_start, refl), onward_fair s)
+    where
+      at_start :
+          (n : ℕ) → n ≤ 0 → (onward s).state n ≡ exec_states {M = replica_lts same o} {s = s} nil n
+      at_start zero le = refl
+      at_start (suc n) le = absurd omega
+  goes_on (step h later) =
+      let (r, e, begins, fair) = goes_on later in
+      (front r begins.0 h, suc e, front_begins r begins.0 h later e begins,
+        front_fair r begins.0 h fair)
+
+-- Every finite execution from an initial state goes on as a strongly eventually consistent run, whoever
+-- has crashed. So no history makes convergence impossible. The run begins with the very execution given
+-- (`Begins`): it has the same start, takes the same actions, and has the same state at each position up
+-- to the last one, which is position `e`. The theorem asks for a list of all processes, `all`, and for
+-- at least one process. The paper's set of processes {p₀, …, pₙ₋₁} meets both.
+pub every_finite_run_goes_on {π σ ο χ ν} :
+    {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
+    → MonotonicSemilattice o
+    → (all : List Proc) → ((p : Proc) → InList p all)
+    → Proc
+    → {s t : Replicas o} {xs : List (ReplicaAct o)} → (replica_lts same o).Init s
+    → (ex : Exec (replica_lts same o) s xs t)
+    → (r : Run (replica_lts same o)) × (e : ℕ) × Begins r.0 ex e
+      × StrongEventualConsistency same o r.0
+every_finite_run_goes_on same o sl all every p init ex =
+    let (f, e, begins, fair) = goes_on same o (finite_pairs_in_turn all every p) ex in
+    let r : Run (replica_lts same o) = (f, subst (replica_lts same o).Init (sym begins.0) init) in
+    (r, e, begins, fair_channels_give_strong_eventual_consistency same o sl r fair)

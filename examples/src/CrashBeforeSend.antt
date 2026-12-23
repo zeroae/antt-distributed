@@ -1,0 +1,109 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 8: Why a correct replica is one that is not crashed for ever. The paper prints "A non-crashed
+-- process is said correct" (Shapiro et al., SSS 2011, p. 2), which is about one moment. In the run here
+-- a replica makes an update and crashes for ever before it sends anything. Every channel works. With
+-- "correct" as printed, eventual delivery fails (`printed_delivery_fails`). As the library defines it,
+-- eventual delivery holds (`crash_before_send_delivers`).
+-- Demonstrates `Consistency.Replicas`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from distributed.Consistency.Replicas use
+    Correct, Delivered, EventualDelivery, FairChannels, Object, ReplicaAct, Replicas, Update, crash,
+    do_crash, do_update, fair_channels_give_eventual_delivery, put, replica_lts, update, updated
+from distributed.Network.Channel use here
+from distributed.Transition.Temporal use Fragment, Run, StepOrPause
+from std.Bool use Bool, Bool-discrete, false, true
+from std.HLevel use Discrete
+from std.List use []
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc) where
+  -- Eventual delivery with "correct" as printed: neither replica is crashed at position `n`, where
+  -- the update is delivered at `i`.
+  abbrev pub PrintedDelivery : Fragment (replica_lts same o) → Type (π ⊔ ο)
+  PrintedDelivery r =
+      (i j : Proc) (u : Update Proc o.Args) (n : ℕ)
+      → (r.state n).up i ≡ true
+      → (r.state n).up j ≡ true
+      → Delivered o (r.state n) i u
+      → (m : ℕ) × (n ≤ m) × Delivered o (r.state m) j u
+
+  -- The strictest reading: never crashed at all. A replica that recovers would be promised nothing.
+  abbrev pub NeverCrashed : Fragment (replica_lts same o) → Proc → Type 0
+  NeverCrashed r i = (n : ℕ) → (r.state n).up i ≡ true
+
+  -- So the library promises every update to the replicas that this reading has, and to more.
+  pub never_crashed_is_correct :
+      (r : Fragment (replica_lts same o)) (i : Proc) → NeverCrashed r i → Correct same o r i
+  never_crashed_is_correct r i h n = (n, omega, h n)
+
+-- Two replicas of any object, and any arguments `a` of an update.
+mod _ {σ ο χ ν} (o : Object {0, σ, ο, χ, ν} Bool) (a : o.Args) where
+  abbrev at_first : Replicas o
+  at_first = record {
+    replica = λ i. record { state = o.start; causal_history = [] };
+    count = λ i. 0;
+    up = λ i. true;
+    sent = [];
+  }
+
+  abbrev after_update : Replicas o
+  after_update = record at_first {
+    replica = put Bool-discrete true (updated o at_first true a) at_first.replica;
+    count = put Bool-discrete true 1 at_first.count;
+  }
+
+  abbrev after_crash : Replicas o
+  after_crash = record after_update { up = put Bool-discrete true false after_update.up }
+
+  abbrev states : ℕ → Replicas o
+  states zero = at_first
+  states (suc zero) = after_update
+  states (suc (suc n)) = after_crash
+
+  abbrev acts : ℕ → Option (ReplicaAct o)
+  acts zero = some (update true a)
+  acts (suc zero) = some (crash true)
+  acts (suc (suc n)) = none
+
+  -- Replica `true` updates, then crashes. Nothing happens after that.
+  abbrev pub crash_before_send : Run (replica_lts Bool-discrete o)
+  crash_before_send = (record { state = states; act = acts; next = λ n. go n }, (λ i. refl,
+      λ i. refl, λ i. refl, refl))
+    where
+      go : (n : ℕ) → StepOrPause (replica_lts Bool-discrete o) (states n) (acts n) (states (suc n))
+      go zero = do_update refl
+      go (suc zero) = do_crash refl
+      go (suc (suc n)) = refl
+
+  crashed_for_ever : Correct Bool-discrete o crash_before_send.0 true → ⊥
+  crashed_for_ever h = go (h 2).0 (h 2).1 (h 2).2
+    where
+      go : (m : ℕ) → 2 ≤ m → (states m).up true ≡ true → ⊥
+      go zero le e = absurd (omega le)
+      go (suc zero) le e = absurd (omega le)
+      go (suc (suc m)) le e = absurd (cc e)
+
+  -- Every channel works. The assumption is about two different correct replicas, and only replica
+  -- `false` is correct.
+  pub crash_before_send_channels : FairChannels Bool-discrete o crash_before_send.0
+  crash_before_send_channels true j apart ci cj n = absurd (crashed_for_ever ci)
+  crash_before_send_channels false true apart ci cj n = absurd (crashed_for_ever cj)
+  crash_before_send_channels false false apart ci cj n = absurd (apart refl)
+
+  pub crash_before_send_delivers : EventualDelivery Bool-discrete o crash_before_send.0
+  crash_before_send_delivers =
+      fair_channels_give_eventual_delivery Bool-discrete o crash_before_send.0
+        crash_before_send_channels
+
+  -- At position 1 both replicas are up and the update is delivered at `true`. It never is at `false`.
+  pub printed_delivery_fails : PrintedDelivery Bool-discrete o crash_before_send.0 → ⊥
+  printed_delivery_fails h =
+      let got = h true false (record { by = true; number = 1; args = a }) 1 refl refl here in
+      nothing got.0 got.2
+    where
+      nothing : (m : ℕ) {u : Update Bool o.Args} → Delivered o (states m) false u → ⊥
+      nothing zero k = elim k [ ]
+      nothing (suc zero) k = elim k [ ]
+      nothing (suc (suc m)) k = elim k [ ]
