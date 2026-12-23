@@ -56,13 +56,14 @@ from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restric
 use distributed.Transition.LTS
 from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
 use distributed.Transition.Progress
-from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Square, WF
+from distributed.Transition.Progress use
+    Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
 use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, Enabled, EndsAt, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo,
-    LiftPred, LynchTuttleFair, Run, RunTrace, Same, StrongFair, WeakFair, items, of_list
+    Always, Behavior, Enabled, EndsAt, Eventually, Fragment, LamportStrongFair, LamportWeakFair,
+    LeadsTo, LiftPred, LynchTuttleFair, Run, RunTrace, Same, StrongFair, WeakFair, items, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
 from std.Bool use Bool, false, true
@@ -218,6 +219,59 @@ pub lamport_wf1 {ℓ μ ν} :
     → WF f A σ
     → LeadsTo (LiftPred P) (LiftPred Q) σ
 lamport_wf1 = Progress.lamport_wf1
+
+-- A rule for strong fairness on a run, with no axiom and no principle assumed. The first two premises
+-- are those of WF1. The third is about the run: from each position with `P`, it gives a later one
+-- where `K` is enabled or `Q` holds.
+pub strong_leads_to {ℓ κ α μ ν} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (P : M.State → Type μ) (Q : M.State → Type ν)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → K s a t → Q t)
+    → ((n : ℕ) → P (r.state n) → (m : ℕ) × (n ≤ m) × (Enabled K (r.state m) ⊎ Q (r.state m)))
+    → StrongFair r K
+    → LeadsTo (LiftPred P) (LiftPred Q) r.state
+strong_leads_to = Progress.strong_leads_to
+
+-- SF1 on a run of a transition system (after Lamport 1994, Fig. 5), with `F` a predicate on runs, and
+-- `from_on n r` the part of `r` from position `n` on. It is proved from Markov's principle (`Markov`):
+-- a sequence of marks that is not without a mark has one somewhere. That is not a hypothesis of the
+-- paper.
+pub markov_gives_strong_leads_to {ℓ κ α μ ν ξ} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (P : M.State → Type μ) (Q : M.State → Type ν)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → K s a t → Q t)
+    → Markov
+    → (F : Fragment M → Type ξ)
+    → ((r' : Fragment M)
+        → ((n : ℕ) → P (r'.state n))
+        → ((n : ℕ) → F (from_on n r'))
+        → (n : ℕ) × Enabled K (r'.state n))
+    → StrongFair r K
+    → ((n k : ℕ) → F (from_on k (from_on n r)))
+    → LeadsTo (LiftPred P) (LiftPred Q) r.state
+markov_gives_strong_leads_to = Progress.markov_gives_strong_leads_to
+
+-- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included. `SF f A` is `SF_f(A)`, his
+-- formula 18, and the other names are those of `lamport_wf1`. What follows the three premises is
+-- `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`. It is proved from Markov's principle (`Markov`), which is not a
+-- hypothesis of the paper. The classical library has the rule with no assumption (`lamport_sf1`).
+pub markov_gives_lamport_sf1 {ℓ μ ν ξ} :
+    {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
+    → Markov
+    → (F : Behavior S → Type ξ) → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+    → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+    → ((τ : Behavior S)
+        → Always (LiftPred P) τ
+        → Always (LiftStep (Square N f)) τ
+        → Always F τ
+        → Eventually (LiftPred (EnabledStep (Angle A f))) τ)
+    → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+    → SF f A σ
+    → Always F σ
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+markov_gives_lamport_sf1 = Progress.markov_gives_lamport_sf1
 
 -- WF1 by contradiction: on a run that is weakly fair to `K`, a predicate that implies that `K` is
 -- enabled, and that no transition of `K` keeps, does not hold at every position.

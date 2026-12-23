@@ -17,6 +17,21 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 abbrev pub LPO : Type 0
 LPO = (α : Seq (Unit {0})) → ((n : ℕ) × (α n ≡ some tt)) ⊎ ((n : ℕ) → α n ≡ none)
 
+-- Which side of a choice was made, as a mark: a mark for the left side, and none for the right. It
+-- turns a choice at each position into a sequence of marks, which a principle on marks can search.
+abbrev pub mark {β γ} : {X : Type β} {Y : Type γ} → X ⊎ Y → Option (Unit {0})
+mark (inl x) = some tt
+mark (inr y) = none
+
+-- A mark gives back the left side, and no mark the right.
+pub marked {β γ} : {X : Type β} {Y : Type γ} (c : X ⊎ Y) → mark c ≡ some tt → X
+marked (inl x) e = x
+marked (inr y) e = absurd (cc e)
+
+pub unmarked {β γ} : {X : Type β} {Y : Type γ} (c : X ⊎ Y) → mark c ≡ none → Y
+unmarked (inl x) e = absurd (cc e)
+unmarked (inr y) e = y
+
 -- After a pause there are only pauses, so there is no pause before the last item. An unpaused run is
 -- one whose sequence of actions is unpaused.
 abbrev pub Unpaused {ℓ} : {A : Type ℓ} → Seq A → Type ℓ
@@ -108,19 +123,19 @@ mod _ {ℓ} {A : Type ℓ} where
   -- `LPO` tells what lies ahead of each position: look at the sequence from there on, with every
   -- item as a mark.
   ahead : LPO → (α : Seq A) (p : ℕ) → Ahead α p
-  ahead lpo α p = elim (lpo λ d. mark (α (p + d))) [
-    | inl (d, marked) ↦ elim (item_or_pause (α (p + d))) [
+  ahead lpo α p = elim (lpo λ d. item_mark (α (p + d))) [
+    | inl (d, hit) ↦ elim (item_or_pause (α (p + d))) [
       | inl (a, here) ↦ inl (next_item d p here)
-      | inr here ↦ absurd (item_not_pause marked (ap mark here))
+      | inr here ↦ absurd (item_not_pause hit (ap item_mark here))
     ]
-    | inr unmarked ↦ inr λ n le. elim (item_or_pause (α n)) [
-      | inl (a, here) ↦ absurd (item_not_pause (ap mark (ap α omega ∙ here)) (unmarked (n - p)))
+    | inr no_mark ↦ inr λ n le. elim (item_or_pause (α n)) [
+      | inl (a, here) ↦ absurd (item_not_pause (ap item_mark (ap α omega ∙ here)) (no_mark (n - p)))
       | inr here ↦ here
     ]
   ]
     where
-      mark : Option A → Option (Unit {0})
-      mark = observe_item λ a. some tt
+      item_mark : Option A → Option (Unit {0})
+      item_mark = observe_item λ a. some tt
 
   -- ---- A sequence without its pauses ----
 

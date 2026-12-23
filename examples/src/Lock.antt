@@ -1,0 +1,136 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Example 6: A lock that needs strong fairness. The others take the lock and give it back, and one
+-- process waits to enter. It can enter only while the lock is free, so its entry is enabled again and
+-- again, but not all the time. On one run that is weakly fair to every action it never enters. On a run
+-- that is strongly fair to its entry, and weakly fair to the others, it gets in.
+-- Demonstrates `WeakFair` and `StrongFair` from `Transition.Temporal`, and the rule for strong fairness
+-- from `Transition.Progress`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Progress use strong_leads_to, weak_leads_to
+from distributed.Transition.Temporal use
+    ByClass, Enabled, Fragment, LeadsTo, LiftPred, Run, StrongFair, WeakFair
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The lock is free, held by one of the others, or held by the process.
+pub data LockState : Type 0 where
+  free : LockState
+  busy : LockState
+  mine : LockState
+
+pub data LockAct : Type 0 where
+  other : LockAct
+  enter : LockAct
+
+pub data LockStep : LockState → LockAct → LockState → Type 0 where
+  other_takes : LockStep free other busy
+  other_gives : LockStep busy other free
+  process_enters : LockStep free enter mine
+
+abbrev pub lock_lts : LTS {0, 0}
+lock_lts = record { State = LockState; Action = LockAct; Init = λ s. s ≡ free; Step = LockStep }
+
+-- Every step by the action `a`.
+abbrev pub steps_by : LockAct → LockState → LockAct → LockState → Type 0
+steps_by a = ByClass {M = lock_lts} λ b. b ≡ a
+
+-- ---- Weak fairness is not enough ----
+
+-- The others take the lock and give it back for ever.
+abbrev pub turns : ℕ → LockState
+turns zero = free
+turns (suc zero) = busy
+turns (suc (suc n)) = turns n
+
+pub turns_step : (n : ℕ) → LockStep (turns n) other (turns (suc n))
+turns_step zero = other_takes
+turns_step (suc zero) = other_gives
+turns_step (suc (suc n)) = turns_step n
+
+abbrev pub starving_run : Run lock_lts
+starving_run = (record { state = turns; act = λ n. some other; next = turns_step }, refl)
+
+-- On that run the process never enters.
+pub starving_run_never_enters : (n : ℕ) → starving_run.0.state n ≡ mine → ⊥
+starving_run_never_enters zero e = cc e
+starving_run_never_enters (suc zero) e = cc e
+starving_run_never_enters (suc (suc n)) e = starving_run_never_enters n e
+
+-- The run is weakly fair to every action. The others always act, and entering is not enabled
+-- whenever the lock is busy, which is at every second position.
+pub starving_run_weakly_fair : (a : LockAct) → WeakFair starving_run.0 (steps_by a)
+starving_run_weakly_fair other n = (n, omega, inl (other, refl, (refl, turns_step n)))
+starving_run_weakly_fair enter n =
+    let b = busy_soon n in (b.0, b.1, inr λ e. blocked _ _ _ b.2 e.2.0 e.2.1)
+  where
+    busy_soon : (n : ℕ) → (m : ℕ) × (n ≤ m) × (turns m ≡ busy)
+    busy_soon zero = (1, omega, refl)
+    busy_soon (suc zero) = (1, omega, refl)
+    busy_soon (suc (suc n)) = let b = busy_soon n in (suc (suc b.0), omega b.1, b.2)
+
+    blocked : (s t : LockState) (a : LockAct) → s ≡ busy → a ≡ enter → LockStep s a t → ⊥
+    blocked s t a p q other_takes = cc
+    blocked s t a p q other_gives = cc
+    blocked s t a p q process_enters = cc
+
+-- ---- Strong fairness is ----
+
+-- While the process waits, the lock is free or busy. If the run is strongly fair to its entry, and
+-- weakly fair to the others, it gets in. This needs no axiom and no principle: WF1 gives the position at
+-- which the lock is free again, and the rule for strong fairness asks for just that.
+pub waiting_leads_to_mine : (r : Fragment lock_lts)
+    → StrongFair r (steps_by enter)
+    → WeakFair r (steps_by other)
+    → LeadsTo (LiftPred λ s. (s ≡ free) ⊎ (s ≡ busy)) (LiftPred λ s. s ≡ mine) r.state
+waiting_leads_to_mine r strong weak =
+    strong_leads_to r (steps_by enter) (λ s. (s ≡ free) ⊎ (s ≡ busy)) (λ s. s ≡ mine)
+      -- After every step the process still waits, or the lock is its own.
+      (λ s t a p st. waits_or_mine t)
+      -- Its entry gives it the lock.
+      (λ s t a p st k. gets_in s t a k.0 st)
+      -- From each position on the way, its entry is later enabled.
+      later_enabled strong
+  where
+    waits_or_mine : (t : LockState) → ((t ≡ free) ⊎ (t ≡ busy)) ⊎ (t ≡ mine)
+    waits_or_mine free = inl (inl refl)
+    waits_or_mine busy = inl (inr refl)
+    waits_or_mine mine = inr refl
+
+    gets_in : (s t : LockState) (a : LockAct) → a ≡ enter → LockStep s a t → t ≡ mine
+    gets_in s t a e other_takes = absurd cc
+    gets_in s t a e other_gives = absurd cc
+    gets_in s t a e process_enters = refl
+
+    given_back : (s t : LockState) (a : LockAct) → s ≡ busy → LockStep s a t → t ≡ free
+    given_back s t a e other_takes = absurd cc
+    given_back s t a e other_gives = refl
+    given_back s t a e process_enters = absurd cc
+
+    busy_leads_to_free : LeadsTo (LiftPred λ s. s ≡ busy) (LiftPred λ s. s ≡ free) r.state
+    busy_leads_to_free =
+        weak_leads_to r (steps_by other) (λ s. s ≡ busy) (λ s. s ≡ free)
+          (λ s t a p st. inr (given_back s t a p st)) (λ s t a p st k. given_back s t a p st)
+          (λ s p. (other, free, (refl, subst (λ l. LockStep l other free) (sym p) other_gives)))
+          weak
+
+    can_enter : (s : LockState) → s ≡ free → Enabled (steps_by enter) s
+    can_enter s p = (enter, mine, (refl, subst (λ l. LockStep l enter mine) (sym p) process_enters))
+
+    later_enabled : (n : ℕ)
+        → (r.state n ≡ free) ⊎ (r.state n ≡ busy)
+        → (m : ℕ) × (n ≤ m) × (Enabled (steps_by enter) (r.state m) ⊎ (r.state m ≡ mine))
+    later_enabled n (inl p) = (n, omega, inl (can_enter _ p))
+    later_enabled n (inr p) =
+        let f = busy_leads_to_free n (ap r.state omega ∙ p) in
+        (n + f.0, omega, inl (can_enter _ (ap r.state omega ∙ f.1)))
+
+-- So the two notions of fairness differ: the starving run is weakly fair to the entry of the process,
+-- and not strongly fair to it.
+pub starving_run_not_strongly_fair : StrongFair starving_run.0 (steps_by enter) → ⊥
+starving_run_not_strongly_fair strong =
+    let hit =
+      waiting_leads_to_mine starving_run.0 strong (starving_run_weakly_fair other) 0 (inl refl) in
+    starving_run_never_enters (0 + (hit.0 + 0)) hit.1
