@@ -10,9 +10,10 @@ from distributed.Transition.LTS use Exec, LTS, nil, step
 from distributed.Transition.PrintedFairness use again_or_never, lpo_gives_lynch_tuttle_fair
 from distributed.Transition.Temporal use
     ByClass, Enabled, Fragment, LynchTuttleFair, Seq, StepOrPause, StrongFair, Takes, WeakFair,
-    items, items_front
+    exec_states, items, items_front
 from distributed.Transition.Unpaused use
     LPO, Unpaused, lpo_gives_unpaused_run, mark, marked, unmarked
+from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -50,10 +51,18 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
       ((n : ℕ) → (m : ℕ) × (n ≤ m) × Enabled K (r.state m))
       → (n : ℕ) → (m : ℕ) × (n ≤ m) × Takes r K m
 
-  -- `r` begins with the finite execution of the actions `xs` from `s` to `t`, whose last state is at
-  -- position `e`.
-  abbrev pub Begins : Fragment M → M.State → List M.Action → M.State → ℕ → Type (ℓ ⊔ κ)
-  Begins r s xs t e = (r.state 0 ≡ s) × (items r.act e ≡ xs) × (r.state e ≡ t)
+  -- `r` begins with the finite execution `ex`, whose last state is at position `e`: it starts where
+  -- `ex` starts, takes the actions of `ex`, and has the states of `ex` at every position up to `e`.
+  -- `e` is the number of actions, so there is no pause before it, and each action goes between the
+  -- same two states as in `ex`.
+  abbrev pub Begins :
+      {s t : M.State} {xs : List M.Action} → Fragment M → Exec M s xs t → ℕ → Type (ℓ ⊔ κ)
+  Begins {s} {t} {xs} r ex e =
+      (r.state 0 ≡ s)
+      × (items r.act e ≡ xs)
+      × (r.state e ≡ t)
+      × ((n : ℕ) → n ≤ e → r.state n ≡ exec_states ex n)
+      × (e ≡ length xs)
 
   -- From position `e` on, each transition of `r` is in `J`.
   abbrev pub OnlyFrom {α} : Fragment M → ℕ → (M.State → M.Action → M.State → Type α) → Type (κ ⊔ α)
@@ -408,11 +417,19 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
 
   mod _ {s u : M.State} {a : M.Action} (r : Fragment M) (eq : r.state 0 ≡ u)
       (h : M.Step s a u) where
-    front_begins : {t : M.State} {xs : List M.Action} (e : ℕ)
-        → Begins r u xs t e
-        → Begins (front r eq h) s (a ∷ xs) t (suc e)
-    unfolding front
-    front_begins e b = (refl, items_front (front r eq h).act e ∙ ap (λ l. a ∷ l) b.1, b.2)
+    front_begins : {t : M.State} {xs : List M.Action} (ex : Exec M u xs t) (e : ℕ)
+        → Begins r ex e
+        → Begins (front r eq h) (step h ex) (suc e)
+    unfolding front exec_states
+    front_begins {t} {xs} ex e (start, acts, last, states, long) =
+        (refl, items_front (front r eq h).act e ∙ ap (λ l. a ∷ l) acts, last, states', ap suc long)
+      where
+        whole : Exec M s (a ∷ xs) t
+        whole = step h ex
+
+        states' : (n : ℕ) → n ≤ suc e → (front r eq h).state n ≡ exec_states whole n
+        states' zero le = refl
+        states' (suc n) le = states n (omega le)
 
     front_only {β} : (J : M.State → M.Action → M.State → Type β) (e : ℕ)
         → OnlyFrom r e J
@@ -445,42 +462,50 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
     front_unpaused c zero e = absurd (cc e)
     front_unpaused c (suc n) e = c n e
 
-  -- A finite execution in front of a run that starts in its last state. What the run takes, what it
-  -- is fair to, and that it is unpaused, all stay so.
+  -- A finite execution in front of a run that starts in its last state. The new run has the states
+  -- and actions of the execution, then those of the run. What the run takes, what it is fair to, and
+  -- that it is unpaused, all stay so.
   pub exec_then {α β ι} :
       {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
       (J : M.State → M.Action → M.State → Type β) {s t : M.State} {xs : List M.Action}
-      → Exec M s xs t
-      → (r : Fragment M) → r.state 0 ≡ t
+      (ex : Exec M s xs t) (r : Fragment M)
+      → r.state 0 ≡ t
       → OnlyFrom r 0 J
-      → (r' : Fragment M) × (e : ℕ) × Begins r' s xs t e
+      → (r' : Fragment M) × (e : ℕ) × Begins r' ex e
         × OnlyFrom r' e J
         × ((c : Class)
             → (WeakFair r (K c) → WeakFair r' (K c)) × (StrongIf r (K c) → StrongIf r' (K c)))
         × (Unpaused r.act → Unpaused r'.act)
-  exec_then K J nil r eq only = (r, 0, (eq, refl, eq), only, λ c. (λ f. f, λ f. f), λ c. c)
+  unfolding exec_states
+  exec_then K J (nil {s = s}) r eq only =
+      (r, 0, (eq, refl, eq, at_start, refl), only, λ c. (λ f. f, λ f. f), λ c. c)
+    where
+      at_start : (n : ℕ) → n ≤ 0 → r.state n ≡ exec_states {M = M} {s = s} nil n
+      at_start zero le = eq
+      at_start (suc n) le = absurd omega
   exec_then K J (step h rest) r eq only =
       let ih = exec_then K J rest r eq only in
       let st = ih.2.0 in
-      (front ih.0 st h, suc ih.1, front_begins ih.0 st h ih.1 ih.2,
+      (front ih.0 st h, suc ih.1, front_begins ih.0 st h rest ih.1 ih.2,
         front_only ih.0 st h J ih.1 ih.3,
         λ c. (λ f. front_weak ih.0 st h (K c) ((ih.4 c).0 f),
           λ f. front_strong ih.0 st h (K c) ((ih.4 c).1 f)),
         λ c. front_unpaused ih.0 st h (ih.5 c))
 
-  -- The fair extension of a finite execution. The run begins with it, and from its last state on
-  -- takes only transitions of the sets that `G` allows. It is weakly fair to every set, and takes
-  -- again and again each set that is enabled again and again. Assumed is only that each set, in each
-  -- state, offers a transition that `G` allows or shows that it has none. The papers do not state
-  -- this condition.
+  -- The fair extension of a finite execution. The run begins with that very execution, so what is
+  -- known of its states and actions still holds. From its last state on, the run takes only
+  -- transitions of the sets that `G` allows. It is weakly fair to every set, and takes again and
+  -- again each set that is enabled again and again. Assumed is only that each set, in each state,
+  -- offers a transition that `G` allows or shows that it has none. The papers do not state this
+  -- condition.
   pub extends_fairly {α β ι} :
       {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
       (G : M.State → M.Action → M.State → Type β)
       → Countable Class
       → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
       → ((c : Class) (s : M.State) → Offers (K c) G s)
-      → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+      → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+      → (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
         × ((c : Class) → WeakFair r (K c) × StrongIf r (K c))
   extends_fairly K G listed steps offers {t} ex =
@@ -517,8 +542,8 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
       → Countable Class
       → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
       → ((c : Class) (s : M.State) → Offers (K c) G s)
-      → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+      → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+      → (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
         × ((c : Class) → StrongFair r (K c))
   lpo_gives_strong_fair_extension lpo K G listed steps offers ex =
@@ -540,12 +565,11 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
   pub lpo_gives_lynch_tuttle_after {α ι} :
       LPO
       → {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α) {s t : M.State}
-        {xs : List M.Action}
-      → Exec M s xs t
-      → (f : Fragment M) → f.state 0 ≡ t
+        {xs : List M.Action} (ex : Exec M s xs t) (f : Fragment M)
+      → f.state 0 ≡ t
       → OnlyFrom f 0 (λ s a t. (c : Class) × K c s a t)
       → ((c : Class) → WeakFair f (K c))
-      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+      → (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. (c : Class) × K c s a t)
         × Unpaused r.act
         × ((c : Class) → LynchTuttleFair r (K c))
@@ -569,8 +593,8 @@ mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
       → {Class : Type ι} (C : Class → M.Action → Type α) → Countable Class
       → ((c : Class) (s : M.State)
           → Enabled (ByClass {M = M} (C c)) s ⊎ (Enabled (ByClass {M = M} (C c)) s → ⊥))
-      → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-      → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+      → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+      → (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. (c : Class) × C c a)
         × Unpaused r.act
         × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))

@@ -333,9 +333,10 @@ weak_fair_refutes_forever = Progress.weak_fair_refutes_forever
 
 -- Every finite execution has a fair extension (after Lynch & Tuttle 1987, Lemma 18). `K` is a
 -- countable family of sets of transitions, and `G` holds the transitions that the added part may
--- take. The run begins with the given execution, whose last state is at position `e`. From there on,
--- each of its transitions is in `G` and in some set of the family. It is weakly fair to every set,
--- and takes again and again each set that is enabled again and again (`StrongIf`).
+-- take. The run begins with the given execution `ex` itself, with its actions and each of its states,
+-- and the last state of `ex` is at position `e` (`Begins`). From there on, each of its transitions is
+-- in `G` and in some set of the family. It is weakly fair to every set, and takes again and again
+-- each set that is enabled again and again (`StrongIf`).
 -- The condition `Offers` is not in the papers: in each state, each set names one of its transitions
 -- that is in `G`, or shows that it has none at all. Nothing else is assumed.
 pub extends_fairly {ℓ κ α β ι} :
@@ -344,8 +345,8 @@ pub extends_fairly {ℓ κ α β ι} :
     → Countable Class
     → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
     → ((c : Class) (s : M.State) → Offers (K c) G s)
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-    → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
       × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
       × ((c : Class) → WeakFair r (K c) × StrongIf r (K c))
 extends_fairly = FairExtension.extends_fairly
@@ -360,17 +361,17 @@ pub lpo_gives_strong_fair_extension {ℓ κ α β ι} : {M : LTS {ℓ, κ}}
     → Countable Class
     → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
     → ((c : Class) (s : M.State) → Offers (K c) G s)
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-    → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
       × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
       × ((c : Class) → StrongFair r (K c))
 lpo_gives_strong_fair_extension = FairExtension.lpo_gives_strong_fair_extension
 
 -- Lemma 18 of Lynch & Tuttle (1987, MIT/LCS/TR-387, p. 33), with a condition that the paper does not
 -- have: every finite execution extends to a fair execution. `C` holds the classes of actions. The run
--- begins with the given execution, whose last state is at position `e`, each action after that is in
--- a class, there is no pause before its end, and it is a fair execution as Lynch & Tuttle (1989,
--- p. 230) define it. The condition is the second premise after `C`: each class says in each state
+-- begins with the given execution itself, with its actions and each of its states, and the last of
+-- them is at position `e` (`Begins`). Each action after that is in a class, there is no pause before
+-- the end of the run, and it is a fair execution as Lynch & Tuttle (1989, p. 230) define it. The condition is the second premise after `C`: each class says in each state
 -- whether it is enabled. It is proved from the limited principle of omniscience (`LPO`), which the
 -- paper does not state either. The classical library has the lemma without the condition, from
 -- dependent choice (`choice_gives_lynch_tuttle_extension`).
@@ -379,8 +380,8 @@ pub lpo_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
     → {Class : Type ι} (C : Class → M.Action → Type α) → Countable Class
     → ((c : Class) (s : M.State)
         → Enabled (ByClass {M = M} (C c)) s ⊎ (Enabled (ByClass {M = M} (C c)) s → ⊥))
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-    → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
       × OnlyFrom r e (λ s a t. (c : Class) × C c a)
       × Unpaused r.act
       × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))

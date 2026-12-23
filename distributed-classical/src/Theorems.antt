@@ -85,8 +85,9 @@ lamport_sf1 = StrongFairness.lamport_sf1
 
 -- Every finite execution extends to a run that is strongly fair to every one of a countable family of
 -- sets of transitions, so SF1 is about something. `G` holds the transitions that the added part may
--- take. The run begins with the given execution, whose last state is at position `e`, and from there
--- on each of its transitions is in `G` and in some set. The one condition is `Offers`: in each state,
+-- take. The run begins with the given execution itself, with its actions and each of its states, and
+-- the last of them is at position `e` (`Begins`). From there on each of its transitions is in `G` and
+-- in some set. The one condition is `Offers`: in each state,
 -- each set names one of its transitions that is in `G`, or shows that it has none at all.
 pub strong_fair_extension {ℓ κ α β ι} :
     {M : LTS {ℓ, κ}} {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
@@ -94,16 +95,17 @@ pub strong_fair_extension {ℓ κ α β ι} :
     → Countable Class
     → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
     → ((c : Class) (s : M.State) → Offers (K c) G s)
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-    → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
       × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
       × ((c : Class) → StrongFair r (K c))
 strong_fair_extension = FairExtension.strong_fair_extension
 
 -- Lemma 18 of Lynch & Tuttle (1987, MIT/LCS/TR-387, p. 33): every finite execution extends to a fair
 -- execution. `C` holds the classes of actions, a countable family. The run begins with the given
--- execution, whose last state is at position `e`, each action after that is in a class, there is no
--- pause before its end, and it is a fair execution as Lynch & Tuttle (1989, p. 230) define it.
+-- execution itself, with its actions and each of its states, and the last of them is at position `e`
+-- (`Begins`). Each action after that is in a class, there is no pause before the end of the run, and
+-- it is a fair execution as Lynch & Tuttle (1989, p. 230) define it.
 -- Dependent choice (`DependentChoice`) is an assumption of the theorem, not an axiom of the library,
 -- and the paper does not say that it uses it. States, actions and the transitions of each class are
 -- sets, and `∥ … ∥₁` says that such a run exists, without naming one.
@@ -114,9 +116,9 @@ pub choice_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
     → {Class : Type ι} (C : Class → M.Action → Type α)
     → ((c : Class) (s t : M.State) (a : M.Action) → IsSet (ByClass {M = M} (C c) s a t))
     → Countable Class
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
     → ∥ (
-        (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. (c : Class) × C c a)
         × Unpaused r.act
         × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))) ∥₁

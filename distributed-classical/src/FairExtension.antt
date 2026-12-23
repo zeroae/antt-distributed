@@ -33,8 +33,8 @@ pub strong_fair_extension {ℓ κ α β ι} :
     → Countable Class
     → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
     → ((c : Class) (s : M.State) → Offers (K c) G s)
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
-    → (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
       × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
       × ((c : Class) → StrongFair r (K c))
 strong_fair_extension = lpo_gives_strong_fair_extension lem_gives_lpo
@@ -194,7 +194,8 @@ mod _ {ℓ κ α ι} {M : LTS {ℓ, κ}} {Class : Type ι}
 -- ---- Lemma 18 ----
 
 -- For any countable family of sets of transitions, a finite execution extends to a run that is fair
--- to each set as Lynch and Tuttle define it, and that adds only transitions of the sets.
+-- to each set as Lynch and Tuttle define it, and that adds only transitions of the sets. The run has
+-- the states and actions of the execution up to its last state.
 pub choice_gives_fair_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
     → DependentChoice {ℓ ⊔ κ ⊔ α}
     → IsSet M.State
@@ -203,9 +204,9 @@ pub choice_gives_fair_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
     → ((c : Class) (s t : M.State) (a : M.Action) → IsSet (K c s a t))
     → ((c : Class) (s t : M.State) (a : M.Action) → K c s a t → M.Step s a t)
     → Countable Class
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
     → ∥ (
-        (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. (c : Class) × K c s a t)
         × Unpaused r.act
         × ((c : Class) → LynchTuttleFair r (K c))) ∥₁
@@ -223,9 +224,9 @@ pub choice_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
     → {Class : Type ι} (C : Class → M.Action → Type α)
     → ((c : Class) (s t : M.State) (a : M.Action) → IsSet (ByClass {M = M} (C c) s a t))
     → Countable Class
-    → {s t : M.State} {xs : List M.Action} → Exec M s xs t
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
     → ∥ (
-        (r : Fragment M) × (e : ℕ) × Begins r s xs t e
+        (r : Fragment M) × (e : ℕ) × Begins r ex e
         × OnlyFrom r e (λ s a t. (c : Class) × C c a)
         × Unpaused r.act
         × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))) ∥₁
