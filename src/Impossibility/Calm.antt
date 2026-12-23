@@ -122,15 +122,16 @@ mod _ {V : Type 0} (same : Discrete V) (infinite : Infinite V) {D E : Schema} (�
 -- It is there because a transducer network gives an output on every input, also where `Q` is
 -- undefined. So what a transducer computes is defined everywhere, and agrees with `Q` where `Q` is
 -- defined. A language can hold a monotone query and no such extension of it, and then the printed
--- theorem can be false. It is for the computable queries. Let `Q` be defined on a directed cycle of n
--- edges when program n halts on input n with 0 or with 1, and let it answer yes for 1. No cycle is a
--- part of a longer one, so `Q` is monotone. No computable function that gives an answer on every
--- cycle agrees with `Q`, since it would separate the programs that halt with 0 from those that halt
--- with 1. So `Q` has no such extension among the computable queries, and no transducer whose queries
--- are computable computes it, because the output of such a transducer can be computed on every input.
--- To see that, take a network of one node, where every step is a heartbeat. The queries bring in no
--- new data values, so the transducer has finitely many states for one input, and it can be run until
--- a state comes back. This counterexample is an argument by hand and is not checked in AnTT.
+-- theorem can be false. It is false for the computable queries. Let `Q` be defined on a directed
+-- cycle of n edges when program n halts on input n with 0 or with 1, and let it answer yes for 1. No
+-- cycle is a part of a longer one, so `Q` is monotone. No computable function that gives an answer on
+-- every cycle agrees with `Q`, since it would separate the programs that halt with 0 from those that
+-- halt with 1. So `Q` has no such extension among the computable queries, and no transducer whose
+-- queries are computable computes it, because the output of such a transducer can be computed on
+-- every input. To see that, take a transducer network of one node, where every step is a heartbeat.
+-- The queries bring in no new data values, so the transducer has finitely many states for one input,
+-- and it can be run until a state comes back. This counterexample is an argument by hand and is not
+-- checked in AnTT.
 abbrev pub HasMonotoneExtension : {V : Type 0} {D E : Schema} → Language V → Query V D E → Type 1
 HasMonotoneExtension {V} {D} {E} L Q = (P : Query V D E) × L.In P × Extends P Q × Monotone P
 
