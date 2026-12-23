@@ -7,5 +7,6 @@ pub mod UnpausedRun
 pub mod PrintedFairness
 pub mod StrongFairness
 pub mod FairExtension
+pub mod Pasting
 pub mod Comparable
 pub mod LinearizationPoints

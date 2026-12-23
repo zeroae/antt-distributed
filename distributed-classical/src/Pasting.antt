@@ -1,0 +1,84 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed, with no assumption but its own. The
+-- main library assumes the limited principle of omniscience, which excluded middle gives, and takes
+-- the family with its list. Here "countable" is an injection of the family into the natural numbers.
+from Prim.Axiom use lem
+from Prim.Native.Nat use ℕ
+from distributed.Transition.FairExtension use Countable
+from distributed.Transition.IOA use IOA, compose, is_external, participates
+from distributed.Transition.Pasting use FairnessClasses, Only, compose_classes, share
+from distributed.Transition.PrintedPasting use
+    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace, lpo_gives_compatible,
+    lpo_gives_proposition7
+from distributed.Transition.Temporal use Seq
+from distributed_classical.Omniscience use lem_gives_lpo
+from std.HLevel use Σ_prop_path
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- An injection of a family into the natural numbers gives a list of the family, in which the place
+-- of each member is its number. That a number belongs to some member is a proposition, since only one
+-- member can have it, so the axiom decides it. The definition is open, so that the places compute to
+-- the numbers given.
+abbrev pub lem_gives_countable {ι} :
+    {I : Type ι} (place : I → ℕ) → ((i j : I) → place i ≡ place j → i ≡ j) → Countable I
+lem_gives_countable {I = I} place apart = (λ n. member (lem (At n) (at_prop n)),
+    λ i. (place i, listed i (lem (At (place i)) (at_prop (place i)))))
+  where
+    At : ℕ → Type ι
+    At n = (i : I) × (place i ≡ n)
+
+    ℕ_set : IsSet ℕ
+    ℕ_set = hlevel
+
+    at_prop : (n : ℕ) → IsProp (At n)
+    at_prop n (i, p) (j, q) =
+        Σ_prop_path {B = λ i. place i ≡ n} (λ i. ℕ_set (place i) n) (apart i j (p ∙ sym q))
+
+    member : {n : ℕ} → Dec (At n) → Option I
+    member (yes h) = some h.0
+    member (no h) = none
+
+    listed : (i : I) (d : Dec (At (place i))) → member d ≡ some i
+    listed i (yes h) = ap some (apart h.0 i h.1)
+    listed i (no h) = absurd (h (i, refl))
+
+mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (place : I → ℕ)
+    (apart : (i j : I) → place i ≡ place j → i ≡ j) (A : I → IOA {ℓ, κ} Act)
+    (C : LynchTuttleCompatible place A) where
+  -- The paper's composition of the family (p. 228): `compose` of the main library, with the list from
+  -- the injection and with the paper's conditions.
+  abbrev pub composition : IOA {ι ⊔ ℓ, κ} Act
+  composition =
+      compose (lem_gives_countable place apart) A
+        (lpo_gives_compatible (lem_gives_countable place apart) A lem_gives_lpo C)
+
+  -- Its fairness classes are those of all its components.
+  abbrev pub composition_classes {τ} :
+      ((i : I) → FairnessClasses {ℓ, κ, τ} (A i)) → FairnessClasses {ι ⊔ ℓ, κ, ι ⊔ τ} composition
+  composition_classes =
+      compose_classes (lem_gives_countable place apart) A
+        (lpo_gives_compatible (lem_gives_countable place apart) A lem_gives_lpo C)
+
+  -- The four equations: `Behs(A) = ∏ᵢ Behs(Aᵢ)`, `Scheds(A) = ∏ᵢ Scheds(Aᵢ)`,
+  -- `Fairbehs(A) = ∏ᵢ Fairbehs(Aᵢ)` and `Fairscheds(A) = ∏ᵢ Fairscheds(Aᵢ)`.
+  pub proposition7 {τ} :
+      ((β : Seq Act)
+        → Only composition is_external β
+        → UnpausedTrace composition is_external β
+          ↔ ((i : I) → UnpausedTrace (A i) is_external (share (A i) β)))
+      × ((β : Seq Act)
+          → Only composition participates β
+          → UnpausedTrace composition participates β
+            ↔ ((i : I) → UnpausedTrace (A i) participates (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only composition is_external β
+          → UnpausedFairTrace composition (composition_classes F) is_external β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) is_external (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only composition participates β
+          → UnpausedFairTrace composition (composition_classes F) participates β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) participates (share (A i) β)))
+  proposition7 = lpo_gives_proposition7 (lem_gives_countable place apart) A lem_gives_lpo C

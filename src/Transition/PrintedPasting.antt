@@ -1,0 +1,191 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Proposition 7 of Lynch & Tuttle (1989, p. 233) as the paper prints it: over runs that never pause
+-- before their end, with the paper's own definition of fair (p. 230), and with its own third
+-- condition on a compatible family (p. 227). `Transition.Pasting` has the same four equations over
+-- runs that may pause, with no assumption. Here they are proved from the limited principle of
+-- omniscience (`LPO`), which each theorem takes as an assumption. The paper does not have it.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from distributed.Transition.FairExtension use Countable
+from distributed.Transition.IOA use
+    ActRole, Compatible, IOA, absent, compose, internal, is_external, none_absent, output,
+    participates, to_lts
+from distributed.Transition.Pasting use
+    FairTrace, FairnessClasses, Only, SeesExternal, all_seen, compose_classes, external_seen,
+    fair_traces_paste, seen, share, traces_paste
+from distributed.Transition.PrintedFairness use again_or_never, lpo_gives_lynch_tuttle_fair
+from distributed.Transition.Temporal use
+    ByClass, LynchTuttleFair, Run, RunTrace, Same, Seq, lynch_tuttle_implies_weak_fair, observe_seq,
+    same_observe, same_sym, same_trans
+from distributed.Transition.Unpaused use LPO, Unpaused, lpo_gives_unpaused_run
+from native.Decide use ℕ_discrete
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Traces of unpaused runs ----
+
+mod _ {ℓ κ} {Act : Type κ} (X : IOA {ℓ, κ} Act) where
+  -- What `vis` shows of some unpaused run. With `is_external` this is the paper's `behs(X)`, and with
+  -- `participates` its `scheds(X)` (p. 223).
+  abbrev pub UnpausedTrace : (ActRole → Bool) → Seq Act → Type (ℓ ⊔ κ)
+  UnpausedTrace vis β =
+      (r : Run (to_lts X)) × Unpaused r.0.act × Same (observe_seq (seen vis X) r.0.act) β
+
+  -- What `vis` shows of some unpaused run that is fair to each class as the paper prints it: the
+  -- paper's `fairbehs(X)` and `fairscheds(X)` (p. 230).
+  abbrev pub UnpausedFairTrace {τ} :
+      FairnessClasses {ℓ, κ, τ} X → (ActRole → Bool) → Seq Act → Type (ℓ ⊔ κ ⊔ τ)
+  UnpausedFairTrace F vis β =
+      (r : Run (to_lts X)) × Unpaused r.0.act
+      × Same (observe_seq (seen vis X) r.0.act) β
+      × ((c : F.Class) → LynchTuttleFair r.0 (ByClass {M = to_lts X} (F.In c)))
+
+  mod _ (lpo : LPO) (vis : ActRole → Bool) {β : Seq Act} where
+    -- Unpaused runs show the same sequences as all runs.
+    lpo_gives_unpaused_trace_iff : UnpausedTrace vis β ↔ RunTrace (to_lts X) (seen vis X) β
+    lpo_gives_unpaused_trace_iff = (λ t. (t.0, t.2),
+        λ t.
+          let u = lpo_gives_unpaused_run {ℓ, κ, κ, 0} lpo t.0.0 in
+          ((u.0, subst X.Init (sym u.2) t.0.1), u.1,
+            same_trans (same_observe (seen vis X) (same_sym u.3)) t.1))
+
+    -- The same for fair runs.
+    lpo_gives_unpaused_fair_trace_iff {τ} :
+        (F : FairnessClasses {ℓ, κ, τ} X) → UnpausedFairTrace F vis β ↔ FairTrace X F vis β
+    lpo_gives_unpaused_fair_trace_iff F =
+        (λ t. (t.0, t.2,
+            λ c. lynch_tuttle_implies_weak_fair t.0.0 (ByClass {M = to_lts X} (F.In c)) (t.3 c)),
+          λ t.
+            let u = lpo_gives_unpaused_run {ℓ, κ, ℓ ⊔ κ, 0} lpo t.0.0 in
+            ((u.0, subst X.Init (sym u.2) t.0.1), u.1,
+              same_trans (same_observe (seen vis X) (same_sym u.3)) t.1,
+              λ c.
+                let K = ByClass {M = to_lts X} (F.In c) in
+                lpo_gives_lynch_tuttle_fair lpo u.0 K ((u.4 K).0 (t.2 c))))
+
+-- ---- Compatible, in the paper's words ----
+
+-- The paper's three conditions on a countable family (p. 227), which it calls strongly compatible.
+-- `place` numbers the components, a different number for each. The third condition is that no action
+-- is in infinitely many components: it is not so that, however far out you look, a component from
+-- there on has the action. `Compatible` asks for a number from which on none has it.
+pub record LynchTuttleCompatible {ι ℓ κ} {I : Type ι} {Act : Type κ} (place : I → ℕ)
+    (A : I → IOA {ℓ, κ} Act) : Type (ι ⊔ κ) where
+  pub outputs_apart : (i j : I) (a : Act) → i ≢ j → (A i).role a ≡ output → (A j).role a ≢ output
+  pub internal_private :
+      (i j : I) (a : Act) → i ≢ j → (A i).role a ≡ internal → (A j).role a ≡ absent
+  pub not_in_infinitely_many :
+      (a : Act) → ((n : ℕ) → (i : I) × (n ≤ place i) × (participates ((A i).role a) ≡ true)) → ⊥
+
+-- A mark when `P` holds and `b` is true.
+mark_both : {P : Type 0} → Dec P → Bool → Option (Unit {0})
+mark_both (yes p) true = some tt
+mark_both (yes p) false = none
+mark_both (no h) b = none
+
+both_marked :
+    {P : Type 0} (d : Dec P) (b : Bool) (u : Unit {0}) → mark_both d b ≡ some u → P × (b ≡ true)
+unfolding mark_both
+both_marked (yes p) true u e = (p, refl)
+both_marked (yes p) false u e = absurd (cc e)
+both_marked (no h) b u e = absurd (cc e)
+
+both_unmarked : {P : Type 0} (d : Dec P) (b : Bool) → mark_both d b ≡ none → P → b ≡ false
+unfolding mark_both
+both_unmarked (yes p) true e q = absurd (cc e)
+both_unmarked (yes p) false e q = refl
+both_unmarked (no h) b e q = absurd (h q)
+
+mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) where
+  -- Place `n` of the list has a mark when it is the place of a component that has the action.
+  abbrev has_mark : Act → ℕ → Option I → Option (Unit {0})
+  has_mark a n none = none
+  has_mark a n (some i) = mark_both (ℕ_discrete (N.1 i).0 n) (participates ((A i).role a))
+
+  has_marked : (a : Act) (n : ℕ) (o : Option I) (u : Unit {0})
+      → has_mark a n o ≡ some u
+      → (i : I) × ((N.1 i).0 ≡ n) × (participates ((A i).role a) ≡ true)
+  has_marked a n none u e = absurd (cc e)
+  has_marked a n (some i) u e =
+      let (here, has) = both_marked (ℕ_discrete (N.1 i).0 n) (participates ((A i).role a)) u e in
+      (i, here, has)
+
+  -- The paper's third condition gives, for each action, a number from which on no component has it.
+  -- It is proved from the limited principle of omniscience (`LPO`): the places of the components that
+  -- have the action come again and again, or there is none from some place on.
+  pub lpo_gives_compatible : LPO → LynchTuttleCompatible (λ i. (N.1 i).0) A → Compatible N A
+  lpo_gives_compatible lpo C = record {
+    outputs_apart = C.outputs_apart;
+    internal_private = C.internal_private;
+    finitely_many = λ a. elim (again_or_never lpo λ n. has_mark a n (N.0 n)) [
+      | inl often ↦ absurd (
+          C.not_in_infinitely_many a λ n.
+            let m = often n in
+            let i = has_marked a m.0 (N.0 m.0) m.2.0 m.2.1 in (i.0, omega (m.1, i.1), i.2))
+      | inr never ↦ (never.0,
+          λ i le. none_absent _ (
+            both_unmarked (ℕ_discrete (N.1 i).0 (N.1 i).0) (participates ((A i).role a))
+              (ap (has_mark a (N.1 i).0) (sym (N.1 i).1) ∙ never.1 (N.1 i).0 le) refl))
+    ];
+  }
+
+  -- ---- Proposition 7 as printed ----
+
+  -- The four equations of Proposition 7 (p. 233): `Behs(A) = ∏ᵢ Behs(Aᵢ)`,
+  -- `Scheds(A) = ∏ᵢ Scheds(Aᵢ)`, `Fairbehs(A) = ∏ᵢ Fairbehs(Aᵢ)` and
+  -- `Fairscheds(A) = ∏ᵢ Fairscheds(Aᵢ)`. The limited principle of omniscience (`LPO`) is an
+  -- assumption that the paper does not have.
+  pub lpo_gives_proposition7 {τ} : (lpo : LPO) (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+      → let S = compose N A (lpo_gives_compatible lpo C) in
+        ((β : Seq Act)
+          → Only S is_external β
+          → UnpausedTrace S is_external β
+            ↔ ((i : I) → UnpausedTrace (A i) is_external (share (A i) β)))
+        × ((β : Seq Act)
+            → Only S participates β
+            → UnpausedTrace S participates β
+              ↔ ((i : I) → UnpausedTrace (A i) participates (share (A i) β)))
+        × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+            → Only S is_external β
+            → UnpausedFairTrace S (compose_classes N A (lpo_gives_compatible lpo C) F) is_external β
+              ↔ ((i : I) → UnpausedFairTrace (A i) (F i) is_external (share (A i) β)))
+        × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+            → Only S participates β
+            → UnpausedFairTrace S
+                (compose_classes N A (lpo_gives_compatible lpo C) F)
+                participates β
+              ↔ ((i : I) → UnpausedFairTrace (A i) (F i) participates (share (A i) β)))
+  lpo_gives_proposition7 lpo C = (plain is_external external_seen, plain participates all_seen,
+      fair is_external external_seen, fair participates all_seen)
+    where
+      plain : (vis : ActRole → Bool)
+          → SeesExternal vis
+          → (β : Seq Act) → Only (compose N A (lpo_gives_compatible lpo C)) vis β
+          → UnpausedTrace (compose N A (lpo_gives_compatible lpo C)) vis β
+            ↔ ((i : I) → UnpausedTrace (A i) vis (share (A i) β))
+      plain vis V β ours =
+          let C' = lpo_gives_compatible lpo C in
+          let P = traces_paste N A C' vis V β ours in
+          let whole = lpo_gives_unpaused_trace_iff (compose N A C') lpo vis {β = β} in
+          (λ t i. (lpo_gives_unpaused_trace_iff (A i) lpo vis).1 (P.0 (whole.0 t) i),
+            λ t. whole.1 (P.1 λ i. (lpo_gives_unpaused_trace_iff (A i) lpo vis).0 (t i)))
+
+      fair : (vis : ActRole → Bool)
+          → SeesExternal vis
+          → (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only (compose N A (lpo_gives_compatible lpo C)) vis β
+          → UnpausedFairTrace
+              (compose N A (lpo_gives_compatible lpo C))
+              (compose_classes N A (lpo_gives_compatible lpo C) F)
+              vis β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) vis (share (A i) β))
+      fair vis V F β ours =
+          let C' = lpo_gives_compatible lpo C in
+          let P = fair_traces_paste N A C' vis V β ours F in
+          let whole =
+            lpo_gives_unpaused_fair_trace_iff (compose N A C') lpo vis {β = β}
+              (compose_classes N A C' F) in
+          (λ t i. (lpo_gives_unpaused_fair_trace_iff (A i) lpo vis (F i)).1 (P.0 (whole.0 t) i),
+            λ t. whole.1 (P.1 λ i. (lpo_gives_unpaused_fair_trace_iff (A i) lpo vis (F i)).0 (t i)))

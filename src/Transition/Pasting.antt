@@ -1,0 +1,1490 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The pasting theorem for input/output automata: a sequence of external actions is a trace of a
+-- composition exactly when its share for each component is a trace of that component. It holds for
+-- finite and infinite sequences, for fair traces, and for schedules, which have the internal actions
+-- too. From a run of each component there is a run of the composition whose projections are those
+-- runs, up to pauses.
+-- Follows Lynch & Tuttle (1989), "An Introduction to Input/Output Automata", CWI Quarterly 2(3),
+-- Propositions 1 to 7 (pp. 228-233).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from distributed.Transition.FairExtension use Countable
+from distributed.Transition.IOA use
+    ActRole, CompStep, Compatible, IOA, absent, accept, compose, input, internal, is_external,
+    is_local, local_spreads, none_absent, not_internal, of_component, output, participates,
+    participates_spreads, restrict_act, role_all, role_internal, same_place, some_component, to_lts
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Simulation use ObsTrace, observe
+from distributed.Transition.Temporal use
+    ByClass, Enabled, Fragment, Run, RunTrace, Same, Seq, StepOrPause, StrongFair, Takes, WeakFair,
+    add_item, finite_trace_iff, items, observe_item, observe_seq, of_list, of_list_observe,
+    same_observe, same_sym, same_trans
+from native.Decide use dec_lt, ℕ_discrete
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, path_j, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Traces of an automaton ----
+
+-- A test that says which roles are seen: every external action, and no action that the automaton does
+-- not have. The theorems below take any such test. `is_external` hides the internal actions, and
+-- `participates` shows them.
+abbrev pub SeesExternal : (ActRole → Bool) → Type 0
+SeesExternal vis = (vis absent ≡ false) × (vis input ≡ true) × (vis output ≡ true)
+
+pub external_seen : SeesExternal is_external
+external_seen = (refl, refl, refl)
+
+pub all_seen : SeesExternal participates
+all_seen = (refl, refl, refl)
+
+-- What is seen of an action of `X`: the action itself, or nothing.
+abbrev pub seen {ℓ κ} : {Act : Type κ} → (ActRole → Bool) → IOA {ℓ, κ} Act → Act → Option Act
+seen vis X a = cond (vis (X.role a)) (some a) none
+
+mod _ {ℓ κ} {Act : Type κ} (X : IOA {ℓ, κ} Act) where
+  -- `β` is an external trace of `X`: the inputs and outputs of some run, in order, without its
+  -- internal actions. It is finite or infinite. Lynch and Tuttle call it a behavior (1989, p. 223).
+  -- In this library a `Behavior` is a sequence of states.
+  abbrev pub ExternalTrace : Seq Act → Type (ℓ ⊔ κ)
+  ExternalTrace β = RunTrace (to_lts X) (seen is_external X) β
+
+  -- `β` is a schedule of `X`: all the actions of some run, in order (p. 223).
+  abbrev pub Schedule : Seq Act → Type (ℓ ⊔ κ)
+  Schedule β = RunTrace (to_lts X) (seen participates X) β
+
+  -- `β|X`: the actions of `β` that `X` has. An action that `X` does not have becomes a pause. The
+  -- paper of 1989 does not define this for a sequence of actions; the report of 1987 does
+  -- (MIT/LCS/TR-387, pp. 19 and 23).
+  abbrev pub share : Seq Act → Seq Act
+  share β = observe_seq (restrict_act X) β
+
+  -- Every item of `β` is an action of `X` that is seen: an external action with `is_external`, any
+  -- action of `X` with `participates`.
+  abbrev pub Only : (ActRole → Bool) → Seq Act → Type κ
+  Only vis β = (n : ℕ) (a : Act) → β n ≡ some a → vis (X.role a) ≡ true
+
+-- The fairness classes of an automaton, `part(X)` (Lynch & Tuttle 1989, p. 222): sets of outputs and
+-- internal actions, such that each output and each internal action is in exactly one. An input is in
+-- none. The paper asks also that there are countably many classes. No proof here needs that, so the
+-- record does not ask for it.
+pub record FairnessClasses {ℓ κ τ} {Act : Type κ} (X : IOA {ℓ, κ} Act) : Type ((κ ⊔ τ) + 1) where
+  pub Class : Type τ
+  pub In : Class → Act → Type κ
+  pub only_local : (c : Class) (a : Act) → In c a → is_local (X.role a) ≡ true
+  pub covers : (a : Act) → is_local (X.role a) ≡ true → (c : Class) × In c a
+  pub apart : (c d : Class) (a : Act) → In c a → In d a → c ≡ d
+
+mod _ {ℓ κ τ} {Act : Type κ} (X : IOA {ℓ, κ} Act) (F : FairnessClasses {ℓ, κ, τ} X) where
+  -- A run is fair when it is weakly fair to each class. `Transition.Temporal` compares this with
+  -- the paper's words (`LynchTuttleFair`).
+  abbrev pub FairRun : Fragment (to_lts X) → Type (ℓ ⊔ κ ⊔ τ)
+  FairRun r = (c : F.Class) → WeakFair r (ByClass {M = to_lts X} (F.In c))
+
+  -- What `vis` shows of some fair run.
+  abbrev pub FairTrace : (ActRole → Bool) → Seq Act → Type (ℓ ⊔ κ ⊔ τ)
+  FairTrace vis β = (r : Run (to_lts X)) × Same (observe_seq (seen vis X) r.0.act) β × FairRun r.0
+
+  -- An external trace of a fair run, which the paper calls a fair behavior (p. 230).
+  abbrev pub FairExternalTrace : Seq Act → Type (ℓ ⊔ κ ⊔ τ)
+  FairExternalTrace = FairTrace is_external
+
+  -- A schedule of a fair run.
+  abbrev pub FairSchedule : Seq Act → Type (ℓ ⊔ κ ⊔ τ)
+  FairSchedule = FairTrace participates
+
+-- ---- Roles and what is seen ----
+
+true_not_false : {b : Bool} → b ≡ true → b ≡ false → ⊥
+true_not_false p q = false≢true (sym q ∙ p)
+
+true_or_false : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+true_or_false true = inl refl
+true_or_false false = inr refl
+
+mod _ {κ} {Act : Type κ} (b : Bool) (a : Act) where
+  if_seen : b ≡ true → cond b (some a) none ≡ some a
+  if_seen e = ap (λ b. cond b (some a) none) e
+
+  if_hidden : b ≡ false → cond b (some a) none ≡ none
+  if_hidden e = ap (λ b. cond b (some a) none) e
+
+-- Where something is seen, it is the action itself that is there.
+seen_is_there {κ} : {Act : Type κ} (test : Act → Bool) (o : Option Act) (a : Act)
+    → observe_item (λ b. cond (test b) (some b) none) o ≡ some a
+    → o ≡ some a
+seen_is_there test none a e = absurd (cc e)
+seen_is_there {Act = Act} test (some b) a e = go (test b) e
+  where
+    go : (t : Bool) → cond t (some b) none ≡ some a → some b ≡ some a
+    go true e = e
+    go false e = absurd (cc e)
+
+local_has : (r : ActRole) → is_local r ≡ true → participates r ≡ true
+local_has absent e = absurd (false≢true e)
+local_has input e = refl
+local_has output e = refl
+local_has internal e = refl
+
+-- An action of a run is an action of its automaton.
+has_action {ℓ κ} : {Act : Type κ} (X : IOA {ℓ, κ} Act) (r : Fragment (to_lts X)) (n : ℕ) (a : Act)
+    → r.act n ≡ some a
+    → participates (X.role a) ≡ true
+has_action X r n a e = elim (true_or_false (participates (X.role a))) [
+  | inl h ↦ h
+  | inr h ↦ absurd (
+      X.absent_blocked _ _ a (none_absent _ h)
+        (subst (λ o. StepOrPause (to_lts X) (r.state n) o (r.state (suc n))) e (r.next n)))
+]
+
+-- Nothing of a run is hidden from its schedule: what `participates` shows is all its actions.
+pub schedule_shows_all {ℓ κ} : {Act : Type κ} (X : IOA {ℓ, κ} Act) (r : Fragment (to_lts X))
+    → observe_seq (seen participates X) r.act ≡ r.act
+schedule_shows_all {Act = Act} X r = fun_ext λ n. go (r.act n) λ a e. has_action X r n a e
+  where
+    go : (o : Option Act)
+        → ((a : Act) → o ≡ some a → participates (X.role a) ≡ true)
+        → observe_item (seen participates X) o ≡ o
+    go none has = refl
+    go (some a) has = if_seen _ a (has a refl)
+
+mod _ (vis : ActRole → Bool) (V : SeesExternal vis) where
+  has_seen : (r : ActRole) → vis r ≡ true → participates r ≡ true
+  has_seen absent e = absurd (true_not_false e V.0)
+  has_seen input e = refl
+  has_seen output e = refl
+  has_seen internal e = refl
+
+  hidden_internal : (r : ActRole) → participates r ≡ true → vis r ≡ false → r ≡ internal
+  hidden_internal absent p e = absurd (false≢true p)
+  hidden_internal input p e = absurd (true_not_false V.1 e)
+  hidden_internal output p e = absurd (true_not_false V.2 e)
+  hidden_internal internal p e = refl
+
+  internal_or_seen : (r : ActRole) → participates r ≡ true → (r ≡ internal) ⊎ (vis r ≡ true)
+  internal_or_seen absent p = absurd (false≢true p)
+  internal_or_seen input p = inr V.1
+  internal_or_seen output p = inr V.2
+  internal_or_seen internal p = inl refl
+
+-- ---- What a component does ----
+
+-- What a component does in a step of the composition is a step if it has the action, and nothing if
+-- not.
+mod _ {ℓ κ} {Act : Type κ} (X : IOA {ℓ, κ} Act) {s t : X.State} {a : Act} where
+  moves : participates (X.role a) ≡ true → X.Step s a t → CompStep X s a t
+  moves e h = subst (λ b. cond b (X.Step s a t) (s ≡ t)) (sym e) h
+
+  moved : participates (X.role a) ≡ true → CompStep X s a t → X.Step s a t
+  moved e h = subst (λ b. cond b (X.Step s a t) (s ≡ t)) e h
+
+  keeps : participates (X.role a) ≡ false → s ≡ t → CompStep X s a t
+  keeps e h = subst (λ b. cond b (X.Step s a t) (s ≡ t)) (sym e) h
+
+mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act)
+    (C : Compatible N A) where
+  -- Equal and different components can be told apart, by their places in the list.
+  same_or_not : (i j : I) → (i ≡ j) ⊎ (i ≢ j)
+  same_or_not i j = elim (ℕ_discrete (N.1 i).0 (N.1 j).0) [
+    | yes e ↦ inl (same_place N i j e)
+    | no h ↦ inr λ e. h (ap (λ k. (N.1 k).0) e)
+  ]
+
+  -- A component that has an action sees it exactly when the composition does. This is where the
+  -- privacy of internal actions is used.
+  role_seen : (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (i : I) (a : Act) → participates ((A i).role a) ≡ true
+      → vis (role_all N A C a) ≡ vis ((A i).role a)
+  role_seen vis V i a has = elim (internal_or_seen vis V _ has) [
+    | inl e ↦ ap vis ((role_internal N A C a).1 (i, e) ∙ sym e)
+    | inr e ↦
+        elim (internal_or_seen vis V _
+          (of_component N A C participates participates_spreads i a has)) [
+            | inr e' ↦ e' ∙ sym e
+            | inl q ↦ elim (is_internal_or_not ((A i).role a)) [
+              | inl p ↦ ap vis (q ∙ sym p)
+              | inr ne ↦ absurd (not_internal N A C i a has ne q)
+            ]
+          ]
+  ]
+    where
+      is_internal_or_not : (r : ActRole) → (r ≡ internal) ⊎ (r ≢ internal)
+      is_internal_or_not absent = inr λ e. cc e
+      is_internal_or_not input = inr λ e. cc e
+      is_internal_or_not output = inr λ e. cc e
+      is_internal_or_not internal = inl refl
+
+  -- An output or internal action of one component is an input of each other component, or none of its
+  -- actions. This is where it is used that no two components share an output.
+  local_apart : (i j : I) (a : Act)
+      → i ≢ j
+      → is_local ((A i).role a) ≡ true
+      → ((A j).role a ≡ input) ⊎ ((A j).role a ≡ absent)
+  local_apart i j a ne e = go ((A i).role a) ((A j).role a) refl refl e
+    where
+      go : (r s : ActRole)
+          → (A i).role a ≡ r
+          → (A j).role a ≡ s
+          → is_local r ≡ true
+          → ((A j).role a ≡ input) ⊎ ((A j).role a ≡ absent)
+      go r absent hr hs e = inr hs
+      go r input hr hs e = inl hs
+      go absent output hr hs e = absurd (false≢true e)
+      go input output hr hs e = absurd (false≢true e)
+      go output output hr hs e = absurd (C.outputs_apart i j a ne hr hs)
+      go internal output hr hs e = absurd (cc (hs, C.internal_private i j a ne hr))
+      go absent internal hr hs e = absurd (false≢true e)
+      go input internal hr hs e = absurd (false≢true e)
+      go output internal hr hs e = absurd (cc (hr, C.internal_private j i a (λ q. ne (sym q)) hs))
+      go internal internal hr hs e = absurd (cc (hs, C.internal_private i j a ne hr))
+
+  -- An action is in the classes of one component only.
+  pub classes_apart {τ} :
+      (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (c d : (i : I) × (F i).Class) (a : Act)
+      → (F c.0).In c.1 a
+      → (F d.0).In d.1 a
+      → c ≡ d
+  classes_apart F c d a h k = elim (same_or_not c.0 d.0) [
+    | inl e ↦ same c.0 d.0 e c.1 d.1 h k
+    | inr ne ↦ elim (local_apart c.0 d.0 a ne ((F c.0).only_local c.1 a h)) [
+      | inl r ↦ absurd (true_not_false ((F d.0).only_local d.1 a k) (ap is_local r))
+      | inr r ↦ absurd (true_not_false ((F d.0).only_local d.1 a k) (ap is_local r))
+    ]
+  ]
+    where
+      same : (i j : I)
+          → i ≡ j
+          → (x : (F i).Class) (y : (F j).Class) → (F i).In x a
+          → (F j).In y a
+          → let p : (i : I) × (F i).Class = (i, x) in p ≡ (j, y)
+      same i j e =
+          path_j
+            (λ j e.
+              (x : (F i).Class) (y : (F j).Class)
+              → (F i).In x a
+              → (F j).In y a
+              → let p : (i : I) × (F i).Class = (i, x) in p ≡ (j, y))
+            (λ x y h k. ap (λ z. (i, z)) ((F i).apart x y a h k)) e
+
+  -- The fairness classes of a composition are those of all its components,
+  -- `part(A) = ∪ᵢ part(Aᵢ)` (p. 228).
+  abbrev pub compose_classes {τ} :
+      ((i : I) → FairnessClasses {ℓ, κ, τ} (A i))
+      → FairnessClasses {ι ⊔ ℓ, κ, ι ⊔ τ} (compose N A C)
+  compose_classes F = record {
+    Class = (i : I) × (F i).Class;
+    In = λ c a. (F c.0).In c.1 a;
+    only_local =
+        λ c a h. of_component N A C is_local local_spreads c.0 a ((F c.0).only_local c.1 a h);
+    covers = λ a e.
+        let i = some_component N A C is_local local_spreads a e in
+        let c = (F i.0).covers a i.1 in ((i.0, c.0), c.1);
+    apart = classes_apart F;
+  }
+
+  -- ---- From the composition to a component ----
+
+  -- The projection of a run of the composition on component `i`, `α|Aᵢ` (p. 228): its state is the
+  -- component's part of the state, and it pauses where the component does not have the action.
+  abbrev pub project : Fragment (to_lts (compose N A C)) → (i : I) → Fragment (to_lts (A i))
+  project r i = record {
+    state = λ n. r.state n i;
+    act = observe_seq (restrict_act (A i)) r.act;
+    next = λ n. go (r.act n) (r.state n) (r.state (suc n)) (r.next n);
+  }
+    where
+      go : (o : Option Act) (s t : (i : I) → (A i).State)
+          → StepOrPause (to_lts (compose N A C)) s o t
+          → StepOrPause (to_lts (A i)) (s i) (observe_item (restrict_act (A i)) o) (t i)
+      go none s t e = ap (λ f. f i) e
+      go (some a) s t h = step (participates ((A i).role a)) (h.1 i)
+        where
+          step : (b : Bool)
+              → cond b ((A i).Step (s i) a (t i)) (s i ≡ t i)
+              → StepOrPause (to_lts (A i)) (s i) (cond b (some a) none) (t i)
+          step true h = h
+          step false h = h
+
+  -- What is seen of a component's share is the component's share of what is seen.
+  seen_of_share : (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (i : I) (o : Option Act)
+      → observe_item (seen vis (A i)) (observe_item (restrict_act (A i)) o)
+        ≡ observe_item (restrict_act (A i)) (observe_item (seen vis (compose N A C)) o)
+  seen_of_share vis V i none = refl
+  seen_of_share vis V i (some a) = elim (true_or_false (participates ((A i).role a))) [
+    | inl has ↦
+        ap (observe_item (seen vis (A i))) (if_seen _ a has)
+        ∙ ap (λ b. cond b (some a) none) (sym (role_seen vis V i a has))
+        ∙ sym (kept (vis (role_all N A C a)) has)
+    | inr not ↦
+        ap (observe_item (seen vis (A i))) (if_hidden _ a not)
+        ∙ sym (gone (vis (role_all N A C a)) not)
+  ]
+    where
+      kept : (b : Bool)
+          → participates ((A i).role a) ≡ true
+          → observe_item (restrict_act (A i)) (cond b (some a) none) ≡ cond b (some a) none
+      kept true has = if_seen _ a has
+      kept false has = refl
+
+      gone : (b : Bool)
+          → participates ((A i).role a) ≡ false
+          → observe_item (restrict_act (A i)) (cond b (some a) none) ≡ none
+      gone true not = if_hidden _ a not
+      gone false not = refl
+
+  -- What the projection of a run shows is the component's share of what the run shows (after
+  -- Proposition 1, p. 228).
+  pub project_shows : (vis : ActRole → Bool)
+      → SeesExternal vis
+      → {β : Seq Act} (r : Fragment (to_lts (compose N A C)))
+      → Same (observe_seq (seen vis (compose N A C)) r.act) β
+      → (i : I) → Same (observe_seq (seen vis (A i)) (project r i).act) (share (A i) β)
+  project_shows vis V {β} r same i =
+      subst (λ α. Same α (share (A i) β)) (sym (fun_ext λ n. seen_of_share vis V i (r.act n)))
+        (same_observe (restrict_act (A i)) same)
+
+  -- ---- Fairness of a run and of its projections ----
+
+  -- "A component automaton determines by itself when one of its locally-controlled actions may be
+  -- performed" (p. 231). The others accept it: for each it is an input, or none of its actions.
+  others_accept : (i : I) (s : (i : I) → (A i).State) (a : Act) (t : (A i).State)
+      → is_local ((A i).role a) ≡ true
+      → (A i).Step (s i) a t
+      → (u : (i : I) → (A i).State) × (compose N A C).Step s a u
+  others_accept i s a t e h = (λ j. (each j).0,
+      (of_component N A C participates participates_spreads i a (local_has _ e), λ j. (each j).1))
+    where
+      each : (j : I) → (u : (A j).State) × CompStep (A j) (s j) a u
+      each j = elim (same_or_not i j) [
+        | inl q ↦
+            subst (λ j. (u : (A j).State) × CompStep (A j) (s j) a u) q
+              (t, moves (A i) (local_has _ e) h)
+        | inr ne ↦ accept N A C j (s j) a (local_apart i j a ne e)
+      ]
+
+  mod _ {τ} (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i))
+      (r : Fragment (to_lts (compose N A C))) where
+    mod _ (i : I) (c : (F i).Class) where
+      abbrev here : (A i).State → Act → (A i).State → Type (ℓ ⊔ κ)
+      here = ByClass {M = to_lts (A i)} ((F i).In c)
+
+      abbrev whole : ((i : I) → (A i).State) → Act → ((i : I) → (A i).State) → Type (ι ⊔ ℓ ⊔ κ)
+      whole = ByClass {M = to_lts (compose N A C)} ((F i).In c)
+
+      has : (a : Act) → (F i).In c a → participates ((A i).role a) ≡ true
+      has a h = local_has _ ((F i).only_local c a h)
+
+      enabled_there : (n : ℕ) → Enabled here (r.state n i) → Enabled whole (r.state n)
+      enabled_there n (a, t, (h, st)) =
+          let u = others_accept i (r.state n) a t ((F i).only_local c a h) st in (a, u.0, (h, u.1))
+
+      enabled_here : (n : ℕ) → Enabled whole (r.state n) → Enabled here (r.state n i)
+      enabled_here n (a, t, (h, st)) = (a, t i, (h, moved (A i) (has a h) (st.1 i)))
+
+      -- Fairness to a class of a component is the same in the composition as in the component. Only
+      -- the way down uses that no two components share an output.
+      fair_down : WeakFair r whole → WeakFair (project r i) here
+      fair_down fair n =
+          let f = fair n in
+          (f.0, f.1,
+            elim f.2 [
+              | inl t ↦ inl (t.0,
+                  ap (observe_item (restrict_act (A i))) t.1 ∙ if_seen _ t.0 (has t.0 t.2.0),
+                  (t.2.0, moved (A i) (has t.0 t.2.0) (t.2.1.1 i)))
+              | inr dis ↦ inr λ en. dis (enabled_there f.0 en)
+            ])
+
+      fair_up : WeakFair (project r i) here → WeakFair r whole
+      fair_up fair n =
+          let f = fair n in
+          (f.0, f.1,
+            elim f.2 [
+              | inl t ↦
+                  let e = seen_is_there (λ a. participates ((A i).role a)) (r.act f.0) t.0 t.1 in
+                  inl (t.0, e, (t.2.0,
+                    subst
+                      (λ o.
+                        StepOrPause (to_lts (compose N A C)) (r.state f.0) o (r.state (suc f.0)))
+                      e (r.next f.0)))
+              | inr dis ↦ inr λ en. dis (enabled_here f.0 en)
+            ])
+
+    -- A run of the composition is fair exactly when its projection on each component is fair (after
+    -- Propositions 4 and 5, p. 231).
+    pub fair_run_iff :
+        FairRun (compose N A C) (compose_classes F) r
+        ↔ ((i : I) → FairRun (A i) (F i) (project r i))
+    fair_run_iff =
+        (λ fair i c. fair_down i c (fair (i, c)), λ fair c. fair_up c.0 c.1 (fair c.0 c.1))
+
+-- ---- Beginnings of one sequence ----
+
+mod _ {ℓ} {A : Type ℓ} (α : Seq A) where
+  -- A longer beginning extends a shorter one.
+  extends : (m d : ℕ) → (ys : List A) × (items α (m + d) ≡ items α m ++ ys)
+  extends m zero =
+      ([], ap (items α) (let e : m + 0 ≡ m = omega in e) ∙ sym (append-nil (items α m)))
+  extends m (suc d) =
+      let ih = extends m d in
+      let one = go (items α (m + d)) (α (m + d)) in
+      (ih.0 ++ one.0,
+        ap (items α) (let e : m + suc d ≡ suc (m + d) = omega in e)
+          ∙ one.1
+          ∙ ap (λ l. l ++ one.0) ih.1
+          ∙ append_assoc (items α m) ih.0 one.0)
+    where
+      go : (xs : List A) (o : Option A) → (ys : List A) × (add_item xs o ≡ xs ++ ys)
+      go xs none = ([], sym (append-nil xs))
+      go xs (some a) = ([ a ], refl)
+
+  extends_to : (m n : ℕ) → m ≤ n → (ys : List A) × (items α n ≡ items α m ++ ys)
+  extends_to m n le =
+      let e = extends m (n - m) in (e.0, ap (items α) (let q : n ≡ m + (n - m) = omega in q) ∙ e.1)
+
+  length_grows : (m n : ℕ) → m ≤ n → length (items α m) ≤ length (items α n)
+  length_grows m n le =
+      let e = extends_to m n le in omega (ap length e.1, length-append (items α m) e.0)
+
+  -- Two beginnings of the same length are the same.
+  same_length : (m n : ℕ) → length (items α m) ≡ length (items α n) → items α m ≡ items α n
+  same_length m n eq = elim (either m n) [
+    | inl le ↦ sym (upward m n le eq)
+    | inr le ↦ upward n m le (sym eq)
+  ]
+    where
+      either : (m n : ℕ) → (m ≤ n) ⊎ (n ≤ m)
+      either m n = grind
+
+      nothing : (xs ys : List A) → length ys ≡ 0 → xs ++ ys ≡ xs
+      nothing xs [] e = append-nil xs
+      nothing xs (y ∷ ys) e = absurd omega
+
+      upward : (m n : ℕ) → m ≤ n → length (items α m) ≡ length (items α n) → items α n ≡ items α m
+      upward m n le eq =
+          let e = extends_to m n le in
+          e.1 ∙ nothing (items α m) e.0 (omega (eq, ap length e.1, length-append (items α m) e.0))
+
+same_last {ℓ} : {A : Type ℓ} (xs ys : List A) (x y : A) → xs ++ [ x ] ≡ ys ++ [ y ] → x ≡ y
+same_last [] [] x y e = cc e
+same_last [] [ b ] x y e = absurd (cc e)
+same_last [] (b ∷ (c ∷ ys)) x y e = absurd (cc e)
+same_last [ a ] [] x y e = absurd (cc e)
+same_last (a ∷ (c ∷ xs)) [] x y e = absurd (cc e)
+same_last (a ∷ xs) (b ∷ ys) x y e = same_last xs ys x y (cc e)
+
+-- Two sequences that are the same, read up to the same items, have the same next item.
+same_next {ℓ} : {A : Type ℓ} {α β : Seq A}
+    → Same α β
+    → (p m : ℕ) → items α p ≡ items β m
+    → (x y : A) → α p ≡ some x
+    → β m ≡ some y
+    → x ≡ y
+same_next {α} {β} same p m eq x y ex ey =
+    let k = same.0 (suc p) in
+    let left : items β k.0 ≡ items β m ++ [ x ] =
+      k.1 ∙ ap (add_item (items α p)) ex ∙ ap (λ l. l ++ [ x ]) eq in
+    let right : items β (suc m) ≡ items β m ++ [ y ] = ap (add_item (items β m)) ey in
+    let long : length (items β k.0) ≡ length (items β (suc m)) =
+      ap length left
+      ∙ length-append (items β m) [ x ]
+      ∙ sym (length-append (items β m) [ y ])
+      ∙ ap length (sym right) in
+    same_last (items β m) (items β m) x y (sym left ∙ same_length β k.0 (suc m) long ∙ right)
+
+-- ---- Following a sequence ----
+
+-- From place `p` in `α`, one position shows nothing and stays there, or shows what `α` has there and
+-- moves on.
+abbrev Follows {ℓ} : {A : Type ℓ} → Seq A → ℕ → Option A → ℕ → Type ℓ
+Follows α p o q = ((q ≡ p) × (o ≡ none)) ⊎ ((q ≡ suc p) × (o ≡ α p))
+
+mod _ {ℓ} {A : Type ℓ} where
+  follow_items :
+      (α : Seq A) (p q : ℕ) (o : Option A) → Follows α p o q → add_item (items α p) o ≡ items α q
+  follow_items α p q o (inl h) = ap (add_item (items α p)) h.1 ∙ ap (items α) (sym h.0)
+  follow_items α p q o (inr h) = ap (add_item (items α p)) h.1 ∙ ap (items α) (sym h.0)
+
+  follow_observe {μ} : {B : Type μ} (obs : A → Option B) (α : Seq A) (p q : ℕ) (o : Option A)
+      → Follows α p o q
+      → Follows (observe_seq obs α) p (observe_item obs o) q
+  follow_observe obs α p q o (inl h) = inl (h.0, ap (observe_item obs) h.1)
+  follow_observe obs α p q o (inr h) = inr (h.0, ap (observe_item obs) h.1)
+
+  follow_up : (α : Seq A) (p q : ℕ) (o : Option A) → Follows α p o q → p ≤ q
+  follow_up α p q o (inl h) = omega h.0
+  follow_up α p q o (inr h) = omega h.0
+
+-- Numbers that never go down from one position to the next never go down.
+climbs : (f : ℕ → ℕ) → ((n : ℕ) → f n ≤ f (suc n)) → (m n : ℕ) → m ≤ n → f m ≤ f n
+climbs f up m n le = omega (go (n - m), ap f let e : m + (n - m) ≡ n = omega in e)
+  where
+    go : (d : ℕ) → f m ≤ f (m + d)
+    go zero = omega (ap f let e : m + 0 ≡ m = omega in e)
+    go (suc d) = omega (go d, up (m + d), ap f let e : m + suc d ≡ suc (m + d) = omega in e)
+
+below_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below_or_not a b = grind
+
+-- `γ` goes through all of `α` at its own pace: at position `n` it is at place `pos n` of `α`.
+record Paces {ℓ} {A : Type ℓ} (α γ : Seq A) (pos : ℕ → ℕ) : Type ℓ where
+  start : pos 0 ≡ 0
+  follows : (n : ℕ) → Follows α (pos n) (γ n) (pos (suc n))
+  gets_to : (k : ℕ) → (n : ℕ) × (k ≤ pos n)
+
+mod _ {ℓ} {A : Type ℓ} {α γ : Seq A} {pos : ℕ → ℕ} (P : Paces α γ pos) where
+  paced_items : (n : ℕ) → items γ n ≡ items α (pos n)
+  paced_items zero = ap (items α) (sym P.start)
+  paced_items (suc n) =
+      ap (λ l. add_item l (γ n)) (paced_items n)
+      ∙ follow_items α (pos n) (pos (suc n)) (γ n) (P.follows n)
+
+  pace_up : (m n : ℕ) → m ≤ n → pos m ≤ pos n
+  pace_up = climbs pos λ n. follow_up α (pos n) (pos (suc n)) (γ n) (P.follows n)
+
+  pace_order : (m n : ℕ) → pos m < pos n → m < n
+  pace_order m n lt = elim (below_or_not m n) [
+    | inl h ↦ h
+    | inr h ↦ absurd (omega (lt, pace_up n m h))
+  ]
+
+  -- The position at which `γ` leaves place `k` of `α`, and has what `α` has there.
+  leaves : (k : ℕ) → (n : ℕ) × (pos n ≡ k) × (pos (suc n) ≡ suc k) × (γ n ≡ α k)
+  leaves k = let far = P.gets_to (suc k) in back far.0 far.1
+    where
+      back : (n : ℕ) → suc k ≤ pos n → (n : ℕ) × (pos n ≡ k) × (pos (suc n) ≡ suc k) × (γ n ≡ α k)
+      back zero le = absurd (omega (le, P.start))
+      back (suc n) le = elim (below_or_not k (pos n)) [
+        | inl h ↦ back n h
+        | inr h ↦ at n le h (P.follows n)
+      ]
+        where
+          at : (n : ℕ)
+              → suc k ≤ pos (suc n)
+              → pos n ≤ k
+              → Follows α (pos n) (γ n) (pos (suc n))
+              → (n : ℕ) × (pos n ≡ k) × (pos (suc n) ≡ suc k) × (γ n ≡ α k)
+          at n le h (inl f) = absurd (omega (le, h, f.0))
+          at n le h (inr f) =
+              let e : pos n ≡ k = omega (le, h, f.0) in (n, e, f.0 ∙ ap suc e, f.1 ∙ ap α e)
+
+  paced_same : Same γ α
+  paced_same = (λ n. (pos n, sym (paced_items n)),
+      λ k. let n = leaves k in (n.0, paced_items n.0 ∙ ap (items α) n.1))
+
+-- ---- The same run up to pauses ----
+
+-- An action with the state that it leads to.
+abbrev pub with_state {ℓ κ} : {S : Type ℓ} {A : Type κ} → Option A → S → Option (A × S)
+with_state none s = none
+with_state (some a) s = some (a, s)
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- A run is the same as another up to pauses when it has the same first state and then, in the same
+  -- order, the same actions, each leading to the same state. The paper writes a run as this
+  -- sequence, `s₀ π₁ s₁ π₂ s₂ …` (Lynch & Tuttle 1989, p. 223).
+  abbrev pub SameRun : Fragment M → Fragment M → Type (ℓ ⊔ κ)
+  SameRun r q =
+      (r.state 0 ≡ q.state 0)
+      × Same (λ n. with_state (r.act n) (r.state (suc n)))
+          λ n. with_state (q.act n) (q.state (suc n))
+
+  -- `q` goes through the run `r` at its own pace, states included.
+  mod _ (r q : Fragment M) (pos : ℕ → ℕ) (P : Paces r.act q.act pos)
+      (at : (n : ℕ) → q.state n ≡ r.state (pos n)) where
+    paced_run : SameRun q r
+    paced_run = (at 0 ∙ ap r.state P.start, paced_same paced)
+      where
+        go : (n : ℕ)
+            → Follows r.act (pos n) (q.act n) (pos (suc n))
+            → Follows
+                (λ n. with_state (r.act n) (r.state (suc n)))
+                (pos n)
+                (with_state (q.act n) (q.state (suc n)))
+                (pos (suc n))
+        go n (inl h) = inl (h.0, ap (λ o. with_state o (q.state (suc n))) h.1)
+        go n (inr h) = inr (h.0,
+            ap (λ o. with_state o (q.state (suc n))) h.1
+              ∙ ap (with_state (r.act (pos n))) (at (suc n) ∙ ap r.state h.0))
+
+        paced :
+            Paces
+              (λ n. with_state (r.act n) (r.state (suc n)))
+              (λ n. with_state (q.act n) (q.state (suc n)))
+              pos
+        paced = record { start = P.start; follows = λ n. go n (P.follows n); gets_to = P.gets_to }
+
+    mod _ {α} (K : M.State → M.Action → M.State → Type α) where
+      -- From position `n` of `q`, the position at which it leaves a place of `r` further on.
+      later : (n m : ℕ) → pos n ≤ m → n ≤ (leaves P m).0
+      later n m le = let l = leaves P m in omega (pace_order P n (suc l.0) (omega (le, l.2)))
+
+      takes_too : (m : ℕ) → Takes r K m → Takes q K (leaves P m).0
+      takes_too m t =
+          let l = leaves P m in
+          (t.0, l.3 ∙ t.1,
+            subst (λ s. K s t.0 (q.state (suc l.0))) (sym (at l.0 ∙ ap r.state l.1))
+              (subst (K (r.state m) t.0) (sym (at (suc l.0) ∙ ap r.state l.2)) t.2))
+
+      -- A run that goes through a fair one is fair.
+      paced_weak : WeakFair r K → WeakFair q K
+      paced_weak fair n =
+          let f = fair (pos n) in
+          let l = leaves P f.0 in
+          (l.0, later n f.0 f.1,
+            elim f.2 [
+              | inl t ↦ inl (takes_too f.0 t)
+              | inr dis ↦ inr λ en. dis (subst (Enabled K) (at l.0 ∙ ap r.state l.1) en)
+            ])
+
+      paced_strong : StrongFair r K → StrongFair q K
+      paced_strong fair n = elim (fair (pos n)) [
+        | inl t ↦ inl ((leaves P t.0).0, later n t.0 t.1, takes_too t.0 t.2)
+        | inr d ↦
+            let l = leaves P d.0 in
+            inr (l.0, later n d.0 d.1,
+              λ k le en.
+                d.2 (pos k) (omega (l.1, pace_up P l.0 k le)) (subst (Enabled K) (at k) en))
+      ]
+
+-- ---- Turns ----
+
+-- 0, 1 0, 2 1 0, 3 2 1 0, …: every number comes again and again.
+abbrev onward : ℕ → ℕ → ℕ × ℕ
+onward zero t = (suc t, suc t)
+onward (suc j) t = (j, t)
+
+abbrev walk : ℕ → ℕ × ℕ
+walk zero = (0, 0)
+walk (suc n) = onward (walk n).0 (walk n).1
+
+abbrev turn : ℕ → ℕ
+turn n = (walk n).0
+
+abbrev At : ℕ → ℕ → ℕ → Type 0
+At n j t = ((walk n).0 ≡ j) × ((walk n).1 ≡ t)
+
+next_down : (n j t : ℕ) → At n (suc j) t → At (suc n) j t
+next_down n j t h =
+    (ap (λ x. (onward x (walk n).1).0) h.0, ap (λ x. (onward x (walk n).1).1) h.0 ∙ h.1)
+
+next_up : (n t : ℕ) → At n 0 t → At (suc n) (suc t) (suc t)
+next_up n t h = (ap (λ x. (onward x (walk n).1).0) h.0 ∙ ap suc h.1,
+    ap (λ x. (onward x (walk n).1).1) h.0 ∙ ap suc h.1)
+
+down_to : (d n j t : ℕ) → At n (j + d) t → (m : ℕ) × (n ≤ m) × At m j t
+down_to zero n j t h = (n, omega, (omega h.0, h.1))
+down_to (suc d) n j t h =
+    let k = down_to d (suc n) j t (next_down n (j + d) t (omega h.0, h.1)) in (k.0, omega k.1, k.2)
+
+-- After position `n` the walk comes to 0 having started from `k` or more.
+wide : (k n : ℕ) → (m : ℕ) × (n ≤ m) × ((t : ℕ) × (k ≤ t) × At m 0 t)
+wide zero n =
+    let m = down_to (walk n).0 n 0 (walk n).1 (omega, refl) in (m.0, m.1, ((walk n).1, omega, m.2))
+wide (suc k) n =
+    let w = wide k n in
+    let m =
+      down_to (suc w.2.0) (suc w.0) 0 (suc w.2.0)
+        let u = next_up w.0 w.2.0 w.2.2 in (omega u.0, u.1) in
+    (m.0, omega (w.1, m.1), (suc w.2.0, omega w.2.1, m.2))
+
+comes : (j n : ℕ) → (m : ℕ) × (n ≤ m) × (turn m ≡ j)
+comes j n =
+    let w = wide j n in
+    let u = next_up w.0 w.2.0 w.2.2 in
+    let m = down_to (suc w.2.0 - j) (suc w.0) j (suc w.2.0) (omega (u.0, w.2.1), u.1) in
+    (m.0, omega (w.1, m.1), m.2.0)
+
+-- `j < suc n` is `j` equal to `n`, or below it.
+last_or_below : (j n : ℕ) → j < suc n → (n ≡ j) ⊎ (j < n)
+last_or_below j n lt = grind
+
+-- Decides a statement for all numbers below a bound.
+decide_below {ℓ} : (P : ℕ → Type ℓ)
+    → ((j : ℕ) → P j ⊎ (P j → ⊥))
+    → (n : ℕ) → ((j : ℕ) → j < n → P j) ⊎ (((j : ℕ) → j < n → P j) → ⊥)
+decide_below P d zero = inl λ j lt. absurd omega
+decide_below P d (suc n) = go (decide_below P d n) (d n)
+  where
+    go :
+        ((j : ℕ) → j < n → P j) ⊎ (((j : ℕ) → j < n → P j) → ⊥)
+        → P n ⊎ (P n → ⊥)
+        → ((j : ℕ) → j < suc n → P j) ⊎ (((j : ℕ) → j < suc n → P j) → ⊥)
+    go (inr no_all) e = inr λ all. no_all λ j lt. all j omega
+    go (inl all) (inr no_one) = inr λ h. no_one (h n omega)
+    go (inl all) (inl one) =
+        inl λ j lt. elim (last_or_below j n lt) [ inl e ↦ subst P e one | inr h ↦ all j h ]
+
+-- ---- The schedule ----
+
+-- One sequence of actions that goes through a sequence of actions for each component and through
+-- `β`, whose share for each component is what that component shows. The components may be infinitely
+-- many, and all the sequences may be infinite, so there is no induction on them.
+-- The components and `β` take turns. In its turn a component takes its next action if that is
+-- hidden, or pauses with it, and waits if that is seen. In the turn of `β`, all the components that
+-- have its next action take it together, if each of them has come to it. In any other turn there is a
+-- pause. So nothing is searched for.
+
+mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act)
+    (C : Compatible N A) (vis : ActRole → Bool) (V : SeesExternal vis) (acts : I → Seq Act)
+    (β : Seq Act)
+    (has : (i : I) (p : ℕ) (a : Act) → acts i p ≡ some a → participates ((A i).role a) ≡ true)
+    (ours : (n : ℕ) (a : Act) → β n ≡ some a → vis (role_all N A C a) ≡ true)
+    (same : (i : I) → Same (observe_seq (seen vis (A i)) (acts i)) (share (A i) β)) where
+  -- What component `i` shows, and its share of `β`.
+  abbrev mine : I → Seq Act
+  mine i = observe_seq (seen vis (A i)) (acts i)
+
+  abbrev owed : I → Seq Act
+  owed i = share (A i) β
+
+  -- Where the schedule is: a place in `β` and one in each component, up to which the same was seen.
+  record Place : Type (ι ⊔ κ) where
+    head : ℕ
+    pos : I → ℕ
+    agree : (i : I) → items (mine i) (pos i) ≡ items (owed i) head
+
+  record Move (c : Place) : Type (ι ⊔ κ) where
+    act : Option Act
+    head' : ℕ
+    pos' : I → ℕ
+    components :
+        (i : I) → Follows (acts i) (c.pos i) (observe_item (restrict_act (A i)) act) (pos' i)
+    trace : Follows β c.head (observe_item (seen vis (compose N A C)) act) head'
+    active : (a : Act) → act ≡ some a → participates (role_all N A C a) ≡ true
+
+  -- Both sides move together, so the agreement stays.
+  abbrev after : (c : Place) → Move c → Place
+  after c m = record {
+    head = m.head';
+    pos = m.pos';
+    agree = λ i.
+        sym (
+          follow_items (mine i) (c.pos i) (m.pos' i) _
+            (follow_observe (seen vis (A i)) (acts i) (c.pos i) (m.pos' i) _ (m.components i)))
+        ∙ ap (add_item (items (mine i) (c.pos i))) (seen_of_share N A C vis V i m.act)
+        ∙ ap
+            (λ l.
+              add_item l
+                (observe_item (restrict_act (A i)) (observe_item (seen vis (compose N A C)) m.act)))
+            (c.agree i)
+        ∙ follow_items (owed i) c.head m.head' _
+            (follow_observe (restrict_act (A i)) β c.head m.head' _ m.trace);
+  }
+
+  idle : (c : Place) → Move c
+  idle c = record {
+    act = none;
+    head' = c.head;
+    pos' = c.pos;
+    components = λ i. inl (refl, refl);
+    trace = inl (refl, refl);
+    active = λ a e. absurd (cc e);
+  }
+
+  -- ---- The turn of a component ----
+
+  bump : {P : Type 0} → Dec P → ℕ → ℕ
+  bump (yes e) p = suc p
+  bump (no h) p = p
+
+  -- Component `i` has a hidden action, or a pause, at its place.
+  abbrev Free : I → Option Act → Type 0
+  Free i none = Unit
+  Free i (some a) = vis ((A i).role a) ≡ false
+
+  free_moves : (c : Place) (i : I) (o : Option Act) → acts i (c.pos i) ≡ o → Free i o → Move c
+  unfolding bump
+  free_moves c i none e u = record {
+    act = none;
+    head' = c.head;
+    pos' = λ j. bump (ℕ_discrete (N.1 i).0 ((N.1 j).0)) (c.pos j);
+    components = λ j. go j (ℕ_discrete (N.1 i).0 ((N.1 j).0));
+    trace = inl (refl, refl);
+    active = λ a e. absurd (cc e);
+  }
+    where
+      go : (j : I) (d : Dec ((N.1 i).0 ≡ (N.1 j).0))
+          → Follows (acts j) (c.pos j) none (bump d (c.pos j))
+      go j (yes q) = inr (refl, sym (subst (λ k. acts k (c.pos k) ≡ none) (same_place N i j q) e))
+      go j (no h) = inl (refl, refl)
+  free_moves c i (some a) e u = record {
+    act = some a;
+    head' = c.head;
+    pos' = λ j. bump (ℕ_discrete (N.1 i).0 ((N.1 j).0)) (c.pos j);
+    components = λ j. go j (ℕ_discrete (N.1 i).0 ((N.1 j).0));
+    trace = inl (refl, if_hidden _ a (role_seen N A C vis V i a here ∙ u));
+    active = λ b q.
+        subst (λ b. participates (role_all N A C b) ≡ true) (cc q)
+          (of_component N A C participates participates_spreads i a here);
+  }
+    where
+      here : participates ((A i).role a) ≡ true
+      here = has i (c.pos i) a e
+
+      go : (j : I) (d : Dec ((N.1 i).0 ≡ (N.1 j).0))
+          → Follows (acts j) (c.pos j) (restrict_act (A j) a) (bump d (c.pos j))
+      go j (yes q) = inr (refl,
+          subst (λ k. restrict_act (A k) a ≡ acts k (c.pos k)) (same_place N i j q)
+            (if_seen _ a here ∙ sym e))
+      go j (no h) = inl (refl,
+          if_hidden _ a (
+            ap participates (
+              C.internal_private i j a (λ q. h (ap (λ k. (N.1 k).0) q))
+                (hidden_internal vis V _ here u))))
+
+  -- Is what the component has at its place free, or does it wait for `β`?
+  look :
+      (i : I) (o : Option Act) → Free i o ⊎ ((a : Act) × (o ≡ some a) × (vis ((A i).role a) ≡ true))
+  look i none = inl tt
+  look i (some a) = elim (true_or_false (vis ((A i).role a))) [
+    | inl e ↦ inr (a, refl, e)
+    | inr e ↦ inl e
+  ]
+
+  abbrev Waits : I → Option Act → Type κ
+  Waits i o = (a : Act) × (o ≡ some a) × (vis ((A i).role a) ≡ true)
+
+  component_choice :
+      (c : Place) (i : I) → Free i (acts i (c.pos i)) ⊎ Waits i (acts i (c.pos i)) → Move c
+  component_choice c i (inl f) = free_moves c i (acts i (c.pos i)) refl f
+  component_choice c i (inr w) = idle c
+
+  component_turn : (c : Place) (i : I) → Move c
+  component_turn c i = component_choice c i (look i (acts i (c.pos i)))
+
+  -- ---- The turn of `β` ----
+
+  abbrev Ready : Place → Act → I → Type κ
+  Ready c a i = participates ((A i).role a) ≡ true → acts i (c.pos i) ≡ some a
+
+  abbrev ReadyAt : Place → Act → Option I → Type κ
+  ReadyAt c a none = Unit
+  ReadyAt c a (some i) = Ready c a i
+
+  -- A component that has `a`, and waits, waits for `a`.
+  waits_for : (c : Place) (a : Act)
+      → β c.head ≡ some a
+      → (i : I) → participates ((A i).role a) ≡ true
+      → (b : Act) → acts i (c.pos i) ≡ some b
+      → vis ((A i).role b) ≡ true
+      → acts i (c.pos i) ≡ some a
+  waits_for c a eβ i p b eb sb =
+      eb
+      ∙ ap some (
+          same_next (same i) (c.pos i) c.head (c.agree i) b a
+            (ap (observe_item (seen vis (A i))) eb ∙ if_seen _ b sb)
+            (ap (observe_item (restrict_act (A i))) eβ ∙ if_seen _ a p))
+
+  is_ready : (c : Place) (a : Act)
+      → β c.head ≡ some a
+      → (o : Option I) → ReadyAt c a o ⊎ (ReadyAt c a o → ⊥)
+  is_ready c a eβ none = inl tt
+  is_ready c a eβ (some i) = elim (true_or_false (participates ((A i).role a))) [
+    | inr q ↦ inl λ p. absurd (true_not_false p q)
+    | inl p ↦ elim (look i (acts i (c.pos i))) [
+      | inr w ↦ inl λ p. waits_for c a eβ i p w.0 w.1 w.2
+      | inl f ↦ inr λ r.
+          true_not_false (sym (role_seen N A C vis V i a p) ∙ ours c.head a eβ)
+            (subst (Free i) (r p) f)
+    ]
+  ]
+
+  all_ready : (c : Place) (a : Act)
+      → ((j : ℕ) → j < (C.finitely_many a).0 → ReadyAt c a (N.0 j))
+      → (i : I) → Ready c a i
+  all_ready c a all i p = elim (dec_lt (N.1 i).0 (C.finitely_many a).0) [
+    | yes lt ↦ subst (ReadyAt c a) (N.1 i).1 (all (N.1 i).0 lt) p
+    | no h ↦ absurd (true_not_false p (ap participates ((C.finitely_many a).1 i (omega h))))
+  ]
+
+  together : (c : Place) (a : Act) → β c.head ≡ some a → ((i : I) → Ready c a i) → Move c
+  together c a eβ ready = record {
+    act = some a;
+    head' = suc c.head;
+    pos' = λ i. cond (participates ((A i).role a)) (suc (c.pos i)) (c.pos i);
+    components = λ i. go i (participates ((A i).role a)) refl;
+    trace = inr (refl, if_seen _ a (ours c.head a eβ) ∙ sym eβ);
+    active = λ b q.
+        subst (λ b. participates (role_all N A C b) ≡ true) (cc q)
+          (has_seen vis V _ (ours c.head a eβ));
+  }
+    where
+      go : (i : I) (b : Bool)
+          → participates ((A i).role a) ≡ b
+          → Follows (acts i) (c.pos i) (cond b (some a) none) (cond b (suc (c.pos i)) (c.pos i))
+      go i true e = inr (refl, sym (ready i e))
+      go i false e = inl (refl, refl)
+
+  over : (c : Place) → β c.head ≡ none → Move c
+  over c e = record {
+    act = none;
+    head' = suc c.head;
+    pos' = c.pos;
+    components = λ i. inl (refl, refl);
+    trace = inr (refl, sym e);
+    active = λ a e. absurd (cc e);
+  }
+
+  abbrev AllAt : Place → Act → Type κ
+  AllAt c a = (j : ℕ) → j < (C.finitely_many a).0 → ReadyAt c a (N.0 j)
+
+  trace_choice : (c : Place) (a : Act) → β c.head ≡ some a → AllAt c a ⊎ (AllAt c a → ⊥) → Move c
+  trace_choice c a e (inl all) = together c a e (all_ready c a all)
+  trace_choice c a e (inr h) = idle c
+
+  trace_turn : (c : Place) (o : Option Act) → β c.head ≡ o → Move c
+  trace_turn c none e = over c e
+  trace_turn c (some a) e =
+      trace_choice c a e (
+        decide_below (λ j. ReadyAt c a (N.0 j)) (λ j. is_ready c a e (N.0 j)) (C.finitely_many a).0)
+
+  -- ---- All turns ----
+
+  maybe_component : (c : Place) → Option I → Move c
+  maybe_component c none = idle c
+  maybe_component c (some i) = component_turn c i
+
+  move : (c : Place) → ℕ → Move c
+  move c zero = trace_turn c (β c.head) refl
+  move c (suc j) = maybe_component c (N.0 j)
+
+  place : ℕ → Place
+  place zero = record { head = 0; pos = λ i. 0; agree = λ i. refl }
+  place (suc n) = after (place n) (move (place n) (turn n))
+
+  abbrev head_at : ℕ → ℕ
+  head_at n = (place n).head
+
+  abbrev pos_at : I → ℕ → ℕ
+  pos_at i n = (place n).pos i
+
+  act_at : ℕ → Option Act
+  act_at n = (move (place n) (turn n)).act
+
+  components_at : (i : I) (n : ℕ)
+      → Follows
+          (acts i)
+          (pos_at i n)
+          (observe_item (restrict_act (A i)) (act_at n))
+          (pos_at i (suc n))
+  unfolding place act_at
+  components_at i n = (move (place n) (turn n)).components i
+
+  trace_at : (n : ℕ)
+      → Follows β (head_at n) (observe_item (seen vis (compose N A C)) (act_at n)) (head_at (suc n))
+  unfolding place act_at
+  trace_at n = (move (place n) (turn n)).trace
+
+  -- ---- Every place is reached ----
+
+  free_pos : (c : Place) (i : I) (o : Option Act) (e : acts i (c.pos i) ≡ o) (u : Free i o)
+      → (free_moves c i o e u).pos' i ≡ suc (c.pos i)
+  unfolding free_moves bump
+  free_pos c i none e u = go (ℕ_discrete (N.1 i).0 (N.1 i).0)
+    where
+      go : (d : Dec ((N.1 i).0 ≡ (N.1 i).0)) → bump d (c.pos i) ≡ suc (c.pos i)
+      go (yes q) = refl
+      go (no h) = absurd (h refl)
+  free_pos c i (some a) e u = go (ℕ_discrete (N.1 i).0 (N.1 i).0)
+    where
+      go : (d : Dec ((N.1 i).0 ≡ (N.1 i).0)) → bump d (c.pos i) ≡ suc (c.pos i)
+      go (yes q) = refl
+      go (no h) = absurd (h refl)
+
+  component_pos :
+      (c : Place) (i : I) → Free i (acts i (c.pos i)) → (component_turn c i).pos' i ≡ suc (c.pos i)
+  unfolding component_turn component_choice
+  component_pos c i f = go (look i (acts i (c.pos i)))
+    where
+      go : (w : Free i (acts i (c.pos i)) ⊎ Waits i (acts i (c.pos i)))
+          → (component_choice c i w).pos' i ≡ suc (c.pos i)
+      go (inl f) = free_pos c i (acts i (c.pos i)) refl f
+      go (inr w) = absurd (true_not_false w.2 (subst (Free i) w.1 f))
+
+  -- In its turn, a component that does not wait for `β` moves on.
+  move_component : (c : Place) (i : I) (j : ℕ)
+      → j ≡ suc (N.1 i).0
+      → Free i (acts i (c.pos i))
+      → (move c j).pos' i ≡ suc (c.pos i)
+  unfolding move maybe_component
+  move_component c i zero t f = absurd omega
+  move_component c i (suc j) t f =
+      ap (λ o. (maybe_component c o).pos' i) (ap N.0 (omega t) ∙ (N.1 i).1) ∙ component_pos c i f
+
+  component_moves : (n : ℕ) (i : I)
+      → turn n ≡ suc (N.1 i).0
+      → Free i (acts i (pos_at i n))
+      → pos_at i (suc n) ≡ suc (pos_at i n)
+  unfolding place
+  component_moves n i t f = move_component (place n) i (turn n) t f
+
+  -- In its turn, `β` moves on, if the components that have its next action are all there.
+  trace_head : (c : Place) (o : Option Act) (e : β c.head ≡ o)
+      → ((a : Act) → o ≡ some a → AllAt c a)
+      → (trace_turn c o e).head' ≡ suc c.head
+  unfolding trace_turn trace_choice together over
+  trace_head c none e r = refl
+  trace_head c (some a) e r =
+      go (
+        decide_below (λ j. ReadyAt c a (N.0 j)) (λ j. is_ready c a e (N.0 j)) (C.finitely_many a).0)
+    where
+      go : (w : AllAt c a ⊎ (AllAt c a → ⊥)) → (trace_choice c a e w).head' ≡ suc c.head
+      go (inl all) = refl
+      go (inr h) = absurd (h (r a refl))
+
+  move_trace : (c : Place) (j : ℕ)
+      → j ≡ 0
+      → ((a : Act) → β c.head ≡ some a → AllAt c a)
+      → (move c j).head' ≡ suc c.head
+  unfolding move
+  move_trace c zero t r = trace_head c (β c.head) refl r
+  move_trace c (suc j) t r = absurd omega
+
+  trace_moves : (n : ℕ)
+      → turn n ≡ 0
+      → ((a : Act) → β (head_at n) ≡ some a → AllAt (place n) a)
+      → head_at (suc n) ≡ suc (head_at n)
+  unfolding place
+  trace_moves n t r = move_trace (place n) (turn n) t r
+
+  -- Places only go up.
+  head_up : (m n : ℕ) → m ≤ n → head_at m ≤ head_at n
+  head_up = climbs head_at λ n. follow_up β (head_at n) (head_at (suc n)) _ (trace_at n)
+
+  pos_up : (i : I) (m n : ℕ) → m ≤ n → pos_at i m ≤ pos_at i n
+  pos_up i =
+      climbs (pos_at i)
+        λ n. follow_up (acts i) (pos_at i n) (pos_at i (suc n)) _ (components_at i n)
+
+  -- A component that waits with `a` waits until `β` moves on.
+  waits_one : (i : I) (a : Act)
+      → vis ((A i).role a) ≡ true
+      → (n : ℕ) → acts i (pos_at i n) ≡ some a
+      → (acts i (pos_at i (suc n)) ≡ some a) ⊎ (head_at (suc n) ≡ suc (head_at n))
+  waits_one i a s n e = elim (components_at i n) [
+    | inl h ↦ inl (ap (acts i) h.0 ∙ e)
+    | inr h ↦ elim (trace_at n) [
+      | inr k ↦ inr k.0
+      | inl k ↦ absurd (cc (
+            sym k.1
+            ∙ ap (observe_item (seen vis (compose N A C)))
+                (seen_is_there (λ b. participates ((A i).role b)) (act_at n) a (h.1 ∙ e))
+            ∙ if_seen _ a (role_seen N A C vis V i a (has i (pos_at i n) a e) ∙ s)))
+    ]
+  ]
+
+  waits_long : (i : I) (a : Act)
+      → vis ((A i).role a) ≡ true
+      → (m n : ℕ) → m ≤ n
+      → head_at n ≤ head_at m
+      → acts i (pos_at i m) ≡ some a
+      → acts i (pos_at i n) ≡ some a
+  waits_long i a s m n le still e =
+      subst (λ k. acts i (pos_at i k) ≡ some a) {x = m + (n - m)} {y = n} omega
+        (go (n - m) (omega (still, ap head_at let q : m + (n - m) ≡ n = omega in q)))
+    where
+      go : (d : ℕ) → head_at (m + d) ≤ head_at m → acts i (pos_at i (m + d)) ≡ some a
+      go zero h = subst (λ k. acts i (pos_at i k) ≡ some a) {x = m} {y = m + 0} omega e
+      go (suc d) h =
+          let below = head_up m (m + d) omega in
+          let one = head_up (m + d) (suc (m + d)) omega in
+          let there = ap head_at let q : m + suc d ≡ suc (m + d) = omega in q in
+          elim (waits_one i a s (m + d) (go d (omega (h, one, there)))) [
+            | inl q ↦
+                subst (λ k. acts i (pos_at i k) ≡ some a) {x = suc (m + d)} {y = m + suc d} omega q
+            | inr q ↦ absurd (omega (h, below, there, q))
+          ]
+
+  -- The place in component `i` that has shown as much as the share of the first `k + 1` places of `β`.
+  target : (i : I) (k : ℕ) → (q : ℕ) × (items (mine i) q ≡ items (owed i) (suc k))
+  target i k = (same i).1 (suc k)
+
+  -- As long as `β` stays at `a`, a component that has `a` is before its target.
+  before_target : (i : I) (k : ℕ) (a : Act)
+      → β k ≡ some a
+      → participates ((A i).role a) ≡ true
+      → (n : ℕ) → head_at n ≡ k
+      → pos_at i n < (target i k).0
+  before_target i k a eβ p n h = elim (below_or_not (pos_at i n) (target i k).0) [
+    | inl lt ↦ lt
+    | inr le ↦
+        let grown = length_grows (mine i) (target i k).0 (pos_at i n) le in
+        let one : length (items (owed i) (suc k)) ≡ suc (length (items (owed i) k)) =
+          ap (λ o. length (add_item (items (owed i) k) o))
+            (ap (observe_item (restrict_act (A i))) eβ ∙ if_seen _ a p)
+          ∙ length-append (items (owed i) k) [ a ]
+          ∙ omega in
+        let agreed : items (mine i) (pos_at i n) ≡ items (owed i) k =
+          (place n).agree i ∙ ap (items (owed i)) h in
+        absurd (omega (grown, one, ap length agreed, ap length (target i k).1))
+  ]
+
+  -- A component that has `a` comes to it, if `β` does not move on before that.
+  component_comes : (i : I) (k : ℕ) (a : Act)
+      → β k ≡ some a
+      → participates ((A i).role a) ≡ true
+      → (d n : ℕ) → head_at n ≡ k
+      → (target i k).0 ≤ d + pos_at i n
+      → (m : ℕ) × (n ≤ m) × ((k < head_at m) ⊎ (acts i (pos_at i m) ≡ some a))
+  component_comes i k a eβ p zero n h close = absurd (omega (close, before_target i k a eβ p n h))
+  component_comes i k a eβ p (suc d) n h close =
+      let m = comes (suc (N.1 i).0) n in
+      elim (below_or_not k (head_at m.0)) [
+        | inl past ↦ (m.0, m.1, inl past)
+        | inr low ↦
+            let hm : head_at m.0 ≡ k = omega (low, h, head_up n m.0 m.1) in
+            elim (look i (acts i (pos_at i m.0))) [
+              | inr w ↦ (m.0, m.1, inr (waits_for (place m.0) a (ap β hm ∙ eβ) i p w.0 w.1 w.2))
+              | inl f ↦
+                  let one = component_moves m.0 i m.2 f in
+                  let up = pos_up i n m.0 m.1 in
+                  elim (below_or_not k (head_at (suc m.0))) [
+                    | inl past ↦ (suc m.0, omega m.1, inl past)
+                    | inr low' ↦
+                        let rest =
+                          component_comes i k a eβ p d (suc m.0)
+                            (omega (low', hm, head_up m.0 (suc m.0) omega))
+                            (omega (close, one, up)) in
+                        (rest.0, omega (m.1, rest.1), rest.2)
+                  ]
+            ]
+      ]
+
+  seen_here : (i : I) (n : ℕ) (a : Act)
+      → β n ≡ some a
+      → participates ((A i).role a) ≡ true
+      → vis ((A i).role a) ≡ true
+  seen_here i n a eβ p = sym (role_seen N A C vis V i a p) ∙ ours n a eβ
+
+  ready_long : (k : ℕ) (a : Act)
+      → β k ≡ some a
+      → (m n : ℕ) → m ≤ n
+      → head_at n ≤ head_at m
+      → (o : Option I) → ReadyAt (place m) a o
+      → ReadyAt (place n) a o
+  ready_long k a eβ m n le still none r = tt
+  ready_long k a eβ m n le still (some i) r =
+      λ p. waits_long i a (seen_here i k a eβ p) m n le still (r p)
+
+  -- All components that have `a` come to it.
+  all_come : (k : ℕ) (a : Act)
+      → β k ≡ some a
+      → (J n : ℕ) → head_at n ≡ k
+      → (m : ℕ) × (n ≤ m) × ((k < head_at m) ⊎ ((j : ℕ) → j < J → ReadyAt (place m) a (N.0 j)))
+  all_come k a eβ zero n h = (n, omega, inr λ j lt. absurd omega)
+  all_come k a eβ (suc J) n h =
+      let ih = all_come k a eβ J n h in
+      elim ih.2 [
+        | inl past ↦ (ih.0, ih.1, inl past)
+        | inr these ↦ elim (below_or_not k (head_at ih.0)) [
+          | inl past ↦ (ih.0, ih.1, inl past)
+          | inr low ↦
+              let hm : head_at ih.0 ≡ k = omega (low, h, head_up n ih.0 ih.1) in
+              let last = one (N.0 J) ih.0 hm in
+              elim last.2 [
+                | inl past ↦ (last.0, omega (ih.1, last.1), inl past)
+                | inr this ↦ elim (below_or_not k (head_at last.0)) [
+                  | inl past ↦ (last.0, omega (ih.1, last.1), inl past)
+                  | inr low' ↦ (last.0, omega (ih.1, last.1),
+                      inr λ j lt. elim (last_or_below j J lt) [
+                        | inl e ↦ subst (λ j. ReadyAt (place last.0) a (N.0 j)) e this
+                        | inr lt' ↦
+                            ready_long k a eβ ih.0 last.0 last.1 (omega (low', hm)) (N.0 j)
+                              (these j lt')
+                      ])
+                ]
+              ]
+        ]
+      ]
+    where
+      one : (o : Option I) (n : ℕ)
+          → head_at n ≡ k
+          → (m : ℕ) × (n ≤ m) × ((k < head_at m) ⊎ ReadyAt (place m) a o)
+      one none n h = (n, omega, inr tt)
+      one (some i) n h = elim (true_or_false (participates ((A i).role a))) [
+        | inr not ↦ (n, omega, inr λ p. absurd (true_not_false p not))
+        | inl p ↦
+            let m = component_comes i k a eβ p (target i k).0 n h omega in
+            (m.0, m.1, elim m.2 [ inl past ↦ inl past | inr r ↦ inr λ q. r ])
+      ]
+
+  -- `β` gets to each of its places.
+  head_gets : (k : ℕ) → (n : ℕ) × (k ≤ head_at n)
+  head_gets zero = (0, omega)
+  head_gets (suc k) =
+      let ih = head_gets k in
+      elim (below_or_not k (head_at ih.0)) [
+        | inl past ↦ (ih.0, past)
+        | inr low ↦ next (β k) refl ih.0 (omega (low, ih.1))
+      ]
+    where
+      -- From a position where all are ready, the next turn of `β` moves it on.
+      then_moves : (n : ℕ)
+          → head_at n ≡ k
+          → ((a : Act) → β k ≡ some a → AllAt (place n) a)
+          → (n : ℕ) × (suc k ≤ head_at n)
+      then_moves n h ready =
+          let m = comes 0 n in
+          elim (below_or_not k (head_at m.0)) [
+            | inl past ↦ (m.0, past)
+            | inr low ↦
+                let hm : head_at m.0 ≡ k = omega (low, h, head_up n m.0 m.1) in
+                (suc m.0,
+                  omega (hm,
+                    trace_moves m.0 m.2 λ a e j lt.
+                      let e' : β k ≡ some a = ap β (sym hm) ∙ e in
+                      ready_long k a e' n m.0 m.1 (omega (h, hm)) (N.0 j) (ready a e' j lt)))
+          ]
+
+      next : (o : Option Act) → β k ≡ o → (n : ℕ) → head_at n ≡ k → (n : ℕ) × (suc k ≤ head_at n)
+      next none e n h = then_moves n h λ a q. absurd (cc (e, q))
+      next (some a) e n h =
+          let m = all_come k a e (C.finitely_many a).0 n h in
+          elim (below_or_not k (head_at m.0)) [
+            | inl past ↦ (m.0, past)
+            | inr low ↦ elim m.2 [
+              | inl past ↦ (m.0, past)
+              | inr all ↦
+                  then_moves m.0 (omega (low, h, head_up n m.0 m.1))
+                    λ b q. subst (AllAt (place m.0)) {x = a} {y = b} (cc (e, q)) all
+            ]
+          ]
+
+  -- Each component gets to each of its places: it waits only for places that `β` gets to.
+  pos_gets : (i : I) (k : ℕ) → (n : ℕ) × (k ≤ pos_at i n)
+  pos_gets i zero = (0, omega)
+  pos_gets i (suc k) =
+      let ih = pos_gets i k in
+      elim (below_or_not k (pos_at i ih.0)) [
+        | inl past ↦ (ih.0, past)
+        | inr low ↦ next (look i (acts i k)) ih.0 (omega (low, ih.1))
+      ]
+    where
+      next :
+          Free i (acts i k) ⊎ Waits i (acts i k)
+          → (n : ℕ) → pos_at i n ≡ k
+          → (n : ℕ) × (suc k ≤ pos_at i n)
+      next (inl f) n h =
+          let m = comes (suc (N.1 i).0) n in
+          elim (below_or_not k (pos_at i m.0)) [
+            | inl past ↦ (m.0, past)
+            | inr low ↦
+                let hm : pos_at i m.0 ≡ k = omega (low, h, pos_up i n m.0 m.1) in
+                (suc m.0,
+                  omega (hm, component_moves m.0 i m.2 (subst (λ j. Free i (acts i j)) (sym hm) f)))
+          ]
+      next (inr w) n h =
+          let q = (same i).0 (suc k) in
+          let m = head_gets q.0 in
+          elim (below_or_not k (pos_at i m.0)) [
+            | inl past ↦ (m.0, past)
+            | inr low ↦
+                let one : length (items (mine i) (suc k)) ≡ suc (length (items (mine i) k)) =
+                  ap (λ o. length (add_item (items (mine i) k) o))
+                    (ap (observe_item (seen vis (A i))) w.1 ∙ if_seen _ w.0 w.2)
+                  ∙ length-append (items (mine i) k) [ w.0 ]
+                  ∙ omega in
+                absurd (
+                  omega (one, ap length q.1, length_grows (owed i) q.0 (head_at m.0) m.1,
+                    ap length ((place m.0).agree i), length_grows (mine i) (pos_at i m.0) k low))
+          ]
+
+  -- ---- What the schedule gives ----
+
+  -- One sequence of actions of the composition that goes through the actions of each component and
+  -- through `β`, all of them, in order. At its position `n` it is at place `pos n i` of component `i`.
+  interleave :
+      (joint : Seq Act) × (pos : ℕ → I → ℕ) × (head : ℕ → ℕ) × ((i : I)
+        → Paces (acts i) (share (A i) joint) λ n. pos n i)
+      × Paces β (observe_seq (seen vis (compose N A C)) joint) head
+      × ((n : ℕ) (a : Act) → joint n ≡ some a → participates (role_all N A C a) ≡ true)
+  unfolding place act_at
+  interleave = (act_at, λ n i. pos_at i n, head_at,
+      λ i. record { start = refl; follows = components_at i; gets_to = pos_gets i },
+      record { start = refl; follows = trace_at; gets_to = head_gets },
+      λ n. (move (place n) (turn n)).active)
+
+-- ---- Pasting ----
+
+mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act)
+    (C : Compatible N A) where
+  -- A step of a component at its place, or a pause, is what the composition asks of the component.
+  component_step : (i : I) (r : Fragment (to_lts (A i))) (p q : ℕ) (a : Act)
+      → Follows r.act p (restrict_act (A i) a) q
+      → CompStep (A i) (r.state p) a (r.state q)
+  component_step i r p q a f = go (true_or_false (participates ((A i).role a))) f
+    where
+      at : (o : Option Act)
+          → r.act p ≡ o
+          → StepOrPause (to_lts (A i)) (r.state p) o (r.state (suc p))
+      at o e = subst (λ o. StepOrPause (to_lts (A i)) (r.state p) o (r.state (suc p))) e (r.next p)
+
+      go :
+          (participates ((A i).role a) ≡ true) ⊎ (participates ((A i).role a) ≡ false)
+          → Follows r.act p (restrict_act (A i) a) q
+          → CompStep (A i) (r.state p) a (r.state q)
+      go (inl has) (inl h) = absurd (cc (if_seen _ a has, h.1))
+      go (inl has) (inr h) = moves (A i) has (
+          subst (λ s. (A i).Step (r.state p) a s) (ap r.state (sym h.0))
+            (at (some a) (sym h.1 ∙ if_seen _ a has)))
+      go (inr not) (inl h) = keeps (A i) not (ap r.state (sym h.0))
+      go (inr not) (inr h) =
+          keeps (A i) not (at none (sym h.1 ∙ if_hidden _ a not) ∙ ap r.state (sym h.0))
+
+  component_pause : (i : I) (r : Fragment (to_lts (A i))) (p q : ℕ)
+      → Follows r.act p none q
+      → r.state p ≡ r.state q
+  component_pause i r p q (inl h) = ap r.state (sym h.0)
+  component_pause i r p q (inr h) =
+      subst (λ o. StepOrPause (to_lts (A i)) (r.state p) o (r.state (suc p))) (sym h.1) (r.next p)
+      ∙ ap r.state (sym h.0)
+
+  -- The run of the composition over such a sequence: each component is in the state of its own run
+  -- at its own place.
+  joined : (r : (i : I) → Fragment (to_lts (A i))) (joint : Seq Act) (pos : ℕ → I → ℕ)
+      → ((i : I) → Paces (r i).act (share (A i) joint) λ n. pos n i)
+      → ((n : ℕ) (a : Act) → joint n ≡ some a → participates (role_all N A C a) ≡ true)
+      → Fragment (to_lts (compose N A C))
+  joined r joint pos components active = record {
+    state = λ n i. (r i).state (pos n i);
+    act = joint;
+    next = λ n. go n (joint n) refl;
+  }
+    where
+      follows : (n : ℕ) (o : Option Act)
+          → joint n ≡ o
+          → (i : I)
+          → Follows (r i).act (pos n i) (observe_item (restrict_act (A i)) o) (pos (suc n) i)
+      follows n o e i =
+          subst
+            (λ o. Follows (r i).act (pos n i) (observe_item (restrict_act (A i)) o) (pos (suc n) i))
+            e ((components i).follows n)
+
+      go : (n : ℕ) (o : Option Act)
+          → joint n ≡ o
+          → StepOrPause
+              (to_lts (compose N A C))
+              (λ i. (r i).state (pos n i))
+              o
+              λ i. (r i).state (pos (suc n) i)
+      go n none e =
+          fun_ext λ i. component_pause i (r i) (pos n i) (pos (suc n) i) (follows n none e i)
+      go n (some a) e = (active n a e,
+          λ i. component_step i (r i) (pos n i) (pos (suc n) i) a (follows n (some a) e i))
+
+  -- From a run of each component, and a sequence `β` whose share for each component is what its run
+  -- shows, a run of the composition that shows `β` (after Propositions 2 and 5, pp. 229 and 231).
+  -- Its projection on each component is the run given, states included, up to pauses, and is fair to
+  -- every set of transitions to which the run given is.
+  pub runs_paste {α} : (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only (compose N A C) vis β
+      → (r : (i : I) → Run (to_lts (A i)))
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts (compose N A C))) × Same (observe_seq (seen vis (compose N A C)) R.0.act) β
+        × ((i : I) → SameRun (project N A C R.0 i) (r i).0)
+        × ((i : I) (K : (A i).State → Act → (A i).State → Type α)
+            → (WeakFair (r i).0 K → WeakFair (project N A C R.0 i) K)
+              × (StrongFair (r i).0 K → StrongFair (project N A C R.0 i) K))
+  unfolding joined
+  runs_paste vis V β ours r same =
+      let J =
+        interleave N A C vis V (λ i. (r i).0.act) β (λ i. has_action (A i) (r i).0) ours same in
+      let R = joined (λ i. (r i).0) J.0 J.1 J.3 J.5 in
+      ((R, λ i. subst (λ p. (A i).Init ((r i).0.state p)) (sym (J.3 i).start) (r i).1),
+        paced_same J.4, λ i. paced_run (r i).0 (project N A C R i) (λ n. J.1 n i) (J.3 i) λ n. refl,
+        λ i K. (paced_weak (r i).0 (project N A C R i) (λ n. J.1 n i) (J.3 i) (λ n. refl) K,
+          paced_strong (r i).0 (project N A C R i) (λ n. J.1 n i) (J.3 i) (λ n. refl) K))
+
+  -- ---- Proposition 7 ----
+
+  mod _ (vis : ActRole → Bool) (V : SeesExternal vis) (β : Seq Act)
+      (ours : Only (compose N A C) vis β) where
+    -- Propositions 1 and 3 together, for any test of what is seen.
+    pub traces_paste :
+        RunTrace (to_lts (compose N A C)) (seen vis (compose N A C)) β
+        ↔ ((i : I) → RunTrace (to_lts (A i)) (seen vis (A i)) (share (A i) β))
+    traces_paste =
+        (λ t i. ((project N A C t.0.0 i, t.0.1 i), project_shows N A C vis V t.0.0 t.1 i),
+          λ t. let R = runs_paste {κ} vis V β ours (λ i. (t i).0) λ i. (t i).1 in (R.0, R.1))
+
+    -- Propositions 4 and 6 together.
+    pub fair_traces_paste {τ} : (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i))
+        → FairTrace (compose N A C) (compose_classes N A C F) vis β
+          ↔ ((i : I) → FairTrace (A i) (F i) vis (share (A i) β))
+    fair_traces_paste F =
+        (λ t i. ((project N A C t.0.0 i, t.0.1 i), project_shows N A C vis V t.0.0 t.1 i,
+            (fair_run_iff N A C F t.0.0).0 t.2 i),
+          λ t.
+            let R = runs_paste {ℓ ⊔ κ} vis V β ours (λ i. (t i).0) λ i. (t i).1 in
+            (R.0, R.1,
+              (fair_run_iff N A C F R.0.0).1
+                λ i c. (R.3 i (ByClass {M = to_lts (A i)} ((F i).In c))).0 ((t i).2 c)))
+
+  -- The same for finite traces, in the words of `ObsTrace`.
+  finite_traces_paste : (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (os : List Act) → Only (compose N A C) vis (of_list os)
+      → ObsTrace (to_lts (compose N A C)) (seen vis (compose N A C)) os
+        ↔ ((i : I) → ObsTrace (to_lts (A i)) (seen vis (A i)) (observe (restrict_act (A i)) os))
+  finite_traces_paste vis V os ours =
+      (λ t i.
+          let d =
+            (traces_paste vis V (of_list os) ours).0
+              ((finite_trace_iff (seen vis (compose N A C)) os).0 t) i in
+          (finite_trace_iff (seen vis (A i)) (observe (restrict_act (A i)) os)).1
+            (d.0, same_trans d.1 (of_list_observe (restrict_act (A i)) os)),
+        λ t. (finite_trace_iff (seen vis (compose N A C)) os).1 (
+          (traces_paste vis V (of_list os) ours).1 λ i.
+            let d = (finite_trace_iff (seen vis (A i)) (observe (restrict_act (A i)) os)).0 (t i) in
+            (d.0, same_trans d.1 (same_sym (of_list_observe (restrict_act (A i)) os)))))
+
+  -- `Behs(A) = ∏ᵢ Behs(Aᵢ)` (Proposition 7, p. 233): a sequence of external actions of the
+  -- composition is a trace of it exactly when its share for each component is a trace of that
+  -- component.
+  pub external_traces_paste : (β : Seq Act)
+      → Only (compose N A C) is_external β
+      → ExternalTrace (compose N A C) β ↔ ((i : I) → ExternalTrace (A i) (share (A i) β))
+  external_traces_paste = traces_paste is_external external_seen
+
+  -- `Scheds(A) = ∏ᵢ Scheds(Aᵢ)`.
+  pub schedules_paste : (β : Seq Act)
+      → Only (compose N A C) participates β
+      → Schedule (compose N A C) β ↔ ((i : I) → Schedule (A i) (share (A i) β))
+  schedules_paste = traces_paste participates all_seen
+
+  -- `Fairbehs(A) = ∏ᵢ Fairbehs(Aᵢ)`.
+  pub fair_external_traces_paste {τ} : (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+      → Only (compose N A C) is_external β
+      → FairExternalTrace (compose N A C) (compose_classes N A C F) β
+        ↔ ((i : I) → FairExternalTrace (A i) (F i) (share (A i) β))
+  fair_external_traces_paste F β ours = fair_traces_paste is_external external_seen β ours F
+
+  -- `Fairscheds(A) = ∏ᵢ Fairscheds(Aᵢ)`.
+  pub fair_schedules_paste {τ} : (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+      → Only (compose N A C) participates β
+      → FairSchedule (compose N A C) (compose_classes N A C F) β
+        ↔ ((i : I) → FairSchedule (A i) (F i) (share (A i) β))
+  fair_schedules_paste F β ours = fair_traces_paste participates all_seen β ours F
+
+  -- The equation on external traces for finite ones, with `ObsTrace`.
+  pub finite_external_traces_paste : (os : List Act)
+      → Only (compose N A C) is_external (of_list os)
+      → ObsTrace (to_lts (compose N A C)) (seen is_external (compose N A C)) os ↔ (
+          (i : I)
+          → ObsTrace (to_lts (A i)) (seen is_external (A i)) (observe (restrict_act (A i)) os))
+  finite_external_traces_paste = finite_traces_paste is_external external_seen
+
+  -- The equation on schedules for finite ones.
+  pub finite_schedules_paste : (os : List Act)
+      → Only (compose N A C) participates (of_list os)
+      → ObsTrace (to_lts (compose N A C)) (seen participates (compose N A C)) os ↔ (
+          (i : I)
+          → ObsTrace (to_lts (A i)) (seen participates (A i)) (observe (restrict_act (A i)) os))
+  finite_schedules_paste = finite_traces_paste participates all_seen

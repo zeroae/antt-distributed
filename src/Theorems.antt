@@ -74,20 +74,29 @@ from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 use distributed.Transition.FairExtension
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom, StrongIf
 use distributed.Transition.IOA
-from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restrict_trace, to_lts
+from distributed.Transition.IOA use
+    ActRole, Compatible, IOA, compose, input, internal, is_external, output, participates,
+    restrict_act, to_lts
 use distributed.Transition.LTS
 from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
+use distributed.Transition.Pasting
+from distributed.Transition.Pasting use
+    ExternalTrace, FairExternalTrace, FairRun, FairSchedule, FairnessClasses, Only, SameRun,
+    Schedule, SeesExternal, compose_classes, project, seen, share
 use distributed.Transition.PrintedFairness
+use distributed.Transition.PrintedPasting
+from distributed.Transition.PrintedPasting use
+    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace, lpo_gives_compatible
 use distributed.Transition.Progress
 from distributed.Transition.Progress use
     Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
 use distributed.Transition.Simulation
-from distributed.Transition.Simulation use ForwardSim, ObsTrace
+from distributed.Transition.Simulation use ForwardSim, ObsTrace, StutterRefinement, observe
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
     Always, Behavior, ByClass, Enabled, EndsAt, Eventually, Fragment, LamportStrongFair,
-    LamportWeakFair, LeadsTo, LiftPred, LynchTuttleFair, Run, RunTrace, Same, StrongFair, WeakFair,
-    items, of_list
+    LamportWeakFair, LeadsTo, LiftPred, LynchTuttleFair, Run, RunTrace, Same, Seq, StrongFair,
+    WeakFair, items, observe_seq, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
 from std.Bool use Bool, false, true
@@ -116,17 +125,51 @@ pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} :
     → ObsTrace M₂ obs₂ os
 forward_sim_trace = Simulation.forward_sim_trace
 
--- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
--- action sequence, internal actions included, not an external trace. `Compatible` is needed to form
--- the composition; the proof does not use what it says.
-pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
-    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
-    {sA tA : A.State} {sB tB : B.State}
-    → AllActive A B tr
-    → Exec (to_lts A) sA (restrict_trace A tr) tA
-    → Exec (to_lts B) sB (restrict_trace B tr) tB
-    → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
-ioa_exec_pasting = IOA.compose_exec_pasting
+-- The signature of a composition is the paper's (Lynch & Tuttle 1989, p. 228), for a countable
+-- compatible family `A` of I/O automata: `int(S) = ∪ᵢ int(Sᵢ)`. An action is internal to the
+-- composition exactly when it is internal to a component.
+pub role_internal {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (a : Act)
+    → ((compose N A C).role a ≡ internal) ↔ ((i : I) × ((A i).role a ≡ internal))
+role_internal = IOA.role_internal
+
+-- `out(S) = ∪ᵢ out(Sᵢ)`: an action is an output of the composition exactly when it is an output of a
+-- component.
+pub role_output {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (a : Act)
+    → ((compose N A C).role a ≡ output) ↔ ((i : I) × ((A i).role a ≡ output))
+role_output = IOA.role_output
+
+-- `in(S) = ∪ᵢ in(Sᵢ) − ∪ᵢ out(Sᵢ)`: an action is an input of the composition exactly when it is an
+-- input of a component and an output of none.
+pub role_input {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (a : Act)
+    → ((compose N A C).role a ≡ input)
+      ↔ (((i : I) × ((A i).role a ≡ input)) × ((i : I) → (A i).role a ≢ output))
+role_input = IOA.role_input
+
+-- A composition refines each component (after Lynch & Tuttle 1989, p. 228, Proposition 1): the state
+-- of the component is its part of the state of the composition, the actions that the component has
+-- are observed (`restrict_act`), and the others leave its state as it is. The proposition is about
+-- whole executions and their traces. This is what it says of one step.
+pub project_refinement {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (i : I)
+    → StutterRefinement (to_lts (compose N A C)) (to_lts (A i)) (restrict_act (A i))
+project_refinement = IOA.project_refinement
+
+-- An invariant of a component holds in the composition: what is true of every reachable state of the
+-- component is true of its part of every reachable state of the composition.
+pub compose_invariant {ι ℓ κ μ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (i : I) {P : (A i).State → Type μ}
+    → ((s : (A i).State) → Reachable (to_lts (A i)) s → P s)
+    → (s : (compose N A C).State) → Reachable (to_lts (compose N A C)) s
+    → P (s i)
+compose_invariant = IOA.compose_invariant
 
 -- Every beginning of a run is a finite execution (after Lynch & Tuttle 1989 and Lamport 1994): up to
 -- any position, the actions taken so far lead from the first state to the state there. A run may
@@ -170,6 +213,127 @@ pub lpo_gives_unpaused_run {ℓ κ α β} : {M : LTS {ℓ, κ}}
           → (n : ℕ) (a : M.Action) → u.act n ≡ some a
           → J (u.state n) a (u.state (suc n)))
 lpo_gives_unpaused_run = Unpaused.lpo_gives_unpaused_run
+
+-- A sequence of external actions of a composition is a trace of it exactly when its share for each
+-- component is a trace of that component: `Behs(A) = ∏ᵢ Behs(Aᵢ)`, Proposition 7 of Lynch & Tuttle
+-- (1989, p. 233). The sequence may be finite or infinite. Internal actions are hidden, and the proof
+-- interleaves them. The family is countable and compatible. The runs here may pause, and two traces
+-- are the same whatever pauses they have.
+pub external_traces_paste {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (β : Seq Act)
+    → Only (compose N A C) is_external β
+    → ExternalTrace (compose N A C) β ↔ ((i : I) → ExternalTrace (A i) (share (A i) β))
+external_traces_paste = Pasting.external_traces_paste
+
+-- The same for schedules, which have the internal actions too: `Scheds(A) = ∏ᵢ Scheds(Aᵢ)`.
+pub schedules_paste {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (β : Seq Act)
+    → Only (compose N A C) participates β
+    → Schedule (compose N A C) β ↔ ((i : I) → Schedule (A i) (share (A i) β))
+schedules_paste = Pasting.schedules_paste
+
+-- The same for fair traces: `Fairbehs(A) = ∏ᵢ Fairbehs(Aᵢ)`. `F i` has the fairness classes of
+-- component `i`, and the classes of the composition are those of all its components
+-- (`compose_classes`). A run is fair when it is weakly fair to each class.
+pub fair_external_traces_paste {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+    → Only (compose N A C) is_external β
+    → FairExternalTrace (compose N A C) (compose_classes N A C F) β
+      ↔ ((i : I) → FairExternalTrace (A i) (F i) (share (A i) β))
+fair_external_traces_paste = Pasting.fair_external_traces_paste
+
+-- The same for fair schedules: `Fairscheds(A) = ∏ᵢ Fairscheds(Aᵢ)`.
+pub fair_schedules_paste {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+    → Only (compose N A C) participates β
+    → FairSchedule (compose N A C) (compose_classes N A C F) β
+      ↔ ((i : I) → FairSchedule (A i) (F i) (share (A i) β))
+fair_schedules_paste = Pasting.fair_schedules_paste
+
+-- The equation on external traces for finite ones, with the observable traces of `ObsTrace`: a list
+-- of external actions is what some finite execution of the composition shows exactly when its share
+-- for each component is what some finite execution of that component shows.
+pub finite_external_traces_paste {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (os : List Act)
+    → Only (compose N A C) is_external (of_list os)
+    → ObsTrace (to_lts (compose N A C)) (seen is_external (compose N A C)) os ↔ (
+        (i : I)
+        → ObsTrace (to_lts (A i)) (seen is_external (A i)) (observe (restrict_act (A i)) os))
+finite_external_traces_paste = Pasting.finite_external_traces_paste
+
+-- Runs of the components paste into a run of the composition (Lynch & Tuttle 1989, Propositions 2
+-- and 5, pp. 229 and 231). Given are a run of each component and a sequence `β` whose share for each
+-- component is what its run shows. The run of the composition shows `β`, and its projection on each
+-- component is the run given, states included, up to pauses (`SameRun`). The projection is weakly
+-- fair, and strongly fair, to every set of transitions to which the run given is. `vis` says which
+-- roles are seen: `is_external` for external traces, `participates` for schedules.
+-- The runs here may pause. The propositions over the paper's runs, which never pause, are missing:
+-- neither library has them.
+pub runs_paste {ι ℓ κ α} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (vis : ActRole → Bool)
+    → SeesExternal vis
+    → (β : Seq Act) → Only (compose N A C) vis β
+    → (r : (i : I) → Run (to_lts (A i)))
+    → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+    → (R : Run (to_lts (compose N A C))) × Same (observe_seq (seen vis (compose N A C)) R.0.act) β
+      × ((i : I) → SameRun (project N A C R.0 i) (r i).0)
+      × ((i : I) (K : (A i).State → Act → (A i).State → Type α)
+          → (WeakFair (r i).0 K → WeakFair (project N A C R.0 i) K)
+            × (StrongFair (r i).0 K → StrongFair (project N A C R.0 i) K))
+runs_paste = Pasting.runs_paste
+
+-- A run of a composition is fair exactly when its projection on each component is fair (Lynch &
+-- Tuttle 1989, p. 231, Proposition 4 and its converse). With `runs_paste`, fair runs of the
+-- components paste into a fair run (Proposition 5).
+-- The runs here may pause, and fair is weakly fair to each class (`FairRun`). Proposition 4 and its
+-- converse over the paper's runs, which never pause, and with its definition of fair
+-- (`LynchTuttleFair`) are missing: neither library has them.
+pub fair_run_iff {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts (compose N A C)))
+    → FairRun (compose N A C) (compose_classes N A C F) r
+      ↔ ((i : I) → FairRun (A i) (F i) (project N A C r i))
+fair_run_iff = Pasting.fair_run_iff
+
+-- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed, its four equations in one theorem:
+-- `Behs`, `Scheds`, `Fairbehs` and `Fairscheds` of a composition are the products of those of its
+-- components. The runs have no pause before their end, fair is the paper's definition (p. 230) for
+-- each class (`LynchTuttleFair`), and the family meets the paper's own conditions (p. 227): the third
+-- is that no action is in infinitely many components, and no number is asked for
+-- (`LynchTuttleCompatible`). The family comes with its list (`Countable`). All this is proved from
+-- the limited principle of omniscience (`LPO`), an assumption that the paper does not have. The
+-- classical library has the theorem without it (`proposition7`).
+pub lpo_gives_proposition7 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (lpo : LPO)
+    (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+    → let S = compose N A (lpo_gives_compatible N A lpo C) in
+      ((β : Seq Act)
+        → Only S is_external β
+        → UnpausedTrace S is_external β
+          ↔ ((i : I) → UnpausedTrace (A i) is_external (share (A i) β)))
+      × ((β : Seq Act)
+          → Only S participates β
+          → UnpausedTrace S participates β
+            ↔ ((i : I) → UnpausedTrace (A i) participates (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only S is_external β
+          → UnpausedFairTrace S
+              (compose_classes N A (lpo_gives_compatible N A lpo C) F)
+              is_external β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) is_external (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only S participates β
+          → UnpausedFairTrace S
+              (compose_classes N A (lpo_gives_compatible N A lpo C) F)
+              participates β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) participates (share (A i) β)))
+lpo_gives_proposition7 = PrintedPasting.lpo_gives_proposition7
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
 pub leads_to_trans {ℓ μ ν ξ} :

@@ -81,7 +81,7 @@ A set of outputs and internal actions of one automaton that is owed **Weak fairn
 _Avoid_: Partition, task
 
 **Pasting**:
-Building a **Run** of a **Composition** from one run of each **Component**, so that each of these is again the component's share of the new run.
+Building a **Run** of a **Composition** from one run of each **Component**, so that each of these is again the component's share of the new run, up to pauses.
 _Avoid_: Gluing, merging
 
 ### Networks

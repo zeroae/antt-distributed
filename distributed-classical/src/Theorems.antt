@@ -6,17 +6,23 @@ from distributed.Consistency.History use SeqSpec
 from distributed.Consistency.Linearizability use History
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
+from distributed.Transition.IOA use IOA, is_external, participates
 from distributed.Transition.LTS use Exec, LTS
+from distributed.Transition.Pasting use FairnessClasses, Only, share
+from distributed.Transition.PrintedPasting use
+    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
 from distributed.Transition.Temporal use
     Always, Behavior, ByClass, Eventually, Fragment, LamportStrongFair, LamportWeakFair, LeadsTo,
-    LiftPred, LynchTuttleFair, Same, StrongFair, WeakFair
+    LiftPred, LynchTuttleFair, Same, Seq, StrongFair, WeakFair
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Comparable
 use distributed_classical.FairExtension
 use distributed_classical.LinearizationPoints
 from distributed_classical.LinearizationPoints use Linearizable, Pointed
 use distributed_classical.Omniscience
+use distributed_classical.Pasting
+from distributed_classical.Pasting use composition, composition_classes
 use distributed_classical.PrintedFairness
 use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
@@ -135,6 +141,43 @@ choice_gives_lynch_tuttle_extension = FairExtension.choice_gives_lynch_tuttle_ex
 -- dependent choice (`fair_runs_give_choice`).
 pub choice_gives_fair_runs {ℓ} : DependentChoice {ℓ} → FairRunsExist {ℓ}
 choice_gives_fair_runs = FairExtension.choice_gives_fair_runs
+
+-- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed. `S` is the composition of the family
+-- `A` (`composition`). A sequence of external actions of `S` is an external trace of it exactly when
+-- its share for each component is an external trace of that component, `Behs(S) = ∏ᵢ Behs(Aᵢ)`. The
+-- same holds for schedules, `Scheds(S) = ∏ᵢ Scheds(Aᵢ)`, for fair external traces,
+-- `Fairbehs(S) = ∏ᵢ Fairbehs(Aᵢ)`, and for fair schedules, `Fairscheds(S) = ∏ᵢ Fairscheds(Aᵢ)`.
+-- The runs have no pause before their end, and fair is the paper's definition (p. 230) for each class
+-- (`LynchTuttleFair`). The family is countable: `place` is an injection of it into the natural
+-- numbers. It is compatible by the paper's three conditions (p. 227), of which the third is
+-- that no action is in infinitely many components (`LynchTuttleCompatible`).
+pub proposition7 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (place : I → ℕ) (apart : (i j : I) → place i ≡ place j → i ≡ j)
+    (A : I → IOA {ℓ, κ} Act) (C : LynchTuttleCompatible place A)
+    → let S = composition place apart A C in
+      ((β : Seq Act)
+        → Only S is_external β
+        → UnpausedTrace S is_external β
+          ↔ ((i : I) → UnpausedTrace (A i) is_external (share (A i) β)))
+      × ((β : Seq Act)
+          → Only S participates β
+          → UnpausedTrace S participates β
+            ↔ ((i : I) → UnpausedTrace (A i) participates (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only S is_external β
+          → UnpausedFairTrace S (composition_classes place apart A C F) is_external β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) is_external (share (A i) β)))
+      × ((F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (β : Seq Act)
+          → Only S participates β
+          → UnpausedFairTrace S (composition_classes place apart A C F) participates β
+            ↔ ((i : I) → UnpausedFairTrace (A i) (F i) participates (share (A i) β)))
+proposition7 = Pasting.proposition7
+
+-- An injection of a family into the natural numbers gives a list of the family with a place in it for
+-- each member. Give this proof to a theorem of the main library that asks for `Countable`.
+pub lem_gives_countable {ι} :
+    {I : Type ι} (place : I → ℕ) → ((i j : I) → place i ≡ place j → i ≡ j) → Countable I
+lem_gives_countable = Pasting.lem_gives_countable
 
 -- The limited principle of omniscience: every sequence of marks has a mark somewhere, or has none.
 -- Give this proof to a theorem of the main library that assumes `LPO`.
