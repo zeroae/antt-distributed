@@ -162,6 +162,48 @@ _Avoid_: Communication-free, message-free
 Said of a **Transducer** that reads neither the name of its own node nor the names of the others.
 _Avoid_: Anonymous, uniform
 
+### Replicated data
+
+**State-based object**:
+States with a start state, **Reads**, updates that change a state, and a merge of two states.
+_Avoid_: CRDT, data type
+
+**Read**:
+A method of a **State-based object** that gives an answer from a state and changes nothing. Shapiro et al. call it a query, which here means the **Query** of a database.
+_Avoid_: Query, lookup
+
+**Replica**:
+The copy of a **State-based object** that one process holds. Its state changes only by an update there or by a merge of a state that some replica sent.
+_Avoid_: Node, copy
+
+**Equivalent**:
+Said of two states of a **State-based object** when every **Read** gives the same answer on both.
+_Avoid_: Equal, identical
+
+**Causal history**:
+The set of updates that the state of a **Replica** rests on: those made there and those of every state merged there. Each update is a single event, so doing the same thing twice makes two.
+_Avoid_: History, log, version
+
+**Delivered**:
+Said of an update at a **Replica**: it is in the **Causal history** there.
+_Avoid_: Received, applied
+
+**Correct replica**:
+A **Replica** that in the given **Run** never crashes for ever: from every position on, it is up again later. A crash keeps its state.
+_Avoid_: Live replica, non-crashed replica
+
+**Eventual delivery**:
+Said of a **Run**: each update **Delivered** at one **Correct replica** is later delivered at every correct replica.
+_Avoid_: Reliable delivery, propagation
+
+**Strong convergence**:
+Said of a **Run**: at every position, **Replicas** with the same **Causal history** have **Equivalent** states.
+_Avoid_: Convergence, confluence
+
+**Strong eventual consistency**:
+**Eventual delivery** and **Strong convergence** together, with the paper's two other clauses: **Replicas** whose **Causal histories** are always the same have, from some position on, **Equivalent** states, and every method terminates.
+_Avoid_: Eventual consistency, SEC
+
 ### Causality and clocks
 
 **Computation**:
