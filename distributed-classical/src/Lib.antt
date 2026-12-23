@@ -2,4 +2,6 @@
 
 -- Theorems on distributed systems that need excluded middle. Read Theorems first.
 pub mod Theorems
+pub mod Omniscience
+pub mod UnpausedRun
 pub mod Comparable

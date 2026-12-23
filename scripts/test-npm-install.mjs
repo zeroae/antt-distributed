@@ -155,11 +155,15 @@ cap_check = cap_two_history_lemma
 `;
 
   // Uses a theorem of the classical library.
-  const classicalSrc = `from distributed_classical.Theorems use lem_compares
+  const classicalSrc = `from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use Fragment, Same
+from distributed.Transition.Unpaused use Unpaused
+from distributed_classical.Theorems use unpaused_run
 from std.Path use ◌≡◌
 
-pub same_name : {Name : Type 0} → IsSet Name → (a b : Name) → Dec (a ≡ b)
-same_name = lem_compares
+pub without_pauses : {M : LTS {0, 0}} (r : Fragment M)
+    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+without_pauses = unpaused_run
 `;
 
   // Checks the two consumers of a mode, in the folders `<mode>-main` and `<mode>-classical`.

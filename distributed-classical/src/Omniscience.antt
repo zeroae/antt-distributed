@@ -1,0 +1,28 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Excluded middle gives the limited principle of omniscience, which some theorems of the main
+-- library assume.
+from Prim.Axiom use lem
+from distributed.Transition.Temporal use Seq
+from distributed.Transition.Unpaused use
+    IsNext, LPO, NextItem, item_or_pause, next_item, next_item_unique
+from native.Bridge use le_prop
+from std.HLevel use Σ_prop_path
+from std.Logic use inl, inr
+from std.Path use ap, ◌∙◌
+
+-- That a sequence of marks has a first mark is a proposition, since only one position holds it.
+first_mark_prop : (α : Seq (Unit {0})) → IsProp (NextItem α 0)
+first_mark_prop α (m, i) (n, j) =
+    Σ_prop_path {B = IsNext α 0} (λ k. hlevel le_prop) (next_item_unique i j)
+
+-- Every sequence of marks has a mark somewhere, or has none. The axiom decides whether there is a
+-- first mark, and a mark at any position gives a first one.
+pub lem_gives_lpo : LPO
+lem_gives_lpo α = elim (lem (NextItem α 0) (first_mark_prop α)) [
+  | yes (n, (a, le, here, quiet)) ↦ inl (n, here)
+  | no none_first ↦ inr λ k. elim (item_or_pause (α k)) [
+    | inl (a, here) ↦ absurd (none_first (next_item k 0 (ap α omega ∙ here)))
+    | inr here ↦ here
+  ]
+]

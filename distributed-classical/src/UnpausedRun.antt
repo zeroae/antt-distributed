@@ -1,0 +1,13 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Every run gives an unpaused run, with no assumption.
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use Fragment, Same
+from distributed.Transition.Unpaused use Unpaused, lpo_gives_unpaused_run
+from distributed_classical.Omniscience use lem_gives_lpo
+from std.Path use ◌≡◌
+
+-- `lpo_gives_unpaused_run` assumes the limited principle of omniscience, which excluded middle gives.
+pub unpaused_run {ℓ κ} : {M : LTS {ℓ, κ}} (r : Fragment M)
+    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+unpaused_run = lpo_gives_unpaused_run lem_gives_lpo
