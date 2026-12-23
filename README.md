@@ -101,7 +101,7 @@ The index of the headline theorems of all six layers. Each entry gives the exact
 - `Transition.LTS` — Labeled transition systems (`LTS`), finite executions (`Exec`), reachability (`Reachable`), prefix closure of finite traces (`Trace`, `trace_prefix_closed`), inductive invariants (`InductiveInvariant`, `invariant_sound`), relative induction (`invariant_strengthen`), and Abadi–Lamport history-variable augmentation (`history_lts`, `history_invariant`). After Keller (1976), Lynch (1996), and Abadi & Lamport (1991).
 - `Transition.Simulation` — Forward simulations against an observation of each system's actions (`ForwardSim`, `observe`): each step of the first system is matched by an execution of the second that shows exactly what the step shows, which is nothing or one observation. A simulation gives execution lifting (`forward_sim_exec`), inclusion of observable traces (`ObsTrace`, `forward_sim_trace`), and transfer of reachability and of invariants (`forward_sim_reachable`, `forward_sim_invariant`). Simulations have an identity and compose (`sim_id`, `sim_comp`). There are two special cases. In a refinement map (`RefinementMap`, `refinement_to_sim`) every action is observed and no two actions are merged. In a stutter refinement (`StutterRefinement`, `stutter_to_sim`, `stutter_invariant_transfer`) the type names the projection that erases actions. After Lynch & Vaandrager (1995) and Abadi & Lamport (1991).
 - `Transition.IOA` — Input/output automata (`IOA`) with input-enabledness, signature compatibility (`Compatible`), and parallel composition (`compose`). A composition refines each of its components, where the actions that the component takes part in are observed (`project_left_refinement`, `project_right_refinement`), so an invariant of a component holds in the composition (`compose_invariant_left`, `compose_invariant_right`). **Execution pasting** (`compose_exec_pasting`, in the index as `ioa_exec_pasting`): executions of the two components over their parts of one full action sequence paste into an execution of the composition. After Lynch & Tuttle (1987, 1989).
-- `Transition.Temporal` — Infinite behaviors (`Behavior`) and the operators `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften` and `EventuallyAlways`; `Always` of a state predicate is the predicate at every step (`always_lift_iff`). Stuttering runs (`StutterRun`), stuttering invariance of safety (`stutter_run_invariant`), transitivity of leads-to (`leads_to_trans`), weak and strong fairness of state predicates (`StateWeakFairness`, `StateStrongFairness`, `sf_implies_wf`), a constructive, contrapositive form of WF1 (`wf_refutes_forever`), and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). After Lamport (1994) and Manna & Pnueli (1995).
+- `Transition.Temporal` — Infinite behaviors (`Behavior`) and the operators `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften` and `EventuallyAlways`; `Always` of a state predicate is the predicate at every step (`always_lift_iff`). Transitivity of leads-to (`leads_to_trans`), weak and strong fairness of state predicates (`StateWeakFairness`, `StateStrongFairness`, `sf_implies_wf`), a constructive, contrapositive form of WF1 (`wf_refutes_forever`), and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). A run (`Run`) is an infinite sequence of states that starts in an initial state, where each step is an action or a pause that keeps the state, and it records which (`StepOrPause`). A run from any state is a `Fragment`. A finite run only pauses from some position on (`EndsAt`), and a finite execution gives one (`exec_to_fragment`). Every beginning of a run is an `Exec` over the actions taken so far (`run_prefix`), and an inductive invariant holds at every position (`run_invariant`). A trace of a run (`RunTrace`) is the sequence (`Seq`) of what is observed of its actions. Two sequences are the same (`Same`) when they have the same finite beginnings (`items`), pauses left out, and a list is a trace of a run exactly when it is an `ObsTrace` (`finite_trace_iff`). After Lamport (1994), Manna & Pnueli (1995) and, for runs, Lynch & Tuttle (1989).
 
 ### Layer 2 — `Network`: Channels, Failures & Ambiguous RPCs
 
@@ -157,7 +157,16 @@ Two facts stand, and no issue changes them:
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 drops two hypotheses that the width bound does not need. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, and drops two hypotheses that the width bound does not need. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+
+### `Transition.Temporal`
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `StutterRun` | `Run` | A run holds its states, so it takes no sequence `σ`. For `s : StutterRun M σ`, give the pair of a `Fragment M` and `s.init`. In the fragment, `state` is `σ`, and `act n` and `next n` come from `s.step n`. For `inl e`, a pause, they are `none` and `sym e`: the equation now goes from the old state to the new one. For `inr (a, h)` they are `some a` and `h`. |
+| `StutterRun.init` | Removed | Write `r.1` for a run `r`. |
+| `StutterRun.step` | Removed | For a run `r`, `r.0.act n` is the action taken at position `n`, or `none` for a pause, and `r.0.next n` is the step or the equation. |
+| `stutter_run_invariant` | `run_invariant` | Give the invariant, the run `r` and a position `n`. It concludes `P (r.0.state n)`. For the old conclusion, `Always (LiftPred P) r.0.state`, write `(always_lift_iff P r.0.state).1 (run_invariant inv r)`. |
 
 ### `Time.BoundedClock`
 
@@ -165,6 +174,12 @@ The version after 0.2.0 drops two hypotheses that the width bound does not need.
 |---|---|---|
 | `certified_width_bound` | Changed | Delete the last two arguments, the proofs of `t_sub ≤ t_obs` and `radius cal₁ a₁ ≤ display cal₁ a₁`. The conclusion is the same. The entry in `Theorems` changed in the same way. |
 | `certified_width_bound_attained` | Changed | The component `radius … ≤ display …` is gone, so the two equations each move up one place: `.3` is now `.2`, and `.4` is now `.3`. |
+
+### `Theorems`
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `stutter_run_invariant` | `run_invariant` | See `Transition.Temporal`. |
 
 ### Examples
 

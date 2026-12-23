@@ -59,7 +59,7 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, Fragment, LeadsTo, LiftPred, Run, StateWeakFairness, items
+    Always, Behavior, Fragment, LeadsTo, LiftPred, Run, RunTrace, StateWeakFairness, items, of_list
 from std.Bool use Bool, false, true
 from std.List use List, []
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -98,7 +98,7 @@ pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
 ioa_exec_pasting = IOA.compose_exec_pasting
 
--- Every beginning of a run is a finite execution (after Lynch & Tuttle 1987 and Lamport 1994): up to
+-- Every beginning of a run is a finite execution (after Lynch & Tuttle 1989 and Lamport 1994): up to
 -- any position, the actions taken so far lead from the first state to the state there. A run may
 -- pause, and the pauses are left out. It holds from any start state.
 pub run_prefix {ℓ κ} :
@@ -111,6 +111,14 @@ pub run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → InductiveInvariant M P
     → (r : Run M) (n : ℕ) → P (r.0.state n)
 run_invariant = Temporal.run_invariant
+
+-- The finite traces of runs are the observable traces of `ObsTrace`: a list is what `obs` shows of
+-- some finite execution from an initial state exactly when, followed by pauses, it is a trace of a
+-- run. Two traces are the same when they have the same finite beginnings, pauses left out (`Same`).
+pub finite_trace_iff {ℓ κ ο} :
+    {M : LTS {ℓ, κ}} {Obs : Type ο} (obs : M.Action → Option Obs) (os : List Obs)
+    → ObsTrace M obs os ↔ RunTrace M obs (of_list os)
+finite_trace_iff = Temporal.finite_trace_iff
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
 pub leads_to_trans {ℓ μ ν ξ} :
