@@ -54,6 +54,36 @@ _Avoid_: Compassion, state strong fairness
 A **Run** that begins with a given finite run and is fair to every one of a countable family of sets of **Transitions**.
 _Avoid_: Completion, fair continuation
 
+### Automata
+
+**Composition**:
+The automaton that a **Compatible** family of automata forms. In a step, every **Component** that has the action takes it, and the others keep their state.
+_Avoid_: Product, parallel composition
+
+**Component**:
+One automaton of the family that a **Composition** is made of.
+_Avoid_: Part, node, process
+
+**Compatible**:
+Said of a countable family of automata: no two share an output, an internal action belongs to one automaton only, and each action belongs to finitely many. Lynch and Tuttle call it strongly compatible.
+_Avoid_: Strongly compatible, composable
+
+**External trace**:
+The inputs and outputs of a **Run** of an automaton, in order, without its internal actions. Lynch and Tuttle call it a behavior.
+_Avoid_: Behavior, visible trace
+
+**Schedule**:
+All the actions of a **Run**, in order, internal ones included.
+_Avoid_: Full trace, action sequence
+
+**Fairness class**:
+A set of outputs and internal actions of one automaton that is owed **Weak fairness**. Each output and each internal action of the automaton is in exactly one class.
+_Avoid_: Partition, task
+
+**Pasting**:
+Building a **Run** of a **Composition** from one run of each **Component**, so that each of these is again the component's share of the new run.
+_Avoid_: Gluing, merging
+
 ### Networks
 
 **Network**:
