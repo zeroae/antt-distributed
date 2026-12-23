@@ -286,29 +286,28 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
           Sequential (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ (acts W ++ map reply l)))
         (sym (no_more c W)) (seq_call (one_sequential h))
 
-  is_answered : (same : Discrete Obj) (c : Call Obj Op Resp) (H : History Obj Op Resp)
-      → complete same (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ H)
-        ≡ inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ complete same H
-  is_answered same c H =
-      ap
-        (λ b.
-          cond b (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ complete same H)
-            (res c.proc c.obj c.resp ∷ complete same H))
-        (both_yes (ℕ_discrete c.proc c.proc) (same c.obj c.obj) (answered same c.proc c.obj H) refl
-          refl)
+  -- An invocation that its response follows is not pending.
+  not_pending :
+      (same : Discrete Obj) {a a' : ℕ} {x x' : Obj} (o : Op) (r : Resp) (l : History Obj Op Resp)
+      → a ≡ a'
+      → x ≡ x'
+      → complete same (inv a x o ∷ res a' x' r ∷ l) ≡ inv a x o ∷ res a' x' r ∷ complete same l
+  not_pending same {a} {a'} {x} {x'} o r l e k =
+      ap (λ b. cond b (inv a x o ∷ res a' x' r ∷ complete same l) (res a' x' r ∷ complete same l))
+        (both_yes (ℕ_discrete a' a) (same x' x) (answered same a x l) (sym e) (sym k))
 
   one_equivalent : (same : Discrete Obj) {W : List (Step Obj Op Resp)}
       → Turns W
       → complete same (extended W) ≡ events (points W)
   one_equivalent same turns_done = refl
   one_equivalent same turns_waiting = refl
-  one_equivalent same (turns_open {c}) = is_answered same c []
+  one_equivalent same (turns_open {c}) = not_pending same c.op c.resp [] refl refl
   one_equivalent same (turns_call {c} {W} h) =
       ap
         (λ l.
           complete same (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ (acts W ++ map reply l)))
         (no_more c W)
-      ∙ is_answered same c (acts W ++ added W)
+      ∙ not_pending same c.op c.resp (acts W ++ added W) refl refl
       ∙ ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) (one_equivalent same h)
 
   -- The steps up to the first `k` events.
@@ -459,10 +458,6 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
       go (yes h) ih = (h, ih)
       go (no _) ih = ih
 
-  -- An event or a point of `p` adds one to its count.
-  counts : {p q : ℕ} (n : ℕ) → q ≡ p → one_if (ℕ_discrete q p) n ≡ suc n
-  counts {p} {q} n h = one_if_same (ℕ_discrete q p) n h
-
   no_inv_inv : {p q : ℕ} {x y : Obj} {o u : Op} {H : History Obj Op Resp}
       → Sequential (inv p x o ∷ inv q y u ∷ H)
       → ⊥
@@ -472,16 +467,6 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
       → Sequential (inv p x o ∷ res q y r ∷ H)
       → (p ≡ q) × (x ≡ y) × Sequential H
   seq_two (seq_call h) = (refl, refl, h)
-
-  -- An invocation that its response follows is not pending.
-  not_pending :
-      (same : Discrete Obj) {a a' : ℕ} {x x' : Obj} (o : Op) (r : Resp) (l : History Obj Op Resp)
-      → a ≡ a'
-      → x ≡ x'
-      → complete same (inv a x o ∷ res a' x' r ∷ l) ≡ inv a x o ∷ res a' x' r ∷ complete same l
-  not_pending same {a} {a'} {x} {x'} o r l e k =
-      ap (λ b. cond b (inv a x o ∷ res a' x' r ∷ complete same l) (res a' x' r ∷ complete same l))
-        (both_yes (ℕ_discrete a' a) (same x' x) (answered same a x l) (sym e) (sym k))
 
   -- The first operation of an equivalent history is the first one invoked.
   open_call :
@@ -505,18 +490,20 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
       → Turns V
   turns_from same p n [] R own h q eq = turns_done
   turns_from same p n (point c ∷ V) R own h q eq =
-      absurd (omega ((held_now V h.2).1, counts n own.0))
+      absurd (omega ((held_now V h.2).1, one_if_same (ℕ_discrete _ p) n own.0))
   turns_from same p n (act (res a x r) ∷ V) R own h q eq = elim q [ ]
   turns_from same p n [ act (inv a x o) ] R own h q eq = turns_waiting
   turns_from same p n (act (inv a x o) ∷ act (inv a' x' o') ∷ V) R own h q eq =
       absurd (no_inv_inv q)
   turns_from same p n (act (inv a x o) ∷ act (res a' x' r) ∷ V) R own h q eq =
-      absurd (omega ((held_now V h.2.2).0, counts n own.1.0))
+      absurd (omega ((held_now V h.2.2).0, one_if_same (ℕ_discrete _ p) n own.1.0))
   turns_from same p n [ act (inv a x o), point c ] R own h q eq =
       subst (λ e. Turns [ act e, point c ]) (open_call same R q eq) turns_open
   turns_from same p n (act (inv a x o) ∷ point c ∷ point d ∷ V) R own h q eq = absurd (
-      omega ((held_now V h.2.2.2).1, counts n own.0, counts n own.1.0,
-        ap (one_if (ℕ_discrete d.proc p)) (counts n own.1.0), counts (suc n) own.1.1.0))
+      omega ((held_now V h.2.2.2).1, one_if_same (ℕ_discrete _ p) n own.0,
+        one_if_same (ℕ_discrete _ p) n own.1.0,
+        ap (one_if (ℕ_discrete d.proc p)) (one_if_same (ℕ_discrete _ p) n own.1.0),
+        one_if_same (ℕ_discrete _ p) (suc n) own.1.1.0))
   turns_from same p n (act (inv a x o) ∷ point c ∷ act (inv a' x' o') ∷ V) R own h q eq =
       absurd (no_inv_inv q)
   turns_from same p n (act (inv a x o) ∷ point c ∷ act (res a' x' r) ∷ V) R own h q eq =
@@ -543,10 +530,11 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
 
       held : Held p (suc n) (suc n) (suc n) V
       held =
-          subst (λ z. Held p z (suc n) (suc n) V) (counts n own.1.1.0)
-            (subst (λ z. Held p (one_if (ℕ_discrete a' p) n) z (suc n) V) (counts n own.1.0)
+          subst (λ z. Held p z (suc n) (suc n) V) (one_if_same (ℕ_discrete _ p) n own.1.1.0)
+            (subst (λ z. Held p (one_if (ℕ_discrete a' p) n) z (suc n) V)
+              (one_if_same (ℕ_discrete _ p) n own.1.0)
               (subst (λ z. Held p (one_if (ℕ_discrete a' p) n) (one_if (ℕ_discrete c.proc p) n) z V)
-                (counts n own.0) h.2.2.2))
+                (one_if_same (ℕ_discrete _ p) n own.0) h.2.2.2))
 
   one_if_plus : {p q : ℕ} (d : Dec (q ≡ p)) (n : ℕ) → n + one_if d 0 ≡ one_if d n
   one_if_plus (yes _) n = omega
@@ -559,9 +547,6 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
 
   mod _ {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp} {H : History Obj Op Resp}
       (L : Linearizable same specs H) where
-    abbrev H' : History Obj Op Resp
-    H' = H ++ map reply L.l1.replies
-
     abbrev S : List (Call Obj Op Resp)
     S = L.l1.order
 

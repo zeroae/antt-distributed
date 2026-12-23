@@ -11,8 +11,8 @@ from distributed.Consistency.HistoryParts use
     Place, invoked_in, no_reply, one_if_le, one_if_same, place, responded_in, returned_before_call,
     returned_events, returned_in_order, split_exec
 from distributed.Consistency.Linearizability use
-    Call, History, Linearizable, SeqConsistent, Sequential, any_process, called, events, inv,
-    keep_if, one_if, reply, res, returned, seq_call, seq_done, seq_open
+    Before, Call, History, Linearizable, SeqConsistent, Sequential, any_process, called, events,
+    inv, keep_if, one_if, reply, res, returned, seq_call, seq_done, seq_open
 from distributed.Consistency.LinearizationPoints use
     Turns, act, linearizable_iff_points, point, turns_call, turns_done, turns_open
 from distributed.Impossibility.Cap use
@@ -37,6 +37,29 @@ abbrev pub pending_write_then_read : ℕ → History SingleObj RegOp RegResp
 pending_write_then_read v =
     [ inv 1 reg0 (reg_write 1), inv 2 reg0 reg_read, res 2 reg0 (read_val v) ]
 
+-- Both processes are called before the first response, so no operation is before another. That stays
+-- so when the history goes on with `K`, whose only response, if it has one, is to process 1.
+none_before : (v : ℕ) (K : History SingleObj RegOp RegResp)
+    → ((q : ℕ) → returned q K ≤ one_if (ℕ_discrete 1 q) 0)
+    → {S : History SingleObj RegOp RegResp} (a b : ℕ × ℕ)
+    → Before (pending_write_then_read v ++ K) a b
+    → Before S a b
+none_before v K few a b (zero, m, h, l) = absurd (omega m)
+none_before v K few a b (suc zero, m, h, l) = absurd (omega m)
+none_before v K few a b (suc (suc zero), m, h, l) = absurd (omega m)
+none_before v K few a b (suc (suc (suc k)), m, h, l) =
+    absurd (late (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) (few b.0) h l)
+  where
+    late : {P Q : Type 0} {c r n : ℕ} (is_1 : Dec P) (is_2 : Dec Q)
+        → r ≤ one_if is_1 0
+        → one_if is_1 (one_if is_2 c) ≤ n
+        → n < one_if is_2 r
+        → ⊥
+    late (yes _) (yes _) f h l = omega (f, h, l)
+    late (yes _) (no _) f h l = omega (f, h, l)
+    late (no _) (yes _) f h l = omega (f, h, l)
+    late (no _) (no _) f h l = omega (f, h, l)
+
 -- The read may give the new value `1`. The write took effect: it is given a response, at the end of
 -- the history, and stands before the read in the sequential history.
 pub pending_write_may_be_read :
@@ -50,7 +73,7 @@ pending_write_may_be_read = record {
     equivalent = λ p. eq p (ℕ_discrete 1 p) (ℕ_discrete 2 p);
     legal = λ x. (1, seq_step step_write (seq_step step_read seq_nil));
   };
-  l2 = λ a b (k, m, h, l). absurd (none k a b m h l);
+  l2 = none_before 1 [ res 1 reg0 write_ok ] λ q. omega;
 }
   where
     S : List (Call SingleObj RegOp RegResp)
@@ -81,39 +104,13 @@ pending_write_may_be_read = record {
     eq p (no _) (yes _) = refl
     eq p (no _) (no _) = refl
 
-    H' : History SingleObj RegOp RegResp
-    H' = pending_write_then_read 1 ++ [ res 1 reg0 write_ok ]
-
-    -- Both processes were called before the first response, so no operation is before another.
-    late : (n : ℕ) {q : ℕ} (is_1 : Dec (1 ≡ q)) (is_2 : Dec (2 ≡ q))
-        → one_if is_1 (one_if is_2 0) ≤ n
-        → n < one_if is_2 (one_if is_1 0)
-        → ⊥
-    late n (yes _) (yes _) h l = absurd (omega (h, l))
-    late n (yes _) (no _) h l = absurd (omega (h, l))
-    late n (no _) (yes _) h l = absurd (omega (h, l))
-    late n (no _) (no _) h l = absurd (omega (h, l))
-
-    none : (k : ℕ) (a b : ℕ × ℕ)
-        → a.1 < returned a.0 (take k H')
-        → called b.0 (take k H') ≤ b.1
-        → b.1 < returned b.0 H'
-        → ⊥
-    none zero a b m h l = absurd (omega m)
-    none (suc zero) a b m h l = absurd (omega m)
-    none (suc (suc zero)) a b m h l = absurd (omega m)
-    none (suc (suc (suc zero))) a b m h l = late b.1 (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) h l
-    none (suc (suc (suc (suc zero)))) a b m h l = late b.1 (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) h l
-    none (suc (suc (suc (suc (suc k))))) a b m h l =
-        late b.1 (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) h l
-
 -- The same, by linearization points (Claim 1 of the 2021 paper). One point for each operation is
 -- enough: that of the write stands after its invocation, though it has no response, and that of the
 -- read stands between the read's invocation and response.
-pub pending_write_has_a_point :
+pub pending_write_may_be_read_by_points :
     Linearizable one_object (λ _. any_process atomic_reg_spec) (pending_write_then_read 1)
 unfolding ℕ_discrete
-pending_write_has_a_point = linearizable_iff_points.1 record {
+pending_write_may_be_read_by_points = linearizable_iff_points.1 record {
   steps = [ act (inv 1 reg0 (reg_write 1)), point (call 1 (reg_write 1) write_ok),
       act (inv 2 reg0 reg_read), point (call 2 reg_read (read_val 1)),
       act (res 2 reg0 (read_val 1)) ];
@@ -147,7 +144,7 @@ pending_write_may_be_unread = record {
     equivalent = λ p. refl;
     legal = λ x. (0, seq_step step_read seq_nil);
   };
-  l2 = λ a b (k, m, h, l). absurd (none k a b m h l);
+  l2 = none_before 0 [] λ q. omega;
 }
   where
     wf : (p : ℕ) (is_1 : Dec (1 ≡ p)) (is_2 : Dec (2 ≡ p))
@@ -159,29 +156,6 @@ pending_write_may_be_unread = record {
     wf p (yes _) (no _) = seq_open
     wf p (no _) (yes _) = seq_call seq_done
     wf p (no _) (no _) = seq_done
-
-    late : (n : ℕ) {q : ℕ} (is_1 : Dec (1 ≡ q)) (is_2 : Dec (2 ≡ q))
-        → one_if is_1 (one_if is_2 0) ≤ n
-        → n < one_if is_2 0
-        → ⊥
-    late n (yes _) (yes _) h l = absurd (omega (h, l))
-    late n (yes _) (no _) h l = absurd (omega (h, l))
-    late n (no _) (yes _) h l = absurd (omega (h, l))
-    late n (no _) (no _) h l = absurd (omega (h, l))
-
-    H : History SingleObj RegOp RegResp
-    H = pending_write_then_read 0
-
-    none : (k : ℕ) (a b : ℕ × ℕ)
-        → a.1 < returned a.0 (take k H)
-        → called b.0 (take k H) ≤ b.1
-        → b.1 < returned b.0 H
-        → ⊥
-    none zero a b m h l = absurd (omega m)
-    none (suc zero) a b m h l = absurd (omega m)
-    none (suc (suc zero)) a b m h l = absurd (omega m)
-    none (suc (suc (suc zero))) a b m h l = late b.1 (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) h l
-    none (suc (suc (suc (suc k)))) a b m h l = late b.1 (ℕ_discrete 1 b.0) (ℕ_discrete 2 b.0) h l
 
 -- The read gives no other value.
 pub read_gives_old_or_new : (v : ℕ)
