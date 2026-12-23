@@ -28,8 +28,8 @@ participates input = true
 participates output = true
 participates internal = true
 
--- Predicate classifying whether an action is external (input or output). Nothing below uses it:
--- the module has no notion of an external trace.
+-- Predicate classifying whether an action is external (input or output). What a run shows of these
+-- actions is its external trace (`ExternalTrace` in `Transition.Pasting`).
 abbrev pub is_external : ActRole → Bool
 is_external absent = false
 is_external input = true
@@ -112,7 +112,7 @@ abbrev pub CompStep {ℓ κ} : {Act : Type κ} (A : IOA {ℓ, κ} Act) → A.Sta
 CompStep A s a t = cond (participates (A.role a)) (A.Step s a t) (s ≡ t)
 
 -- An output or an internal action: the automaton itself decides when to take it.
-abbrev is_local : ActRole → Bool
+abbrev pub is_local : ActRole → Bool
 is_local absent = false
 is_local input = false
 is_local output = true
@@ -131,13 +131,13 @@ internal_only output e = absurd (false≢true e)
 internal_only internal e = refl
 
 -- A test of roles that two roles together pass exactly when one of them does.
-abbrev Spreads : (ActRole → Bool) → Type 0
+abbrev pub Spreads : (ActRole → Bool) → Type 0
 Spreads q = (q absent ≡ false) × ((r s : ActRole) → q (compose_role r s) ≡ (q r || q s))
 
-participates_spreads : Spreads participates
+pub participates_spreads : Spreads participates
 participates_spreads = (refl, λ r s. grind_qf)
 
-local_spreads : Spreads is_local
+pub local_spreads : Spreads is_local
 local_spreads = (refl, λ r s. grind_qf)
 
 internal_spreads : Spreads is_internal
@@ -198,13 +198,16 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
     abbrev pub role_all : Act → ActRole
     role_all a = role_below (C.finitely_many a).0 a
 
-    some_component : (q : ActRole → Bool)
+    -- If the composition's role of an action passes such a test, so does the role that some component
+    -- gives it.
+    pub some_component : (q : ActRole → Bool)
         → Spreads q
         → (a : Act) → q (role_all a) ≡ true
         → (i : I) × (q ((A i).role a) ≡ true)
     some_component q sp a = below_some q sp a (C.finitely_many a).0
 
-    of_component : (q : ActRole → Bool)
+    -- If the role that a component gives an action passes such a test, so does the composition's.
+    pub of_component : (q : ActRole → Bool)
         → Spreads q
         → (i : I) (a : Act) → q ((A i).role a) ≡ true
         → q (role_all a) ≡ true
@@ -269,7 +272,7 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA
 
     -- An action that a component has, and not as an internal action, is not internal to the
     -- composition. This is where the privacy of internal actions is used.
-    not_internal : (i : I) (a : Act)
+    pub not_internal : (i : I) (a : Act)
         → participates ((A i).role a) ≡ true
         → (A i).role a ≢ internal
         → role_all a ≢ internal

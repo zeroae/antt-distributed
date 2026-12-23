@@ -245,8 +245,20 @@ mod _ {κ ο} {A : Type κ} {Obs : Type ο} (obs : A → Option Obs) where
       go xs none = refl
       go xs (some a) = seen (observe obs xs) (obs a) ∙ sym (filter_map-append obs xs [ a ])
 
+  -- Observing two sequences that are the same gives two that are the same.
+  pub same_observe : {α β : Seq A} → Same α β → Same (observe_seq obs α) (observe_seq obs β)
+  same_observe {α} {β} h = (there α β h.0, there β α h.1)
+    where
+      there : (α β : Seq A)
+          → ((n : ℕ) → (m : ℕ) × (items β m ≡ items α n))
+          → (n : ℕ) → (m : ℕ) × (items (observe_seq obs β) m ≡ items (observe_seq obs α) n)
+      there α β h n =
+          let m = h n in
+          (m.0, items_observe_seq β m.0 ∙ ap (observe obs) m.1 ∙ sym (items_observe_seq α n))
+
   -- What is seen of a list, taken as a sequence, is the same as what `observe` gives of it.
-  of_list_observe : (xs : List A) → Same (observe_seq obs (of_list xs)) (of_list (observe obs xs))
+  pub of_list_observe :
+      (xs : List A) → Same (observe_seq obs (of_list xs)) (of_list (observe obs xs))
   unfolding filter_map Option-elim
   of_list_observe [] = same_refl (of_list [])
   of_list_observe (x ∷ xs) = go (obs x) refl (of_list_observe xs)
