@@ -1,0 +1,28 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Lamport's rule SF1 for strong fairness, with no premise but those that he prints.
+-- Follows Lamport (1994), "The Temporal Logic of Actions", Fig. 5.
+from distributed.Transition.Progress use
+    Angle, EnabledStep, LiftStep, SF, Square, markov_gives_lamport_sf1
+from distributed.Transition.Temporal use Always, Behavior, Eventually, LeadsTo, LiftPred
+from distributed_classical.Omniscience use lem_gives_markov
+from std.Logic use ◌⊎◌
+
+-- `markov_gives_lamport_sf1` assumes Markov's principle, which excluded middle gives. The words of the
+-- rule are read as in the main library: "or" is a choice, "eventually" gives the position, and
+-- "Enabled" gives the new state.
+pub lamport_sf1 {ℓ μ ν ξ} :
+    {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
+    (F : Behavior S → Type ξ)
+    → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+    → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+    → ((τ : Behavior S)
+        → Always (LiftPred P) τ
+        → Always (LiftStep (Square N f)) τ
+        → Always F τ
+        → Eventually (LiftPred (EnabledStep (Angle A f))) τ)
+    → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+    → SF f A σ
+    → Always F σ
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+lamport_sf1 N A f P Q F = markov_gives_lamport_sf1 N A f P Q lem_gives_markov F

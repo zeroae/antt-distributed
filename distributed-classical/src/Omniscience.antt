@@ -1,8 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Excluded middle gives the limited principle of omniscience, which some theorems of the main
--- library assume.
+-- Excluded middle gives the limited principle of omniscience and Markov's principle, which some
+-- theorems of the main library assume.
 from Prim.Axiom use lem
+from distributed.Transition.Progress use Markov, lpo_gives_markov
 from distributed.Transition.Temporal use Seq
 from distributed.Transition.Unpaused use
     IsNext, LPO, NextItem, item_or_pause, next_item, next_item_unique
@@ -26,3 +27,7 @@ lem_gives_lpo α = elim (lem (NextItem α 0) (first_mark_prop α)) [
     | inr here ↦ here
   ]
 ]
+
+-- A sequence of marks that is not without a mark has one somewhere.
+pub lem_gives_markov : Markov
+lem_gives_markov = lpo_gives_markov lem_gives_lpo

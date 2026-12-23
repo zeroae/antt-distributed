@@ -1,0 +1,89 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What fair runs for all systems take for granted. If from each state of every system there is a run
+-- that is weakly fair to each of countably many sets of transitions (`FairRunsExist`), then excluded
+-- middle holds and dependent choice holds. That is proved here with no axiom. The classical library
+-- proves the converse.
+-- Lemma 18 of Lynch & Tuttle (1987), MIT/LCS/TR-387, extends any finite execution to a fair one, with
+-- no condition. It is about classes of actions, not any sets of transitions, and what it needs is not
+-- proved here.
+from Prim.Axiom use Lem
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use Fragment, StepOrPause, WeakFair
+from distributed.Transition.Unpaused use next_item, state_kept
+from std.HLevel use prop→set
+from std.Logic use Dec-prop, inl, inr, ∥∥₁_elim, ∥∥₁_map
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- Dependent choice, for sets: if a step of `R` leads on from every point, then from every point a
+-- sequence of steps goes on for ever. `∥ … ∥₁` says that something exists, without naming it.
+abbrev pub DependentChoice {ℓ} : Type (ℓ + 1)
+DependentChoice =
+    (A : Type ℓ)
+    → IsSet A
+    → (R : A → A → Type ℓ) → ((a b : A) → IsSet (R a b))
+    → ((a : A) → ∥ ((b : A) × R a b) ∥₁)
+    → (a : A) → ∥ ((f : ℕ → A) × (f 0 ≡ a) × ((n : ℕ) → R (f n) (f (suc n)))) ∥₁
+
+-- Fair runs for all systems: from each state of each system there is a run that is weakly fair to
+-- each of countably many sets of transitions. States, actions and transitions are sets.
+abbrev pub FairRunsExist {ℓ} : Type (ℓ + 1)
+FairRunsExist =
+    (M : LTS {ℓ, ℓ}) (K : ℕ → M.State → M.Action → M.State → Type ℓ)
+    → IsSet M.State
+    → IsSet M.Action
+    → ((c : ℕ) (s t : M.State) (a : M.Action) → IsSet (K c s a t))
+    → ((c : ℕ) (s t : M.State) (a : M.Action) → K c s a t → M.Step s a t)
+    → (s : M.State) → ∥ ((r : Fragment M) × (r.state 0 ≡ s) × ((c : ℕ) → WeakFair r (K c))) ∥₁
+
+-- Fair runs for all systems give excluded middle. For a proposition `P`, take the system with one
+-- state and one action, whose step is a proof of `P`. A fair run takes the step, or shows that there
+-- is none.
+pub fair_runs_give_lem {ℓ} : FairRunsExist {ℓ} → Lem {ℓ}
+fair_runs_give_lem all P prop =
+    ∥∥₁_elim (all M (λ c s a t. P) hlevel hlevel (λ c s t a. prop→set prop) (λ c s t a p. p) tt)
+      (Dec-prop prop)
+      λ (r, _, fair). elim (fair 0 0).2 [
+        | inl (a, on, p) ↦ yes p
+        | inr none_enabled ↦ no λ p. none_enabled (tt, tt, p)
+      ]
+  where
+    M : LTS {ℓ, ℓ}
+    M = record { State = Unit; Action = Unit; Init = λ s. Unit; Step = λ s a t. P }
+
+-- Fair runs for all systems give dependent choice. The steps of the system are those of `R`. Some
+-- step is always enabled, so a fair run steps again and again, and its states are the sequence.
+pub fair_runs_give_choice {ℓ} : FairRunsExist {ℓ} → DependentChoice {ℓ}
+fair_runs_give_choice all A setA R setR on a =
+    ∥∥₁_map (all M (λ c s u t. R s t) setA hlevel (λ c s t u. setR s t) (λ c s t u h. h) a)
+      λ (r, start, fair). path r start (fair 0)
+  where
+    M : LTS {ℓ, ℓ}
+    M = record { State = A; Action = Unit; Init = λ s. Unit; Step = λ s u t. R s t }
+
+    path : (r : Fragment M)
+        → r.state 0 ≡ a
+        → WeakFair r (λ s u t. R s t)
+        → (f : ℕ → A) × (f 0 ≡ a) × ((n : ℕ) → R (f n) (f (suc n)))
+    path r start fair = (λ n. r.state (place n), start, λ n. (hop (place n)).1)
+      where
+        -- The next step from position `p` on starts in the state at `p`: only pauses are between.
+        hop : (p : ℕ) → (n : ℕ) × R (r.state p) (r.state (suc n))
+        hop p =
+            let (m, le, c) = fair p in
+            elim c [
+              | inr none_enabled ↦
+                  absurd
+                    (∥∥₁_elim (on (r.state m)) (λ x y. absurd x) λ (b, h). none_enabled (tt, b, h))
+              | inl (u, here, _) ↦
+                  let (n, (v, le', there, quiet)) =
+                    next_item {α = r.act} (m - p) p (ap r.act (omega le) ∙ here) in
+                  (n,
+                    subst (λ s. R s (r.state (suc n))) (sym (state_kept r p n le' quiet))
+                      (subst (λ o. StepOrPause M (r.state n) o (r.state (suc n))) there (r.next n)))
+            ]
+
+        place : ℕ → ℕ
+        place zero = 0
+        place (suc n) = suc (hop (place n)).0

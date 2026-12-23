@@ -1,0 +1,24 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Our fairness gives the forms that Lamport (1994) and Lynch & Tuttle (1989) print, with no
+-- assumption. The theorems of the main library assume the limited principle of omniscience, which
+-- excluded middle gives.
+from distributed.Transition.LTS use LTS
+from distributed.Transition.PrintedFairness use
+    lpo_gives_lamport_strong_fair, lpo_gives_lamport_weak_fair, lpo_gives_lynch_tuttle_fair
+from distributed.Transition.Temporal use
+    Fragment, LamportStrongFair, LamportWeakFair, LynchTuttleFair, StrongFair, WeakFair
+from distributed_classical.Omniscience use lem_gives_lpo
+
+mod _ {ℓ κ α} {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α) where
+  -- Weak fairness implies Lamport's formula 17 (1994, p. 13).
+  pub weak_fair_implies_lamport_weak : WeakFair r K → LamportWeakFair r K
+  weak_fair_implies_lamport_weak = lpo_gives_lamport_weak_fair lem_gives_lpo r K
+
+  -- Strong fairness implies Lamport's formula 18 (1994, p. 13).
+  pub strong_fair_implies_lamport_strong : StrongFair r K → LamportStrongFair r K
+  strong_fair_implies_lamport_strong = lpo_gives_lamport_strong_fair lem_gives_lpo r K
+
+  -- Weak fairness implies what a fair execution of Lynch and Tuttle (1989, p. 230) owes one class.
+  pub weak_fair_implies_lynch_tuttle : WeakFair r K → LynchTuttleFair r K
+  weak_fair_implies_lynch_tuttle = lpo_gives_lynch_tuttle_fair lem_gives_lpo r K

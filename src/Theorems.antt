@@ -6,7 +6,8 @@
 -- A name says what is stated. Where the statement is only a part of a known result, its comment
 -- says what is missing, and the README section "What the theorems say, and what they do not" gives
 -- the detail.
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Axiom use Lem
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
@@ -51,16 +52,25 @@ use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
 from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
+use distributed.Transition.DependentChoice
+from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
+use distributed.Transition.FairExtension
+from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom, StrongIf
 use distributed.Transition.IOA
 from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restrict_trace, to_lts
 use distributed.Transition.LTS
 from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
+use distributed.Transition.PrintedFairness
+use distributed.Transition.Progress
+from distributed.Transition.Progress use
+    Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
 use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, Fragment, LeadsTo, LiftPred, Run, RunTrace, Same, StateWeakFairness, items,
-    of_list
+    Always, Behavior, ByClass, Enabled, EndsAt, Eventually, Fragment, LamportStrongFair,
+    LamportWeakFair, LeadsTo, LiftPred, LynchTuttleFair, Run, RunTrace, Same, StrongFair, WeakFair,
+    items, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
 from std.Bool use Bool, false, true
@@ -124,14 +134,24 @@ pub finite_trace_iff {ℓ κ ο} :
 finite_trace_iff = Temporal.finite_trace_iff
 
 -- Every run gives an unpaused run, which is a run of Lynch & Tuttle (1989), with the same start and
--- the same actions in order. It holds from any start state. It is proved from the limited principle
--- of omniscience (`LPO`): every sequence of marks has a mark somewhere, or has none. The paper has no
+-- the same actions in order. The new run is weakly fair, and strongly fair, to every set of
+-- transitions to which the old one is. What holds of each transition of the old run holds of each one
+-- of the new run. It holds from any start state. It is proved from the limited principle of
+-- omniscience (`LPO`): every sequence of marks has a mark somewhere, or has none. The paper has no
 -- such assumption, since its runs never pause. The classical library proves the principle from
 -- excluded middle, and has this theorem with no assumption (`unpaused_run`).
-pub lpo_gives_unpaused_run {ℓ κ} : {M : LTS {ℓ, κ}}
+pub lpo_gives_unpaused_run {ℓ κ α β} : {M : LTS {ℓ, κ}}
     → LPO
     → (r : Fragment M)
-    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+    → (u : Fragment M) × Unpaused u.act
+      × (u.state 0 ≡ r.state 0)
+      × Same r.act u.act
+      × ((K : M.State → M.Action → M.State → Type α)
+          → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
+      × ((J : M.State → M.Action → M.State → Type β)
+          → ((n : ℕ) (a : M.Action) → r.act n ≡ some a → J (r.state n) a (r.state (suc n)))
+          → (n : ℕ) (a : M.Action) → u.act n ≡ some a
+          → J (u.state n) a (u.state (suc n)))
 lpo_gives_unpaused_run = Unpaused.lpo_gives_unpaused_run
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
@@ -143,16 +163,249 @@ pub leads_to_trans {ℓ μ ν ξ} :
 leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ} =
     Temporal.leads_to_trans {S = S} {P = P} {Q = Q} {R = R} {σ = σ}
 
--- Constructive WF1 (contrapositive weak-fairness refutation, zero axioms). `En` and `Taken` are
--- state predicates, not actions of a transition system.
-pub wf_refutes_forever {ℓ μ ν ξ} :
-    {S : Type ℓ} {P : S → Type μ} {En : S → Type ν} {Taken : S → Type ξ} {σ : Behavior S}
-    → StateWeakFairness En Taken σ
-    → ((s : S) → P s → En s)
-    → ((s : S) → P s → Taken s → ⊥)
-    → Always (LiftPred P) σ
+-- Strong fairness implies weak fairness (Lamport 1994, p. 13), for a run `r` and a set `K` of
+-- transitions: old state, action, new state.
+pub strong_fair_implies_weak {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → StrongFair r K
+    → WeakFair r K
+strong_fair_implies_weak = Temporal.strong_fair_implies_weak
+
+-- A run that ends is weakly fair to a set of transitions exactly when no transition of the set is
+-- enabled in its last state (Lynch & Tuttle 1989, p. 230, the first clause).
+pub weak_fair_finite_iff {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α) (e : ℕ)
+    → EndsAt r e
+    → WeakFair r K ↔ (Enabled K (r.state e) → ⊥)
+weak_fair_finite_iff = Temporal.weak_fair_finite_iff
+
+-- For a run that ends, strong fairness says the same.
+pub strong_fair_finite_iff {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α) (e : ℕ)
+    → EndsAt r e
+    → StrongFair r K ↔ (Enabled K (r.state e) → ⊥)
+strong_fair_finite_iff = Temporal.strong_fair_finite_iff
+
+-- Lamport's formula 17 (1994, p. 13) implies weak fairness. For his `WF_f(A)`, the set is
+-- `Changing f K`.
+pub lamport_weak_implies_weak_fair {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → LamportWeakFair r K
+    → WeakFair r K
+lamport_weak_implies_weak_fair = Temporal.lamport_weak_implies_weak_fair
+
+-- Lamport's formula 18 (1994, p. 13) implies strong fairness. For his `SF_f(A)`, the set is
+-- `Changing f K`.
+pub lamport_strong_implies_strong_fair {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → LamportStrongFair r K
+    → StrongFair r K
+lamport_strong_implies_strong_fair = Temporal.lamport_strong_implies_strong_fair
+
+-- What a fair execution of Lynch & Tuttle (1989, p. 230) owes a class implies weak fairness. For a
+-- class `C` of actions, the set is `ByClass C`.
+pub lynch_tuttle_implies_weak_fair {ℓ κ α} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    → LynchTuttleFair r K
+    → WeakFair r K
+lynch_tuttle_implies_weak_fair = Temporal.lynch_tuttle_implies_weak_fair
+
+-- Weak fairness gives Lamport's formula 17 (1994, p. 13): transitions of `K` are taken again and
+-- again, or `K` is again and again not enabled. It is proved from the limited principle of
+-- omniscience (`LPO`), which says which of the two holds. The classical library has it with no
+-- assumption (`weak_fair_implies_lamport_weak`).
+pub lpo_gives_lamport_weak_fair {ℓ κ α} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M) (K : M.State → M.Action → M.State → Type α) → WeakFair r K
+    → LamportWeakFair r K
+lpo_gives_lamport_weak_fair = PrintedFairness.lpo_gives_lamport_weak_fair
+
+-- Strong fairness gives Lamport's formula 18 (1994, p. 13): transitions of `K` are taken again and
+-- again, or `K` is not enabled from some position on. It is proved from the limited principle of
+-- omniscience (`LPO`). The classical library has it with no assumption
+-- (`strong_fair_implies_lamport_strong`).
+pub lpo_gives_lamport_strong_fair {ℓ κ α} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M) (K : M.State → M.Action → M.State → Type α) → StrongFair r K
+    → LamportStrongFair r K
+lpo_gives_lamport_strong_fair = PrintedFairness.lpo_gives_lamport_strong_fair
+
+-- Weak fairness gives what a fair execution of Lynch & Tuttle (1989, p. 230) owes a class, which
+-- first says whether the run is finite. It is proved from the limited principle of omniscience
+-- (`LPO`). The classical library has it with no assumption (`weak_fair_implies_lynch_tuttle`).
+pub lpo_gives_lynch_tuttle_fair {ℓ κ α} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M) (K : M.State → M.Action → M.State → Type α) → WeakFair r K
+    → LynchTuttleFair r K
+lpo_gives_lynch_tuttle_fair = PrintedFairness.lpo_gives_lynch_tuttle_fair
+
+-- WF1 on a run of a transition system (after Lamport 1994, Fig. 5): every step from `P` keeps `P` or
+-- reaches `Q`, a step from `P` in the set `K` reaches `Q`, and `K` is enabled wherever `P` holds. Then
+-- on a run that is weakly fair to `K`, `P` leads to `Q`.
+pub weak_leads_to {ℓ κ α μ ν} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (P : M.State → Type μ) (Q : M.State → Type ν)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → K s a t → Q t)
+    → ((s : M.State) → P s → Enabled K s)
+    → WeakFair r K
+    → LeadsTo (LiftPred P) (LiftPred Q) r.state
+weak_leads_to = Progress.weak_leads_to
+
+-- WF1 as printed (Lamport 1994, Fig. 5). `N` and `A` are his actions, relations between two states,
+-- and `f` is a state function. `Square N f` is his `[N]_f`, `Angle A f` is `⟨A⟩_f`, and `WF f A` is
+-- `WF_f(A)`, his formula 17. The three premises are those above the line, and what follows them is
+-- `□[N]_f ∧ WF_f(A) ⇒ (P ↝ Q)`. It has no other premise. Its words are read as in the rest of the
+-- library, so a proof of a premise gives more than the paper asks: "or" is a choice, in the first
+-- premise and in `WF_f(A)`; "eventually" gives the position; and "Enabled" gives the new state.
+pub lamport_wf1 {ℓ μ ν} :
+    {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
+    → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+    → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+    → ((s : S) → P s → EnabledStep (Angle A f) s)
+    → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+    → WF f A σ
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+lamport_wf1 = Progress.lamport_wf1
+
+-- A rule for strong fairness on a run, with no axiom and no principle assumed. The first two premises
+-- are those of WF1. The third is about the run: from each position with `P`, it gives a later one
+-- where `K` is enabled or `Q` holds.
+pub strong_leads_to {ℓ κ α μ ν} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (P : M.State → Type μ) (Q : M.State → Type ν)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → K s a t → Q t)
+    → ((n : ℕ) → P (r.state n) → (m : ℕ) × (n ≤ m) × (Enabled K (r.state m) ⊎ Q (r.state m)))
+    → StrongFair r K
+    → LeadsTo (LiftPred P) (LiftPred Q) r.state
+strong_leads_to = Progress.strong_leads_to
+
+-- SF1 on a run of a transition system (after Lamport 1994, Fig. 5), with `F` a predicate on runs, and
+-- `from_on n r` the part of `r` from position `n` on. The third premise is about every run of the
+-- system on which `P` and `F` hold from every position on: `K` is enabled at some position of it. The
+-- last premise is that `F` holds on every later part of `r`, and on every later part of that. It is
+-- proved from Markov's principle (`Markov`): a sequence of marks that is not without a mark has one
+-- somewhere. That is not a hypothesis of the paper.
+pub markov_gives_strong_leads_to {ℓ κ α μ ν ξ} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (P : M.State → Type μ) (Q : M.State → Type ν)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t)
+    → ((s t : M.State) (a : M.Action) → P s → M.Step s a t → K s a t → Q t)
+    → Markov
+    → (F : Fragment M → Type ξ)
+    → ((r' : Fragment M)
+        → ((n : ℕ) → P (r'.state n))
+        → ((n : ℕ) → F (from_on n r'))
+        → (n : ℕ) × Enabled K (r'.state n))
+    → StrongFair r K
+    → ((n k : ℕ) → F (from_on k (from_on n r)))
+    → LeadsTo (LiftPred P) (LiftPred Q) r.state
+markov_gives_strong_leads_to = Progress.markov_gives_strong_leads_to
+
+-- SF1 as printed (Lamport 1994, Fig. 5), his temporal formula `F` included. `SF f A` is `SF_f(A)`, his
+-- formula 18, and the other names are those of `lamport_wf1`. What follows the three premises is
+-- `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`. It is proved from Markov's principle (`Markov`), which is not a
+-- hypothesis of the paper. "Or", "eventually" and "Enabled" are read as in `lamport_wf1`, so the third
+-- premise gives the position and the new state. The classical library has the rule without the
+-- principle (`lamport_sf1`).
+pub markov_gives_lamport_sf1 {ℓ μ ν ξ} :
+    {S V : Type ℓ} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν)
+    → Markov
+    → (F : Behavior S → Type ξ) → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+    → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+    → ((τ : Behavior S)
+        → Always (LiftPred P) τ
+        → Always (LiftStep (Square N f)) τ
+        → Always F τ
+        → Eventually (LiftPred (EnabledStep (Angle A f))) τ)
+    → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+    → SF f A σ
+    → Always F σ
+    → LeadsTo (LiftPred P) (LiftPred Q) σ
+markov_gives_lamport_sf1 = Progress.markov_gives_lamport_sf1
+
+-- WF1 by contradiction: on a run that is weakly fair to `K`, a predicate that implies that `K` is
+-- enabled, and that no transition of `K` keeps, does not hold at every position.
+pub weak_fair_refutes_forever {ℓ κ α μ} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (K : M.State → M.Action → M.State → Type α)
+    (P : M.State → Type μ)
+    → WeakFair r K
+    → ((s : M.State) → P s → Enabled K s)
+    → ((s t : M.State) (a : M.Action) → P s → K s a t → P t → ⊥)
+    → ((n : ℕ) → P (r.state n))
     → ⊥
-wf_refutes_forever {σ = σ} = Temporal.wf_refutes_forever {σ = σ}
+weak_fair_refutes_forever = Progress.weak_fair_refutes_forever
+
+-- Every finite execution has a fair extension (after Lynch & Tuttle 1987, Lemma 18). `K` is a
+-- countable family of sets of transitions, and `G` holds the transitions that the added part may
+-- take. The run begins with the given execution `ex` itself, with its actions and each of its states,
+-- and the last state of `ex` is at position `e` (`Begins`). From there on, each of its transitions is
+-- in `G` and in some set of the family. It is weakly fair to every set, and takes again and again
+-- each set that is enabled again and again (`StrongIf`).
+-- The condition `Offers` is not in the papers: in each state, each set names one of its transitions
+-- that is in `G`, or shows that it has none at all. Nothing else is assumed.
+pub extends_fairly {ℓ κ α β ι} :
+    {M : LTS {ℓ, κ}} {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+    (G : M.State → M.Action → M.State → Type β)
+    → Countable Class
+    → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+    → ((c : Class) (s : M.State) → Offers (K c) G s)
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
+      × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
+      × ((c : Class) → WeakFair r (K c) × StrongIf r (K c))
+extends_fairly = FairExtension.extends_fairly
+
+-- The same extension is strongly fair to every set, so SF1 is about something too. It is proved from
+-- the limited principle of omniscience (`LPO`), and `Offers` is again a condition. The classical
+-- library has it without the principle (`strong_fair_extension`).
+pub lpo_gives_strong_fair_extension {ℓ κ α β ι} : {M : LTS {ℓ, κ}}
+    → LPO
+    → {Class : Type ι} (K : Class → M.State → M.Action → M.State → Type α)
+      (G : M.State → M.Action → M.State → Type β)
+    → Countable Class
+    → ((s t : M.State) (a : M.Action) → G s a t → M.Step s a t)
+    → ((c : Class) (s : M.State) → Offers (K c) G s)
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
+      × OnlyFrom r e (λ s a t. G s a t × ((c : Class) × K c s a t))
+      × ((c : Class) → StrongFair r (K c))
+lpo_gives_strong_fair_extension = FairExtension.lpo_gives_strong_fair_extension
+
+-- Lemma 18 of Lynch & Tuttle (1987, MIT/LCS/TR-387, p. 33), with a condition that the paper does not
+-- have: every finite execution extends to a fair execution. `C` holds the classes of actions. The run
+-- begins with the given execution itself, with its actions and each of its states, and the last of
+-- them is at position `e` (`Begins`). Each action after that is in a class, there is no pause before
+-- the end of the run, and it is a fair execution as Lynch & Tuttle (1989, p. 230) define it. The
+-- condition is the second premise after `C`: each class says in each state whether it is enabled. It
+-- is proved from the limited principle of omniscience (`LPO`), which the paper does not state either.
+-- The classical library has the lemma without the condition, from dependent choice
+-- (`choice_gives_lynch_tuttle_extension`).
+pub lpo_gives_lynch_tuttle_extension {ℓ κ α ι} : {M : LTS {ℓ, κ}}
+    → LPO
+    → {Class : Type ι} (C : Class → M.Action → Type α) → Countable Class
+    → ((c : Class) (s : M.State)
+        → Enabled (ByClass {M = M} (C c)) s ⊎ (Enabled (ByClass {M = M} (C c)) s → ⊥))
+    → {s t : M.State} {xs : List M.Action} (ex : Exec M s xs t)
+    → (r : Fragment M) × (e : ℕ) × Begins r ex e
+      × OnlyFrom r e (λ s a t. (c : Class) × C c a)
+      × Unpaused r.act
+      × ((c : Class) → LynchTuttleFair r (ByClass {M = M} (C c)))
+lpo_gives_lynch_tuttle_extension = FairExtension.lpo_gives_lynch_tuttle_extension
+
+-- If every system has fair runs, excluded middle holds. Fair runs for all systems (`FairRunsExist`)
+-- means that from each state there is a run that is weakly fair to each of countably many sets of
+-- transitions, where states, actions and transitions are sets. Lemma 18 is about classes of actions,
+-- and this does not say what it needs. No axiom is used.
+pub fair_runs_give_lem {ℓ} : FairRunsExist {ℓ} → Lem {ℓ}
+fair_runs_give_lem = DependentChoice.fair_runs_give_lem
+
+-- If every system has fair runs, dependent choice holds too (`DependentChoice`): if a step leads on
+-- from every point of a set, then from every point a sequence of steps goes on for ever. The classical
+-- library has the converse of these two (`choice_gives_fair_runs`).
+pub fair_runs_give_choice {ℓ} : FairRunsExist {ℓ} → DependentChoice {ℓ}
+fair_runs_give_choice = DependentChoice.fair_runs_give_choice
 
 -- ---- Layer 2: Network Channels, Crash-Recovery / Fencing, Ambiguous RPCs ----
 

@@ -155,14 +155,24 @@ cap_check = cap_two_history_lemma
 `;
 
   // Uses a theorem of the classical library.
-  const classicalSrc = `from distributed.Transition.LTS use LTS
-from distributed.Transition.Temporal use Fragment, Same
+  const classicalSrc = `from Prim.Native.Nat use suc, ℕ
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use Fragment, Same, StrongFair, WeakFair
 from distributed.Transition.Unpaused use Unpaused
 from distributed_classical.Theorems use unpaused_run
+from std.Option use some
 from std.Path use ◌≡◌
 
 pub without_pauses : {M : LTS {0, 0}} (r : Fragment M)
-    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+    → (u : Fragment M) × Unpaused u.act
+      × (u.state 0 ≡ r.state 0)
+      × Same r.act u.act
+      × ((K : M.State → M.Action → M.State → Type 0)
+          → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
+      × ((J : M.State → M.Action → M.State → Type 0)
+          → ((n : ℕ) (a : M.Action) → r.act n ≡ some a → J (r.state n) a (r.state (suc n)))
+          → (n : ℕ) (a : M.Action) → u.act n ≡ some a
+          → J (u.state n) a (u.state (suc n)))
 without_pauses = unpaused_run
 `;
 

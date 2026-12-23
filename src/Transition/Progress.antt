@@ -1,0 +1,333 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Progress rules: from fairness of a run to "`P` leads to `Q`". WF1 and SF1 on a run of a transition
+-- system and as Lamport prints them, a rule for strong fairness that assumes nothing, and a form of
+-- WF1 by contradiction. SF1 as printed is proved from Markov's principle, which the theorems take as
+-- an assumption.
+-- Follows Lamport (1994), "The Temporal Logic of Actions", Fig. 5.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use
+    Always, Behavior, Enabled, Eventually, EventuallyAlways, Fragment, InfinitelyOften,
+    LamportStrongFair, LamportWeakFair, LeadsTo, LiftPred, Seq, StepOrPause, StrongFair, TakenOften,
+    Takes, WeakFair, lamport_strong_implies_strong_fair, lamport_weak_implies_weak_fair, suffix
+from distributed.Transition.Unpaused use LPO, mark, marked, unmarked
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌≡◌
+
+-- Markov's principle: a sequence of marks that is not without a mark has one somewhere.
+abbrev pub Markov : Type 0
+Markov = (α : Seq (Unit {0})) → (((n : ℕ) → α n ≡ none) → ⊥) → (n : ℕ) × (α n ≡ some tt)
+
+-- The limited principle of omniscience (`LPO`) gives Markov's principle.
+pub lpo_gives_markov : LPO → Markov
+lpo_gives_markov lpo α not_none = elim (lpo α) [
+  | inl hit ↦ hit
+  | inr no_mark ↦ absurd (not_none no_mark)
+]
+
+-- ---- On the runs of a transition system ----
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- The part of a run from position `n` on.
+  abbrev pub from_on : ℕ → Fragment M → Fragment M
+  from_on n r = record {
+    state = suffix n r.state;
+    act = λ k. r.act (n + k);
+    next = λ k.
+        subst (λ j. StepOrPause M (r.state (n + k)) (r.act (n + k)) (r.state j)) omega
+          (r.next (n + k));
+  }
+
+  mod _ {μ ν} (r : Fragment M) (P : M.State → Type μ) (Q : M.State → Type ν)
+      (keeps : (s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t) where
+    -- The walk along a run: from a position `n` with `P`, each later position still has `P`, or `Q`
+    -- was reached.
+    pub walk :
+        (n : ℕ) → P (r.state n) → (d : ℕ) → ((e : ℕ) × Q (r.state (n + e))) ⊎ P (r.state (n + d))
+    walk n pn zero = inr (subst P (ap r.state omega) pn)
+    walk n pn (suc d) = elim (walk n pn d) [
+      | inl q ↦ inl q
+      | inr pd ↦ elim (next (n + d) (r.act (n + d)) (r.next (n + d)) pd) [
+        | inl p1 ↦ inr (subst P (ap r.state omega) p1)
+        | inr q1 ↦ inl (suc d, subst Q (ap r.state omega) q1)
+      ]
+    ]
+      where
+        next : (k : ℕ) (o : Option M.Action)
+            → StepOrPause M (r.state k) o (r.state (suc k))
+            → P (r.state k)
+            → P (r.state (suc k)) ⊎ Q (r.state (suc k))
+        next k none eq pk = inl (subst P eq pk)
+        next k (some a) st pk = keeps _ _ a pk st
+
+  mod _ {α μ ν} (r : Fragment M) (K : M.State → M.Action → M.State → Type α) (P : M.State → Type μ)
+      (Q : M.State → Type ν)
+      (keeps : (s t : M.State) (a : M.Action) → P s → M.Step s a t → P t ⊎ Q t)
+      (reaches : (s t : M.State) (a : M.Action) → P s → M.Step s a t → K s a t → Q t) where
+    -- From a position `n` with `P`, if a transition of `K` is later taken, `Q` is reached.
+    pub taken_reaches :
+        (n m : ℕ) → n ≤ m → P (r.state n) → Takes r K m → (e : ℕ) × Q (r.state (n + e))
+    taken_reaches n m le pn tk = elim (walk r P Q keeps n pn (m - n)) [
+      | inl q ↦ q
+      | inr pm ↦ (suc (m - n),
+          subst Q (ap r.state omega) (
+            reaches _ _ tk.0 (subst P (ap r.state omega) pm)
+              (subst (λ o. StepOrPause M (r.state m) o (r.state (suc m))) tk.1 (r.next m)) tk.2))
+    ]
+
+    -- WF1 on a run.
+    pub weak_leads_to :
+        ((s : M.State) → P s → Enabled K s)
+        → WeakFair r K
+        → LeadsTo (LiftPred P) (LiftPred Q) r.state
+    weak_leads_to en fair n p0 =
+        let pn : P (r.state n) = subst P (ap r.state omega) p0 in
+        let f = fair n in
+        let hit : (e : ℕ) × Q (r.state (n + e)) = elim f.2 [
+          | inl tk ↦ taken_reaches n f.0 f.1 pn tk
+          | inr dis ↦ elim (walk r P Q keeps n pn (f.0 - n)) [
+            | inl q ↦ q
+            | inr pm ↦ absurd (dis (en _ (subst P (ap r.state omega) pm)))
+          ]
+        ] in
+        (hit.0, subst Q (ap r.state omega) hit.1)
+
+    -- A rule for strong fairness that assumes nothing. Its third premise is about the run: from each
+    -- position with `P`, it gives a later one where `K` is enabled or `Q` holds.
+    pub strong_leads_to :
+        ((n : ℕ) → P (r.state n) → (m : ℕ) × (n ≤ m) × (Enabled K (r.state m) ⊎ Q (r.state m)))
+        → StrongFair r K
+        → LeadsTo (LiftPred P) (LiftPred Q) r.state
+    strong_leads_to en fair n p0 =
+        let pn : P (r.state n) = subst P (ap r.state omega) p0 in
+        let hit : (e : ℕ) × Q (r.state (n + e)) = elim (fair n) [
+          | inl tk ↦ taken_reaches n tk.0 tk.1 pn tk.2
+          | inr dis ↦ elim (walk r P Q keeps n pn (dis.0 - n)) [
+            | inl q ↦ q
+            | inr pm ↦
+                let l = en dis.0 (subst P (ap r.state omega) pm) in
+                elim l.2 [
+                  | inl e ↦ absurd (dis.2 l.0 l.1 e)
+                  | inr q ↦ (l.0 - n, subst Q (ap r.state (omega (l.1, dis.1))) q)
+                ]
+          ]
+        ] in
+        (hit.0, subst Q (ap r.state omega) hit.1)
+
+    -- SF1 on a run. The third premise is about every run of the system on which `P` and `F` hold from
+    -- every position on: `K` is enabled at some position of it. The last premise is that `F` holds on
+    -- every later part of `r`, and on every later part of that. It is proved from Markov's principle
+    -- (`Markov`), which is not a hypothesis of the paper. The third premise says nothing of when `Q`
+    -- comes, so the principle is what finds the position.
+    pub markov_gives_strong_leads_to {ξ} :
+        Markov
+        → (F : Fragment M → Type ξ)
+        → ((r' : Fragment M)
+            → ((n : ℕ) → P (r'.state n))
+            → ((n : ℕ) → F (from_on n r'))
+            → (n : ℕ) × Enabled K (r'.state n))
+        → StrongFair r K
+        → ((n k : ℕ) → F (from_on k (from_on n r)))
+        → LeadsTo (LiftPred P) (LiftPred Q) r.state
+    markov_gives_strong_leads_to markov F en fair always_f n p0 =
+        let pn : P (r.state n) = subst P (ap r.state omega) p0 in
+        let hit : (e : ℕ) × Q (r.state (n + e)) = elim (fair n) [
+          | inl tk ↦ taken_reaches n tk.0 tk.1 pn tk.2
+          | inr dis ↦ search_q n pn dis.0 dis.1 dis.2
+        ] in
+        (hit.0, subst Q (ap r.state omega) hit.1)
+      where
+        -- Mark each position of the walk by which `Q` was reached. If there were no mark, `P` would
+        -- hold for ever, and `K` would be enabled again.
+        search_q : (n : ℕ)
+            → P (r.state n)
+            → (m : ℕ) → n ≤ m
+            → ((k : ℕ) → m ≤ k → Enabled K (r.state k) → ⊥)
+            → (e : ℕ) × Q (r.state (n + e))
+        search_q n pn m le dis =
+            let found =
+              markov (λ d. mark (walk r P Q keeps n pn d))
+                λ no_mark.
+                  let e =
+                    en (from_on m r)
+                      (λ k.
+                        subst P (ap r.state omega)
+                          (unmarked (walk r P Q keeps n pn ((m + k) - n)) (no_mark ((m + k) - n))))
+                      (always_f m) in
+                  dis (m + e.0) omega e.1 in
+            marked (walk r P Q keeps n pn found.0) found.1
+
+  -- WF1 by contradiction: on a run that is weakly fair to `K`, a predicate that implies that `K` is
+  -- enabled, and that no transition of `K` keeps, does not hold at every position.
+  pub weak_fair_refutes_forever {α μ} :
+      (r : Fragment M) (K : M.State → M.Action → M.State → Type α) (P : M.State → Type μ)
+      → WeakFair r K
+      → ((s : M.State) → P s → Enabled K s)
+      → ((s t : M.State) (a : M.Action) → P s → K s a t → P t → ⊥)
+      → ((n : ℕ) → P (r.state n))
+      → ⊥
+  weak_fair_refutes_forever r K P fair en leaves always =
+      let f = fair 0 in
+      elim f.2 [
+        | inl t ↦ leaves _ _ t.0 (always f.0) t.2 (always (suc f.0))
+        | inr dis ↦ dis (en _ (always f.0))
+      ]
+
+-- ---- In Lamport's terms ----
+
+-- For Lamport a behavior is an infinite sequence of states, an action is a relation between an old
+-- and a new state, and a state function gives each state a value. As in the rest of the library, "or"
+-- is a choice (`⊎`) and "eventually" gives the position.
+mod _ {ℓ} {S V : Type ℓ} where
+  -- `[N]_f`, his formula 11: a step of `N`, or one that leaves `f` unchanged.
+  abbrev pub Square : (S → S → Type ℓ) → (S → V) → S → S → Type ℓ
+  Square N f s t = N s t ⊎ (f t ≡ f s)
+
+  -- `⟨A⟩_f`, his formula 15: a step of `A` that changes `f`.
+  abbrev pub Angle : (S → S → Type ℓ) → (S → V) → S → S → Type ℓ
+  Angle A f s t = A s t × (f t ≡ f s → ⊥)
+
+-- `Enabled B`: some step of `B` starts in the state.
+abbrev pub EnabledStep {ℓ} : {S : Type ℓ} → (S → S → Type ℓ) → S → Type ℓ
+EnabledStep {S = S} B s = (t : S) × B s t
+
+-- An action as a temporal predicate: the first step of the behavior is a step of `B`.
+abbrev pub LiftStep {ℓ} : {S : Type ℓ} → (S → S → Type ℓ) → Behavior S → Type ℓ
+LiftStep B σ = B (σ 0) (σ 1)
+
+mod _ {ℓ} {S V : Type ℓ} where
+  -- `WF_f(A)`, his formula 17.
+  abbrev pub WF : (S → V) → (S → S → Type ℓ) → Behavior S → Type ℓ
+  WF f A σ =
+      InfinitelyOften (LiftStep (Angle A f)) σ
+      ⊎ InfinitelyOften (LiftPred λ s. EnabledStep (Angle A f) s → ⊥) σ
+
+  -- `SF_f(A)`, his formula 18.
+  abbrev pub SF : (S → V) → (S → S → Type ℓ) → Behavior S → Type ℓ
+  SF f A σ =
+      InfinitelyOften (LiftStep (Angle A f)) σ
+      ⊎ EventuallyAlways (LiftPred λ s. EnabledStep (Angle A f) s → ⊥) σ
+
+  -- The transition system whose steps are `[N]_f`. It has one action, and every state is initial.
+  abbrev pub square_lts : (S → S → Type ℓ) → (S → V) → LTS {ℓ, 0}
+  square_lts N f = record {
+    State = S;
+    Action = Unit;
+    Init = λ s. s ≡ s;
+    Step = λ s a t. Square N f s t;
+  }
+
+  -- A step of a behavior, with its two positions written in another way.
+  abbrev step_at : (B : S → S → Type ℓ) (σ : Behavior S) {i j k l : ℕ}
+      → i ≡ k
+      → j ≡ l
+      → B (σ i) (σ j)
+      → B (σ k) (σ l)
+  step_at B σ {i = i} {l = l} p q b = subst (λ x. B (σ x) (σ l)) p (subst (λ y. B (σ i) (σ y)) q b)
+
+  -- A behavior with `□[N]_f` is a run of that system, and it never pauses.
+  abbrev pub behavior_run : (N : S → S → Type ℓ) (f : S → V) (σ : Behavior S)
+      → Always (LiftStep (Square N f)) σ
+      → Fragment (square_lts N f)
+  behavior_run N f σ h = record {
+    state = σ;
+    act = λ n. some tt;
+    next = λ n. step_at (Square N f) σ omega omega (h n);
+  }
+
+  mod _ {μ ν} (N A : S → S → Type ℓ) (f : S → V) (P : S → Type μ) (Q : S → Type ν) where
+    -- `⟨A⟩_f` as a set of transitions of that system. It says nothing of `N`, as in the paper.
+    abbrev angle_set : S → Unit {0} → S → Type ℓ
+    angle_set s a t = Angle A f s t
+
+    angle_reaches :
+        ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+        → (s t : S) (a : Unit {0}) → P s
+        → Square N f s t
+        → angle_set s a t
+        → Q t
+    angle_reaches reaches s t a ps (inl n) k = reaches s t ps ((n, k.0), k.1)
+    angle_reaches reaches s t a ps (inr eq) k = absurd (k.1 eq)
+
+    angle_not_enabled : (σ : Behavior S) {i j : ℕ}
+        → i ≡ j
+        → (EnabledStep (Angle A f) (σ i) → ⊥)
+        → Enabled angle_set (σ j)
+        → ⊥
+    angle_not_enabled σ p dis e =
+        dis (subst (λ k. EnabledStep (Angle A f) (σ k)) (sym p) (e.1, e.2))
+
+    angle_taken_often : (σ : Behavior S) (h : Always (LiftStep (Square N f)) σ)
+        → InfinitelyOften (LiftStep (Angle A f)) σ
+        → TakenOften (behavior_run N f σ h) angle_set
+    angle_taken_often σ h t n =
+        let m = t n in (n + m.0, omega, (tt, refl, step_at (Angle A f) σ omega omega m.1))
+
+    wf_weak_fair : (σ : Behavior S) (h : Always (LiftStep (Square N f)) σ)
+        → WF f A σ
+        → LamportWeakFair (behavior_run N f σ h) angle_set
+    wf_weak_fair σ h (inl t) = inl (angle_taken_often σ h t)
+    wf_weak_fair σ h (inr d) =
+        inr λ n. let m = d n in (n + m.0, omega, angle_not_enabled σ omega m.1)
+
+    sf_strong_fair : (σ : Behavior S) (h : Always (LiftStep (Square N f)) σ)
+        → SF f A σ
+        → LamportStrongFair (behavior_run N f σ h) angle_set
+    sf_strong_fair σ h (inl t) = inl (angle_taken_often σ h t)
+    sf_strong_fair σ h (inr d) = inr (d.0, λ k le. angle_not_enabled σ omega (d.1 (k - d.0)))
+
+    -- WF1 as printed: the three premises of Fig. 5 give `□[N]_f ∧ WF_f(A) ⇒ (P ↝ Q)`. It has no other
+    -- premise. Its words are read as in the rest of the library, so a proof of a premise gives more
+    -- than the paper asks: "or" is a choice, in the first premise and in `WF_f(A)`; "eventually" gives
+    -- the position; and "Enabled" gives the new state.
+    pub lamport_wf1 :
+        ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+        → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+        → ((s : S) → P s → EnabledStep (Angle A f) s)
+        → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+        → WF f A σ
+        → LeadsTo (LiftPred P) (LiftPred Q) σ
+    lamport_wf1 keeps reaches en σ h wf =
+        weak_leads_to (behavior_run N f σ h) angle_set P Q (λ s t a. keeps s t)
+          (angle_reaches reaches) (λ s ps. (tt, (en s ps).0, (en s ps).1))
+          (lamport_weak_implies_weak_fair (behavior_run N f σ h) angle_set (wf_weak_fair σ h wf))
+
+    -- SF1 as printed: the three premises of Fig. 5 give `□[N]_f ∧ SF_f(A) ∧ □F ⇒ (P ↝ Q)`. `F` is any
+    -- temporal formula, and the third premise is `□P ∧ □[N]_f ∧ □F ⇒ ◇Enabled ⟨A⟩_f`. It is proved from
+    -- Markov's principle (`Markov`), which is not a hypothesis of the paper. "Or", "eventually" and
+    -- "Enabled" are read as in `lamport_wf1`, so the third premise gives the position and the new
+    -- state.
+    pub markov_gives_lamport_sf1 {ξ} :
+        Markov
+        → (F : Behavior S → Type ξ) → ((s t : S) → P s → Square N f s t → P t ⊎ Q t)
+        → ((s t : S) → P s → Angle (λ s t. N s t × A s t) f s t → Q t)
+        → ((τ : Behavior S)
+            → Always (LiftPred P) τ
+            → Always (LiftStep (Square N f)) τ
+            → Always F τ
+            → Eventually (LiftPred (EnabledStep (Angle A f))) τ)
+        → (σ : Behavior S) → Always (LiftStep (Square N f)) σ
+        → SF f A σ
+        → Always F σ
+        → LeadsTo (LiftPred P) (LiftPred Q) σ
+    markov_gives_lamport_sf1 markov F keeps reaches en σ h sf always_f =
+        markov_gives_strong_leads_to (behavior_run N f σ h) angle_set P Q (λ s t a. keeps s t)
+          (angle_reaches reaches) markov (λ r. F r.state)
+          (λ r always_p f_r.
+            let e = en r.state (λ n. subst P (ap r.state omega) (always_p n)) (steps r) f_r in
+            (e.0 + 0, (tt, e.1.0, e.1.1)))
+          (lamport_strong_implies_strong_fair (behavior_run N f σ h) angle_set
+            (sf_strong_fair σ h sf))
+          λ n k. subst F (fun_ext λ i. ap σ omega) (always_f (n + k))
+      where
+        -- Every step of a run of that system is a step of `[N]_f`, since a pause keeps `f`.
+        steps : (r : Fragment (square_lts N f)) → Always (LiftStep (Square N f)) r.state
+        steps r n = step_at (Square N f) r.state omega omega (go (r.act n) (r.next n))
+          where
+            go : (o : Option (Unit {0}))
+                → StepOrPause (square_lts N f) (r.state n) o (r.state (suc n))
+                → Square N f (r.state n) (r.state (suc n))
+            go none eq = inr (ap f (sym eq))
+            go (some a) st = st

@@ -1,6 +1,6 @@
 # Fairness is owed to a set of transitions, from every position on
 
-Status: Proposed
+Status: Accepted
 
 The papers disagree on what fairness is owed to. Lynch and Tuttle name a class of actions, and a step that leaves the state unchanged counts. Lamport counts only steps that change the state. Neither reading implies the other, and we need both: the first for pasting and CAP, the second for his rules WF1 and SF1. So fairness is owed to a set of transitions (old state, action, new state), and each reading is one way to choose the set. A run is weakly fair to the set when, from every position on, a transition of it is later taken or none is later enabled. It is strongly fair when, from every position on, one is later taken or none is enabled from some later position on. Lamport gives both in these words on page 12 of his 1994 paper.
 
