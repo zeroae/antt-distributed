@@ -1,15 +1,21 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Vector clocks, their pointwise join-semilattice order, and what the vector clock rules say of
--- happens-before.
--- Follows Fidge (1988) and Mattern (1989), "Virtual Time and Global States of Distributed Systems".
-from Prim.Native.Nat use max, suc, ℕ, ◌<◌, ◌≤◌
-from distributed.Time.HappensBefore use
-    Concurrent, EventSystem, HappensBefore, hb_local, hb_msg, hb_trans
-from native.Bool use eqb, eqb-eq-false_iff
+-- Vector clocks: their order entry by entry with its joins, the clock of each event of a computation,
+-- and what two clocks say of happens-before.
+-- Follows Mattern (1989), "Virtual Time and Global States of Distributed Systems", section 7.
+from Prim.Native.Nat use max, suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Time.Computation use
+    Acyclic, Before, Computation, Direct, FinitePast, Grounded, Independent, Processes, UpTo,
+    before_nth, direct_before, last_step, past_grounded, previous, previous_before, previous_spec,
+    processes_finite_past
+from distributed.Time.HappensBefore use hb_local, hb_msg, hb_trans
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Decide use dec_le, dec_lt, ℕ_discrete
 from std.Bool use cond
 from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
-from std.Path use fun_ext, subst, ◌≡◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.WellFounded use fix, fix-eq, induction
 
 -- A vector clock assigns a natural-number logical counter to each process identifier `ℕ`.
 abbrev pub VC : Type 0
@@ -31,9 +37,14 @@ vc_join u v i = max (u i) (v i)
 abbrev pub vc_le : VC → VC → Type 0
 vc_le u v = (i : ℕ) → u i ≤ v i
 
--- Strict vector clock order `u < v`: `u ≤ v` and strictly smaller at some coordinate.
+-- Strict order `u < v`, the paper's: `u ≤ v` and `u ≠ v` (Definition 4). It does not say which entry
+-- is strictly smaller. For the clocks of two events, `clock_lt_entry` does.
 abbrev pub vc_lt : VC → VC → Type 0
-vc_lt u v = vc_le u v × ((i : ℕ) × (u i < v i))
+vc_lt u v = vc_le u v × (u ≢ v)
+
+-- The paper's `u ∥ v`: neither is smaller. It holds between a vector and itself.
+abbrev pub vc_incomparable : VC → VC → Type 0
+vc_incomparable u v = ¬ vc_lt u v × ¬ vc_lt v u
 
 -- Reflexivity, transitivity, and antisymmetry of `vc_le`.
 pub vc_le_refl : (u : VC) → vc_le u u
@@ -47,10 +58,15 @@ vc_le_antisymm h1 h2 = fun_ext λ i. omega (h1 i, h2 i)
 
 -- Strict order properties.
 pub vc_lt_irrefl : (u : VC) → ¬ vc_lt u u
-vc_lt_irrefl u h = absurd (omega (h.1).1)
+vc_lt_irrefl u h = h.1 refl
 
 pub vc_lt_trans : {u v w : VC} → vc_lt u v → vc_lt v w → vc_lt u w
-vc_lt_trans h1 h2 = (vc_le_trans h1.0 h2.0, ((h1.1).0, omega ((h1.1).1, h2.0 (h1.1).0)))
+vc_lt_trans {u} {v} {w} h1 h2 =
+    (vc_le_trans h1.0 h2.0, λ eq. h1.1 (vc_le_antisymm h1.0 (subst (vc_le v) (sym eq) h2.0)))
+
+-- One strictly smaller entry makes `u ≤ v` strict.
+pub vc_lt_of_entry : {u v : VC} → vc_le u v → (i : ℕ) → u i < v i → vc_lt u v
+vc_lt_of_entry le i lt = (le, λ eq. absurd (omega (lt, ap (λ f. f i) eq)))
 
 -- Join-semilattice universal property of `vc_join` (Mattern 1989).
 pub vc_join_left : (u v : VC) → vc_le u (vc_join u v)
@@ -87,63 +103,353 @@ pub vc_tick_le : (p : ℕ) (v : VC) → vc_le v (vc_tick p v)
 vc_tick_le p v i = grind
 
 pub vc_tick_lt : (p : ℕ) (v : VC) → vc_lt v (vc_tick p v)
-vc_tick_lt p v = (vc_tick_le p v, (p, omega (vc_tick_at p v)))
+vc_tick_lt p v = vc_lt_of_entry (vc_tick_le p v) p (omega (vc_tick_at p v))
 
 -- Receiving a message with sender timestamp `m` at local clock `loc` produces `vc_tick p (vc_join loc m)`,
 -- which strictly dominates both `loc` and `m`.
 pub vc_receive_dom_local : (p : ℕ) (loc m : VC) → vc_lt loc (vc_tick p (vc_join loc m))
-vc_receive_dom_local p loc m = (vc_le_trans (vc_join_left loc m) (vc_tick_le p (vc_join loc m)), (p,
-    omega (vc_join_left loc m p, vc_tick_at p (vc_join loc m))))
+vc_receive_dom_local p loc m =
+    vc_lt_of_entry (vc_le_trans (vc_join_left loc m) (vc_tick_le p (vc_join loc m))) p
+      (omega (vc_join_left loc m p, vc_tick_at p (vc_join loc m)))
 
 pub vc_receive_dom_msg : (p : ℕ) (loc m : VC) → vc_lt m (vc_tick p (vc_join loc m))
-vc_receive_dom_msg p loc m = (vc_le_trans (vc_join_right loc m) (vc_tick_le p (vc_join loc m)), (p,
-    omega (vc_join_right loc m p, vc_tick_at p (vc_join loc m))))
+vc_receive_dom_msg p loc m =
+    vc_lt_of_entry (vc_le_trans (vc_join_right loc m) (vc_tick_le p (vc_join loc m))) p
+      (omega (vc_join_right loc m p, vc_tick_at p (vc_join loc m)))
 
--- Vector clock assignment axioms over an `EventSystem` (Fidge 1988; Mattern 1989). They are assumed
--- of `V`: this module does not show that clocks built with `vc_tick` and `vc_join` along an
--- execution satisfy them, and `vc_past_complete` is what `vc_complete` below rests on.
-pub record VectorClockRules {ℓ} (S : EventSystem {ℓ}) (proc : S.Event → ℕ) (V : S.Event → VC)
-    : Type ℓ where
-  pub vc_local : (a b : S.Event) → S.local_ord a b → vc_lt (V a) (V b)
-  pub vc_msg : (a b : S.Event) → S.msg_ord a b → vc_lt (V a) (V b)
-  -- Causal-past completeness: `V b (proc a)` reaches `V a (proc a)` only if `a ≡ b` or `a ≺ b`.
-  pub vc_past_complete :
-      (a b : S.Event) → V a (proc a) ≤ V b (proc a) → (a ≡ b) ⊎ HappensBefore S a b
+-- ---- The clock rule ----
 
--- Soundness (forward direction): `a ≺ b` implies `V(a) < V(b)`.
-pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → HappensBefore S a b
-    → vc_lt (V a) (V b)
-vc_sound rules a b (hb_local h) = rules.vc_local a b h
-vc_sound rules a b (hb_msg h) = rules.vc_msg a b h
-vc_sound rules a b (hb_trans h1 h2) = vc_lt_trans (vc_sound rules _ _ h1) (vc_sound rules _ _ h2)
+-- Advance process `p`'s entry by `d`.
+abbrev pub vc_advance : ℕ → ℕ → VC → VC
+vc_advance p d v i = cond (eqb i p) (v i + d) (v i)
 
--- Completeness (reverse direction): `V(a) < V(b)` implies `a ≺ b`.
-pub vc_complete {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → vc_lt (V a) (V b)
-    → HappensBefore S a b
-vc_complete {V = V} rules a b lt = elim (rules.vc_past_complete a b (lt.0 _)) [
-  | inl eq ↦ absurd (vc_lt_irrefl (V b) (subst (λ x. vc_lt (V x) (V b)) eq lt))
-  | inr hb ↦ hb
-]
+-- A tick advances by 1.
+pub vc_tick_is_advance : (p : ℕ) (v : VC) → vc_tick p v ≡ vc_advance p 1 v
+vc_tick_is_advance p v = fun_ext λ i. grind
 
--- The rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that satisfies
--- `VectorClockRules`. The converse direction rests on the assumed rule `vc_past_complete`, so this
--- is not the Fidge-Mattern theorem, which proves the equivalence of the clocks that processes build
--- by ticking and joining.
-pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-vc_rules_characterize_hb rules a b = (vc_sound rules a b, vc_complete rules a b)
+pub vc_advance_at : (p d : ℕ) (v : VC) → vc_advance p d v p ≡ v p + d
+vc_advance_at p d v = grind ((eqb-eq-true_iff p p).1 refl)
 
--- Incomparable vector clocks of two different events certify that the events are concurrent.
-pub vc_incomparable_concurrent {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → a ≢ b
-    → ¬ vc_lt (V a) (V b)
-    → ¬ vc_lt (V b) (V a)
-    → Concurrent S a b
-vc_incomparable_concurrent rules a b neq n1 n2 =
-    (neq, λ h. n1 (vc_sound rules a b h), λ h. n2 (vc_sound rules b a h))
+pub vc_advance_other : (p d i : ℕ) (v : VC) → i ≢ p → vc_advance p d v i ≡ v i
+vc_advance_other p d i v neq = grind ((eqb-eq-false_iff i p).1 neq)
+
+pub vc_advance_le : (p d : ℕ) (v : VC) → vc_le v (vc_advance p d v)
+vc_advance_le p d v i = grind
+
+-- The clock of an event that may be missing: zero if it is.
+abbrev pub clock_or_zero : {E : Type 0} → (E → VC) → Option E → VC
+clock_or_zero V none = vc_zero
+clock_or_zero V (some e) = V e
+
+-- What an event knows before it advances its own entry: the clock of the event before it in its
+-- process, joined with the clock of the sender of its message.
+abbrev pub merged : (C : Computation) → (C.Event → VC) → C.Event → VC
+merged C V e = vc_join (clock_or_zero V (previous C e)) (clock_or_zero V (C.sender e))
+
+-- Mattern's rule for the clocks `V`: each event `e` merges, and then advances its own entry by `d e`.
+-- The theorems ask that `d e` is above zero. The paper adds 1 and says that any real number above
+-- zero will do. Here an increment is a whole number, and the others are left out.
+abbrev pub AdvanceRule : (C : Computation) → (C.Event → ℕ) → (C.Event → VC) → Type 0
+AdvanceRule C d V = (e : C.Event) → V e ≡ vc_advance (C.proc e) (d e) (merged C V e)
+
+-- The rule as the paper's text has it: an event advances first and merges afterwards.
+-- It gives the same clocks (`advance_first_iff`).
+abbrev pub AdvanceFirstRule : (C : Computation) → (C.Event → ℕ) → (C.Event → VC) → Type 0
+AdvanceFirstRule C d V =
+    (e : C.Event)
+    → V e
+      ≡ vc_join (vc_advance (C.proc e) (d e) (clock_or_zero V (previous C e)))
+          (clock_or_zero V (C.sender e))
+
+-- The rule with `vc_tick` is the case where each increment is 1.
+pub tick_rule_iff : (C : Computation) (V : C.Event → VC)
+    → ((e : C.Event) → V e ≡ vc_tick (C.proc e) (merged C V e)) ↔ AdvanceRule C (λ _. 1) V
+tick_rule_iff C V = (λ r e. r e ∙ vc_tick_is_advance (C.proc e) (merged C V e),
+    λ r e. r e ∙ sym (vc_tick_is_advance (C.proc e) (merged C V e)))
+
+-- ---- The clock, computed ----
+
+known : {E : Type 0} (o : Option E) → ((x : E) → o ≡ some x → VC) → VC
+known none r = vc_zero
+known (some x) r = r x refl
+
+known_all : {E : Type 0} (V : E → VC) (o : Option E) → known o (λ x _. V x) ≡ clock_or_zero V o
+unfolding known
+known_all V none = refl
+known_all V (some x) = refl
+
+-- The right side of the rule, from the clocks of the events that happen before `e`.
+stamp : (C : Computation) → (C.Event → ℕ) → (e : C.Event) → ((x : C.Event) → Before C x e → VC) → VC
+stamp C d e r = vc_advance (C.proc e) (d e) (
+    vc_join (known (previous C e) λ x h. r x (previous_before C h))
+      (known (C.sender e) λ x h. r x (hb_msg h)))
+
+stamp_all : (C : Computation) (d : C.Event → ℕ) (V : C.Event → VC) (e : C.Event)
+    → stamp C d e (λ x _. V x) ≡ vc_advance (C.proc e) (d e) (merged C V e)
+unfolding stamp
+stamp_all C d V e =
+    ap (λ u. vc_advance (C.proc e) (d e) (vc_join u (known (C.sender e) λ x _. V x)))
+      (known_all V (previous C e))
+    ∙ ap (λ u. vc_advance (C.proc e) (d e) (vc_join (clock_or_zero V (previous C e)) u))
+        (known_all V (C.sender e))
+
+-- The clock of each event, by recursion on happens-before.
+pub advance_clock : (C : Computation) → Acyclic C → FinitePast C → (C.Event → ℕ) → C.Event → VC
+advance_clock C acyclic past d = fix (past_grounded C acyclic past) (stamp C d)
+
+pub advance_clock_rule :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    → AdvanceRule C d (advance_clock C acyclic past d)
+unfolding advance_clock
+advance_clock_rule C acyclic past d e =
+    fix-eq (past_grounded C acyclic past) (stamp C d) e
+    ∙ stamp_all C d (advance_clock C acyclic past d) e
+
+-- The rule has no other solution, so a theorem on clocks that follow it does not depend on how they
+-- are computed.
+pub advance_clock_unique :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (V : C.Event → VC)
+    → AdvanceRule C d V
+    → (e : C.Event) → V e ≡ advance_clock C acyclic past d e
+unfolding advance_clock
+advance_clock_unique C acyclic past d V rule e =
+    let g : Grounded C = past_grounded C acyclic past in
+    induction g {C = λ e. V e ≡ advance_clock C acyclic past d e} e λ e ih.
+      rule e
+      ∙ sym (stamp_all C d V e)
+      ∙ ap (stamp C d e) (fun_ext λ x. fun_ext λ b. ih x b)
+      ∙ sym (fix-eq g (stamp C d) e)
+
+pub advance_rule_iff_clock :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (V : C.Event → VC)
+    → AdvanceRule C d V ↔ ((e : C.Event) → V e ≡ advance_clock C acyclic past d e)
+advance_rule_iff_clock C acyclic past d V = (advance_clock_unique C acyclic past d V,
+    λ same. subst (AdvanceRule C d) (sym (fun_ext same)) (advance_clock_rule C acyclic past d))
+
+-- ---- What two clocks say ----
+
+-- For any clocks `V` that follow the rule, with increments above zero.
+mod _ (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) where
+  own : (e : C.Event) → V e (C.proc e) ≡ merged C V e (C.proc e) + d e
+  own e = ap (λ f. f (C.proc e)) (rule e) ∙ vc_advance_at (C.proc e) (d e) (merged C V e)
+
+  merged_le : (e : C.Event) → vc_le (merged C V e) (V e)
+  merged_le e =
+      subst (vc_le (merged C V e)) (sym (rule e)) (vc_advance_le (C.proc e) (d e) (merged C V e))
+
+  direct_merged : (x e : C.Event) → Direct C x e → vc_le (V x) (merged C V e)
+  direct_merged x e (inl h) =
+      subst (λ o. vc_le (clock_or_zero V o) (merged C V e)) h
+        (vc_join_left (clock_or_zero V (previous C e)) (clock_or_zero V (C.sender e)))
+  direct_merged x e (inr h) =
+      subst (λ o. vc_le (clock_or_zero V o) (merged C V e)) h
+        (vc_join_right (clock_or_zero V (previous C e)) (clock_or_zero V (C.sender e)))
+
+  -- Along happens-before the clocks grow.
+  before_merged : (a e : C.Event) → Before C a e → vc_le (V a) (merged C V e)
+  before_merged a e =
+      induction (past_grounded C acyclic past)
+        {C = λ e. (a : C.Event) → Before C a e → vc_le (V a) (merged C V e)} e
+        (λ e ih a b.
+          let s = last_step C b in
+          elim s.2 [
+            | inl eq ↦ subst (λ z. vc_le (V z) (merged C V e)) (sym eq) (direct_merged s.0 e s.1)
+            | inr c ↦
+                vc_le_trans (ih s.0 (direct_before C s.1) a c)
+                  (vc_le_trans (merged_le s.0) (direct_merged s.0 e s.1))
+          ])
+        a
+
+  -- If `a` happens before `e`, the entry of the process of `e` is strictly smaller at `a`.
+  pub before_entry_lt : (a e : C.Event) → Before C a e → V a (C.proc e) < V e (C.proc e)
+  before_entry_lt a e b = omega (before_merged a e b (C.proc e), own e, above e)
+
+  -- What an event knows of a process is the entry of an event of that process, itself or one that
+  -- happens before it.
+  abbrev pub Knows : C.Event → Type 0
+  Knows e = (p : ℕ) → (V e p ≡ 0) ⊎ ((x : C.Event) × (C.proc x ≡ p) × (V e p ≡ V x p) × UpTo C e x)
+
+  pub knows : (e : C.Event) → Knows e
+  knows e = induction (past_grounded C acyclic past) {C = Knows} e λ e ih p.
+      elim (ℕ_discrete p (C.proc e)) [
+        | yes same ↦ inr (e, sym same, refl, inl refl)
+        | no ne ↦
+            let u = clock_or_zero V (previous C e) in
+            let v = clock_or_zero V (C.sender e) in
+            let eq : V e p ≡ vc_join u v p =
+              ap (λ f. f p) (rule e) ∙ vc_advance_other (C.proc e) (d e) p (vc_join u v) ne in
+            let cu =
+              part e (previous C e) p λ y h. (previous_before C h, ih y (previous_before C h)) in
+            let cv = part e (C.sender e) p λ y h. (hb_msg h, ih y (hb_msg h)) in
+            elim (dec_le (u p) (v p)) [
+              | yes l ↦
+                  let ev : V e p ≡ v p = eq ∙ grind l in
+                  elim cv [ inl z ↦ inl (ev ∙ z) | inr w ↦ inr (w.0, w.1, ev ∙ w.2, inr w.3) ]
+              | no nl ↦
+                  let eu : V e p ≡ u p = eq ∙ grind nl in
+                  elim cu [ inl z ↦ inl (eu ∙ z) | inr w ↦ inr (w.0, w.1, eu ∙ w.2, inr w.3) ]
+            ]
+      ]
+    where
+      part : (e : C.Event) (o : Option C.Event) (p : ℕ)
+          → ((y : C.Event) → o ≡ some y → Before C y e × Knows y)
+          → (clock_or_zero V o p ≡ 0)
+            ⊎ ((x : C.Event) × (C.proc x ≡ p) × (clock_or_zero V o p ≡ V x p) × Before C x e)
+      part e none p k = inl refl
+      part e (some y) p k =
+          let h = k y refl in
+          elim (h.1 p) [
+            | inl z ↦ inl z
+            | inr w ↦ inr (w.0, w.1, w.2,
+                elim w.3 [
+                  | inl eq ↦ subst (λ z. Before C z e) (sym eq) h.0
+                  | inr b ↦ hb_trans b h.0
+                ])
+          ]
+
+  -- From one entry to happens-before: if `b` knows as much of the process of `a` as `a` does, then
+  -- `a` is `b` or happens before it.
+  pub entry_le_before : (a b : C.Event) → V a (C.proc a) ≤ V b (C.proc a) → UpTo C b a
+  entry_le_before a b le = elim (knows b (C.proc a)) [
+    | inl z ↦ absurd (omega (le, z, own a, above a))
+    | inr w ↦ elim (dec_lt (C.nth w.0) (C.nth a)) [
+      | yes lt ↦ absurd (omega (before_entry_lt w.0 a (hb_local (w.1, lt)), le, w.2))
+      | no nl ↦ elim (ℕ_discrete (C.nth a) (C.nth w.0)) [
+        | yes eq ↦ subst (UpTo C b) (sym (C.same_event a w.0 (sym w.1) eq)) w.3
+        | no ne ↦
+            let aw : Before C a w.0 = hb_local (sym w.1, omega (nl, ne)) in
+            inr (elim w.3 [ inl eq ↦ subst (Before C a) eq aw | inr c ↦ hb_trans aw c ])
+      ]
+    ]
+  ]
+
+  before_iff_lt : (a b : C.Event) → Before C a b ↔ vc_lt (V a) (V b)
+  before_iff_lt a b =
+      (λ h.
+          vc_lt_of_entry (vc_le_trans (before_merged a b h) (merged_le b)) (C.proc b)
+            (before_entry_lt a b h),
+        λ lt. elim (entry_le_before a b (lt.0 (C.proc a))) [
+          | inl eq ↦ absurd (lt.1 (ap V eq))
+          | inr h ↦ h
+        ])
+
+  -- Theorem 10: an event happens before another exactly when its clock is smaller, and two events
+  -- are independent exactly when neither clock is smaller.
+  pub mattern_theorem_10 : (a b : C.Event)
+      → (Before C a b ↔ vc_lt (V a) (V b)) × (Independent C a b ↔ vc_incomparable (V a) (V b))
+  mattern_theorem_10 a b =
+      let l = before_iff_lt a b in
+      let r = before_iff_lt b a in
+      (l, (λ h. (λ x. h.0 (l.1 x), λ x. h.1 (r.1 x)), λ h. (λ x. h.0 (l.0 x), λ x. h.1 (r.0 x))))
+
+  -- Theorem 11: for two different events, one entry is enough, that of the process of the first.
+  pub mattern_theorem_11 :
+      (a b : C.Event) → b ≢ a → Before C a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
+  mattern_theorem_11 a b neq = (λ h. vc_le_trans (before_merged a b h) (merged_le b) (C.proc a),
+      λ le. elim (entry_le_before a b le) [ inl eq ↦ absurd (neq (sym eq)) | inr h ↦ h ])
+
+  -- For the clocks of two events, `vc_lt` has a strictly smaller entry: that of the process of the
+  -- later event.
+  pub clock_lt_entry : (a b : C.Event) → vc_lt (V a) (V b) → V a (C.proc b) < V b (C.proc b)
+  clock_lt_entry a b lt = before_entry_lt a b ((before_iff_lt a b).1 lt)
+
+  -- The sender knows no more of the receiver's process than the event just before the receive.
+  sender_le_previous : (e : C.Event)
+      → clock_or_zero V (C.sender e) (C.proc e) ≤ clock_or_zero V (previous C e) (C.proc e)
+  sender_le_previous e = go (C.sender e) refl
+    where
+      earlier : (x : C.Event)
+          → C.proc x ≡ C.proc e
+          → Before C x e
+          → V x (C.proc e) ≤ clock_or_zero V (previous C e) (C.proc e)
+      earlier x same b = elim (previous_spec C e) [
+        | inl n ↦ absurd (omega (before_nth C acyclic same b, n.0))
+        | inr p ↦
+            let le : V x (C.proc e) ≤ V p.0 (C.proc e) = elim (ℕ_discrete (C.nth x) (C.nth p.0)) [
+              | yes eq ↦ omega (ap (λ z. V z (C.proc e)) (C.same_event x p.0 (same ∙ sym p.2) eq))
+              | no ne ↦
+                  let xp : Before C x p.0 =
+                    hb_local (same ∙ sym p.2, omega (before_nth C acyclic same b, ne, p.3)) in
+                  vc_le_trans (before_merged x p.0 xp) (merged_le p.0) (C.proc e)
+            ] in
+            subst (λ o. V x (C.proc e) ≤ clock_or_zero V o (C.proc e)) (sym p.1) le
+      ]
+
+      go : (o : Option C.Event)
+          → C.sender e ≡ o
+          → clock_or_zero V o (C.proc e) ≤ clock_or_zero V (previous C e) (C.proc e)
+      go none h = omega
+      go (some s) h = elim (knows s (C.proc e)) [
+        | inl z ↦ omega z
+        | inr w ↦
+            let b : Before C w.0 e = elim w.3 [
+              | inl eq ↦ subst (λ z. Before C z e) (sym eq) (hb_msg h)
+              | inr c ↦ hb_trans c (hb_msg h)
+            ] in
+            omega (w.2, earlier w.0 w.1 b)
+      ]
+
+  advance_then_merge : AdvanceFirstRule C d V
+  advance_then_merge e = fun_ext λ i.
+      let u = clock_or_zero V (previous C e) in
+      let v = clock_or_zero V (C.sender e) in
+      let p = C.proc e in
+      elim (ℕ_discrete i p) [
+        | yes same ↦
+            subst (λ j. V e j ≡ vc_join (vc_advance p (d e) u) v j) (sym same)
+              (own e ∙ grind (sender_le_previous e, vc_advance_at p (d e) u))
+        | no ne ↦
+            ap (λ f. f i) (rule e)
+            ∙ vc_advance_other p (d e) i (vc_join u v) ne
+            ∙ grind (vc_advance_other p (d e) i u ne)
+      ]
+
+-- ---- Advancing first ----
+
+-- Clocks follow the one rule exactly when they follow the other, for any increments above zero.
+pub advance_first_iff :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC)
+    → AdvanceFirstRule C d V ↔ AdvanceRule C d V
+advance_first_iff C acyclic past d above V =
+    (λ first. subst (AdvanceRule C d) (sym (fun_ext (same first))) rule,
+      advance_then_merge C acyclic past d above V)
+  where
+    W : C.Event → VC
+    W = advance_clock C acyclic past d
+
+    rule : AdvanceRule C d W
+    rule = advance_clock_rule C acyclic past d
+
+    on : (o : Option C.Event)
+        → ((x : C.Event) → o ≡ some x → V x ≡ W x)
+        → clock_or_zero V o ≡ clock_or_zero W o
+    on none h = refl
+    on (some x) h = h x refl
+
+    same : AdvanceFirstRule C d V → (e : C.Event) → V e ≡ W e
+    same first e = induction (past_grounded C acyclic past) {C = λ e. V e ≡ W e} e λ e ih.
+        first e
+        ∙ ap (λ u. vc_join (vc_advance (C.proc e) (d e) u) (clock_or_zero V (C.sender e)))
+            (on (previous C e) λ x h. ih x (previous_before C h))
+        ∙ ap (vc_join (vc_advance (C.proc e) (d e) (clock_or_zero W (previous C e))))
+            (on (C.sender e) λ x h. ih x (hb_msg h))
+        ∙ sym (advance_then_merge C acyclic past d above W rule e)
+
+-- ---- In the paper's own terms ----
+
+-- `n` processes and no event before itself, for finitely or infinitely many events.
+mod _ (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) where
+  pub mattern_theorem_10_n_processes : (a b : C.Event)
+      → (Before C a b ↔ vc_lt (V a) (V b)) × (Independent C a b ↔ vc_incomparable (V a) (V b))
+  mattern_theorem_10_n_processes =
+      mattern_theorem_10 C acyclic (processes_finite_past C n within acyclic) d above V rule
+
+  pub mattern_theorem_11_n_processes :
+      (a b : C.Event) → b ≢ a → Before C a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
+  mattern_theorem_11_n_processes =
+      mattern_theorem_11 C acyclic (processes_finite_past C n within acyclic) d above V rule

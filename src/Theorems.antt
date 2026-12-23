@@ -52,13 +52,16 @@ from distributed.Network.Rpc use ClientObs, DidCommit, RpcOutcome, RpcSpec, Serv
 use distributed.Time.BoundedClock
 from distributed.Time.BoundedClock use
     Calibration, Contains, Interval, StrictlyBefore, ValidSample, lower, radius, upper
+from distributed.Time.Computation use
+    Acyclic, Computation, FinitePast, Independent, Processes, causal
 use distributed.Time.HappensBefore
 from distributed.Time.HappensBefore use
     ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
 use distributed.Time.Lease
 from distributed.Time.Lease use Lease, LeaseGuard, TtlEntry, TtlStep
 use distributed.Time.VectorClock
-from distributed.Time.VectorClock use VC, VectorClockRules, vc_lt
+from distributed.Time.VectorClock use
+    AdvanceFirstRule, AdvanceRule, VC, advance_clock, vc_incomparable, vc_lt
 use distributed.Transition.DependentChoice
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 use distributed.Transition.FairExtension
@@ -499,21 +502,57 @@ pub lamport_total_is_total {ℓ} : {S : EventSystem {ℓ}} {C : S.Event → ℕ}
     → LamportTotal {S = S} C pid a b ⊎ LamportTotal {S = S} C pid b a
 lamport_total_is_total = HappensBefore.lamport_total_is_total
 
--- Vector clock soundness (Fidge 1988; Mattern 1989): `a ≺ b` implies `V(a) < V(b)`, for any `V`
--- that satisfies `VectorClockRules`. The proof uses the local and message rules only.
-pub vc_sound {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → HappensBefore S a b
-    → vc_lt (V a) (V b)
-vc_sound = VectorClock.vc_sound
+-- Mattern's rule (1989) has one solution, the clock that is computed from the computation. By the rule
+-- an event joins the clock of the event before it in its process with that of its sender, and
+-- advances its own entry by a whole number above zero. The paper also allows other real numbers.
+pub advance_rule_iff_clock :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (V : C.Event → VC)
+    → AdvanceRule C d V ↔ ((e : C.Event) → V e ≡ advance_clock C acyclic past d e)
+advance_rule_iff_clock = VectorClock.advance_rule_iff_clock
 
--- The vector clock rules characterize happens-before: `a ≺ b ↔ V(a) < V(b)`, for any `V` that
--- satisfies `VectorClockRules`. The converse of soundness rests on the assumed rule
--- `vc_past_complete`; it is not shown that ticking and joining give clocks that satisfy it.
-pub vc_rules_characterize_hb {ℓ} : {S : EventSystem {ℓ}} {proc : S.Event → ℕ} {V : S.Event → VC}
-    → VectorClockRules S proc V
-    → (a b : S.Event) → HappensBefore S a b ↔ vc_lt (V a) (V b)
-vc_rules_characterize_hb = VectorClock.vc_rules_characterize_hb
+-- Advancing first and merging afterwards, as the paper's text has it, gives the same clocks.
+pub advance_first_iff :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC)
+    → AdvanceFirstRule C d V ↔ AdvanceRule C d V
+advance_first_iff = VectorClock.advance_first_iff
+
+-- Theorem 10 of Mattern (1989), for any number of processes: an event happens before another exactly
+-- when its clock is smaller, and two events are independent exactly when neither clock is smaller. It
+-- is about any clocks that follow the rule. No event is before itself, and each has a finite causal
+-- past. There may be infinitely many events. `u < v` is `u ≤ v` and `u ≠ v`.
+pub mattern_theorem_10 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → (HappensBefore (causal C) a b ↔ vc_lt (V a) (V b))
+      × (Independent C a b ↔ vc_incomparable (V a) (V b))
+mattern_theorem_10 = VectorClock.mattern_theorem_10
+
+-- Theorem 10 in the paper's own terms: `n` processes, and no event before itself.
+pub mattern_theorem_10_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → (HappensBefore (causal C) a b ↔ vc_lt (V a) (V b))
+      × (Independent C a b ↔ vc_incomparable (V a) (V b))
+mattern_theorem_10_n_processes = VectorClock.mattern_theorem_10_n_processes
+
+-- Theorem 11 of Mattern (1989), for any number of processes: of two different events, the first
+-- happens before the second exactly when its own entry is at most the second's entry for that process.
+pub mattern_theorem_11 :
+    (C : Computation) (acyclic : Acyclic C) (past : FinitePast C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → b ≢ a
+    → HappensBefore (causal C) a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
+mattern_theorem_11 = VectorClock.mattern_theorem_11
+
+-- Theorem 11 in the paper's own terms: `n` processes, and no event before itself.
+pub mattern_theorem_11_n_processes :
+    (C : Computation) (n : ℕ) (within : Processes C n) (acyclic : Acyclic C) (d : C.Event → ℕ)
+    (above : (e : C.Event) → 0 < d e) (V : C.Event → VC) (rule : AdvanceRule C d V) (a b : C.Event)
+    → b ≢ a
+    → HappensBefore (causal C) a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
+mattern_theorem_11_n_processes = VectorClock.mattern_theorem_11_n_processes
 
 -- TrueTime interval ordering (after Corbett et al. 2012): instants in two disjoint intervals are
 -- ordered as the intervals are. This is the clock step of external consistency only: transactions,

@@ -1,6 +1,6 @@
 # The clock theorems are about events with a finite causal past
 
-Status: Proposed
+Status: Accepted
 
 Mattern's theorems are about a set of events with a partial order, for a fixed number of processes. We state them over a computation: each process has a finite or infinite sequence of events, and an event that receives a message names the event that sent it. Nothing puts the events of different processes in an order but happens-before. The theorems ask that no event happens before itself and that each event has a finite causal past, for any number of processes. With a fixed number of processes the second condition follows from the first, so the paper's own statement is a case, and the library states it too.
 
