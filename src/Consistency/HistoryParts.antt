@@ -7,11 +7,11 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Consistency.Linearizability use
-    Call, Event, History, SeqConsistent, Sequential, answered, at, called, calls_on, complete,
+    Call, Event, History, SeqConsistent, Sequential, answered, at, both, called, calls_on, complete,
     events, inv, keep_if, one_if, proc_of, reply, res, returned
 from distributed.Network.Channel use InList, here, in_append_inv, in_append_left, there
 from native.Decide use ℕ_discrete
-from native.List use take
+from native.List use length, take, take-append_of_le, take-length
 from std.Bool use Bool, cond, false, true
 from std.HLevel use Discrete
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -32,6 +32,16 @@ in_tail {ℓ} : {A : Type ℓ} {a b : A} {xs ys : List A}
     → InList a (b ∷ ys)
 in_tail f here = here
 in_tail f (there m) = there (f m)
+
+pub both_yes {κ κ'} :
+    {P : Type κ} {Q : Type κ'} (d : Dec P) (e : Dec Q) (b : Bool) → P → Q → both d e b ≡ true
+both_yes (yes _) (yes _) b p q = refl
+both_yes (yes _) (no f) b p q = absurd (f q)
+both_yes (no f) _ b p q = absurd (f p)
+
+-- The first of two lists, picked out by its length.
+pub take_first {ℓ} : {A : Type ℓ} (xs ys : List A) → take (length xs) (xs ++ ys) ≡ xs
+take_first xs ys = take-append_of_le (length xs) xs ys omega ∙ take-length xs
 
 mod _ {ℓ} {Obj Op Resp : Type ℓ} where
   -- The part on a process holds events of the history, and every event of that process.
@@ -262,10 +272,65 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} where
   returned_complete same p (res q x r ∷ es) =
       ap (one_if (ℕ_discrete q p)) (returned_complete same p es)
 
+  -- The part on a process has all its invocations, and `complete` adds none.
+  pub called_at : (p : ℕ) (es : History Obj Op Resp) → called p (at p es) ≡ called p es
+  called_at p [] = refl
+  called_at p (res q x r ∷ es) = go (ℕ_discrete q p) (called_at p es)
+    where
+      go : (d : Dec (q ≡ p))
+          → called p (at p es) ≡ called p es
+          → called p (keep_if d (res q x r) (at p es)) ≡ called p es
+      go (yes _) ih = ih
+      go (no _) ih = ih
+  called_at p (inv q x o ∷ es) = go (ℕ_discrete q p) (called_at p es)
+    where
+      go : (d : Dec (q ≡ p))
+          → called p (at p es) ≡ called p es
+          → called p (keep_if d (inv q x o) (at p es)) ≡ one_if (ℕ_discrete q p) (called p es)
+      go (yes _) ih = ap (one_if (ℕ_discrete q p)) ih
+      go (no f) ih = ih ∙ sym (one_if_not (ℕ_discrete q p) (called p es) f)
+
+  pub called_complete : (same : Discrete Obj) (p : ℕ) (es : History Obj Op Resp)
+      → called p (complete same es) ≤ called p es
+  called_complete same p [] = omega
+  called_complete same p (res q x r ∷ es) = called_complete same p es
+  called_complete same p (inv q x o ∷ es) = go (answered same q x es) (called_complete same p es)
+    where
+      go : (b : Bool)
+          → called p (complete same es) ≤ called p es
+          → called p (cond b (inv q x o ∷ complete same es) (complete same es))
+            ≤ one_if (ℕ_discrete q p) (called p es)
+      go true ih = one_if_mono (ℕ_discrete q p) ih
+      go false ih = omega (ih, one_if_le (ℕ_discrete q p) (called p es))
+
+  -- The counts of two histories, one after the other, add up.
+  pub returned_append :
+      (p : ℕ) (X Y : History Obj Op Resp) → returned p (X ++ Y) ≡ returned p X + returned p Y
+  returned_append p [] Y = omega
+  returned_append p (inv _ _ _ ∷ X) Y = returned_append p X Y
+  returned_append p (res q _ _ ∷ X) Y = one_if_add (ℕ_discrete q p) (returned_append p X Y)
+
+  pub called_append :
+      (p : ℕ) (X Y : History Obj Op Resp) → called p (X ++ Y) ≡ called p X + called p Y
+  called_append p [] Y = omega
+  called_append p (res _ _ _ ∷ X) Y = called_append p X Y
+  called_append p (inv q _ _ ∷ X) Y = one_if_add (ℕ_discrete q p) (called_append p X Y)
+
+  pub events_append : (A B : List (Call Obj Op Resp)) → events (A ++ B) ≡ events A ++ events B
+  events_append [] B = refl
+  events_append (c ∷ A) B =
+      ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) (events_append A B)
+
   pub returned_events : (p : ℕ) (A B : List (Call Obj Op Resp))
       → returned p (events (A ++ B)) ≡ returned p (events A) + returned p (events B)
-  returned_events p [] B = omega
-  returned_events p (c ∷ A) B = one_if_add (ℕ_discrete c.proc p) (returned_events p A B)
+  returned_events p A B =
+      ap (returned p) (events_append A B) ∙ returned_append p (events A) (events B)
+
+  -- In a list of operations each process returned as often as it was called.
+  pub called_events :
+      (p : ℕ) (A : List (Call Obj Op Resp)) → called p (events A) ≡ returned p (events A)
+  called_events p [] = refl
+  called_events p (c ∷ A) = ap (one_if (ℕ_discrete c.proc p)) (called_events p A)
 
   -- If the added responses alone are sequential for `p`, none of them is for `p`.
   pub no_reply : (p : ℕ) (rs : List (ℕ × Obj × Resp))
@@ -319,3 +384,25 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqS
       let in_C = res_in_complete same (H ++ map reply L.replies) (in_append_left H _ m) in
       call_of_res L.order
         (in_of_at p _ (subst (λ l. InList (res p x r) l) (L.equivalent p) (at_of_in _ in_C)))
+
+  -- In the sequential history each process returned as often as in `H` with the added responses, and
+  -- no more often than it was called in `H`.
+  pub returned_in_order :
+      (p : ℕ) → returned p (events L.order) ≡ returned p (H ++ map reply L.replies)
+  returned_in_order p =
+      sym (returned_at p (events L.order))
+      ∙ ap (returned p) (sym (L.equivalent p))
+      ∙ returned_at p (complete same (H ++ map reply L.replies))
+      ∙ returned_complete same p (H ++ map reply L.replies)
+
+  pub order_was_called : (p : ℕ) → returned p (events L.order) ≤ called p H
+  order_was_called p =
+      let as_called : returned p (events L.order)
+          ≡ called p (complete same (H ++ map reply L.replies)) =
+        sym (called_events p L.order)
+        ∙ sym (called_at p (events L.order))
+        ∙ ap (called p) (sym (L.equivalent p))
+        ∙ called_at p (complete same (H ++ map reply L.replies)) in
+      omega (as_called, called_complete same p (H ++ map reply L.replies),
+        called_append p H (map reply L.replies),
+        not_called {Op = Op} p (map reply L.replies) λ x o. no_inv_in_replies L.replies)

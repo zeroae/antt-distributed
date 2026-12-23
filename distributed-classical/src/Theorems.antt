@@ -2,6 +2,8 @@
 
 -- What is proved with excluded middle: each statement, and the name of its proof.
 from Prim.Native.Nat use suc, ℕ
+from distributed.Consistency.History use SeqSpec
+from distributed.Consistency.Linearizability use History
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
 from distributed.Transition.LTS use Exec, LTS
@@ -12,13 +14,15 @@ from distributed.Transition.Temporal use
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Comparable
 use distributed_classical.FairExtension
+use distributed_classical.LinearizationPoints
+from distributed_classical.LinearizationPoints use Linearizable, Pointed
 use distributed_classical.Omniscience
 use distributed_classical.PrintedFairness
 use distributed_classical.StrongFairness
 use distributed_classical.UnpausedRun
 from std.HLevel use Discrete
 from std.List use List
-from std.Logic use ◌⊎◌
+from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -145,3 +149,14 @@ lem_gives_markov = Omniscience.lem_gives_markov
 -- The elements of any set can be compared: any two of them are equal or not.
 pub lem_compares {ℓ} : {V : Type ℓ} → IsSet V → Discrete V
 lem_compares = Comparable.lem_compares
+
+-- A history is linearizable exactly when it has linearization points (Sela, Herlihy & Petrank 2021,
+-- Claim 1), for any set of object names. `Linearizable` is the definition of Herlihy & Wing (1990),
+-- with condition L2 as corrected in 2021. `Pointed` is the history with the points written in, each a
+-- step between two events: one for each operation, between its invocation and its response, and one
+-- or none for each pending invocation, after it.
+pub linearizable_iff_points {ℓ} :
+    {Obj Op Resp : Type ℓ} {set : IsSet Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → Linearizable set specs H ↔ Pointed set specs H
+linearizable_iff_points = LinearizationPoints.linearizable_iff_points

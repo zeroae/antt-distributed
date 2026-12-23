@@ -10,7 +10,8 @@
 -- The definitions take `same : Discrete Obj`, which compares the names of the objects. The paper does
 -- not ask for this. It is needed here because the events of a history on one object cannot be picked
 -- out of a list otherwise, and neither can the response that matches an invocation. Excluded middle
--- compares the elements of any set (`lem_compares` in the classical library).
+-- compares the elements of any set (`lem_compares` in the classical library), and there
+-- `LinearizationPoints` defines a linearizable history for any set of names.
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Transition.Temporal use Seq, items
@@ -217,7 +218,8 @@ both_not (yes h) e b f = absurd (f h)
 both_not (no _) e b f = refl
 
 mod _ {ℓ} {Obj Op Resp : Type ℓ} where
-  at_append : (p : ℕ) (X Y : History Obj Op Resp) → at p (X ++ Y) ≡ at p X ++ at p Y
+  -- The part on a process of two histories, one after the other.
+  pub at_append : (p : ℕ) (X Y : History Obj Op Resp) → at p (X ++ Y) ≡ at p X ++ at p Y
   at_append p [] Y = refl
   at_append p (e ∷ X) Y = go (ℕ_discrete (proc_of e) p) (at_append p X Y)
     where
@@ -249,7 +251,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
       go (no f) ih = ih ∙ sym (both_not (ℕ_discrete q p) (same y x) (answered same p x es) f)
 
   -- So the pending invocations can be left out process by process.
-  at_complete :
+  pub at_complete :
       (p : ℕ) (es : History Obj Op Resp) → at p (complete same es) ≡ complete same (at p es)
   at_complete p [] = refl
   at_complete p (res q y r ∷ es) = go (ℕ_discrete q p) (at_complete p es)

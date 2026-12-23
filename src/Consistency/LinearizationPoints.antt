@@ -1,0 +1,781 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Linearization points, as Sela, Herlihy and Petrank define them in "Linearizability: A Typo" (2021,
+-- Definition 7.1), and their Claim 1: a history is linearizable exactly when it has them. So to prove
+-- that an implementation is linearizable, give one point for each operation.
+-- A linearization point is a step of its own, written into the history between two events, so it
+-- needs no number. A pending invocation may have a point too: a write whose process crashed can take
+-- effect.
+-- The proof writes the points into the history one by one, in the order of the sequential history,
+-- each as soon as its operation was invoked. Condition L2 says that none comes too late.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from distributed.Consistency.History use SeqSpec
+from distributed.Consistency.HistoryParts use
+    both_yes, called_append, called_at, called_events, events_append, one_if_le, one_if_mono,
+    one_if_same, order_was_called, returned_append, returned_at, returned_before_call,
+    returned_events, returned_in_order, take_first
+from distributed.Consistency.Linearizability use
+    Before, Call, Event, History, Legal, Linearizable, SeqConsistent, Sequential, answered, at,
+    at_append, at_complete, called, complete, events, inv, keep_if, obj_of, one_if, proc_of, reply,
+    res, returned, seq_call, seq_done, seq_open
+from native.Decide use dec_le, ℕ_discrete
+from native.List use length, take, take-append, take-append_of_le, take_of_length-le
+from std.Bool use Bool, cond, false, true
+from std.HLevel use Discrete
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A step is an event of the history, or the linearization point of an operation. The point holds the
+-- operation, so it says which one takes effect there, and with what response.
+pub data Step {ℓ} (Obj Op Resp : Type ℓ) : Type ℓ where
+  act : Event Obj Op Resp → Step Obj Op Resp
+  point : Call Obj Op Resp → Step Obj Op Resp
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  abbrev pub step_proc : Step Obj Op Resp → ℕ
+  step_proc (act e) = proc_of e
+  step_proc (point c) = c.proc
+
+  abbrev pub step_obj : Step Obj Op Resp → Obj
+  step_obj (act e) = obj_of e
+  step_obj (point c) = c.obj
+
+  -- The history without its points, and the operations in the order of their points.
+  abbrev pub acts : List (Step Obj Op Resp) → History Obj Op Resp
+  acts [] = []
+  acts (act e ∷ W) = e ∷ acts W
+  acts (point _ ∷ W) = acts W
+
+  abbrev pub points : List (Step Obj Op Resp) → List (Call Obj Op Resp)
+  points [] = []
+  points (act _ ∷ W) = points W
+  points (point c ∷ W) = c ∷ points W
+
+  -- The steps of a process, and those of an object.
+  abbrev pub by : ℕ → List (Step Obj Op Resp) → List (Step Obj Op Resp)
+  by p [] = []
+  by p (s ∷ W) = keep_if (ℕ_discrete (step_proc s) p) s (by p W)
+
+  abbrev pub of : Discrete Obj → Obj → List (Step Obj Op Resp) → List (Step Obj Op Resp)
+  of same x [] = []
+  of same x (s ∷ W) = keep_if (same (step_obj s) x) s (of same x W)
+
+  -- The steps of one process: each operation is an invocation, its point and its response. The last
+  -- invocation may be pending, and then it has a point or none.
+  pub data Turns : List (Step Obj Op Resp) → Type ℓ where
+    turns_done : Turns []
+    turns_waiting : {p : ℕ} {x : Obj} {o : Op} → Turns [ act (inv p x o) ]
+    turns_open : {c : Call Obj Op Resp} → Turns [ act (inv c.proc c.obj c.op), point c ]
+    turns_call : {c : Call Obj Op Resp} {W : List (Step Obj Op Resp)}
+        → Turns W
+        → Turns (act (inv c.proc c.obj c.op) ∷ point c ∷ act (res c.proc c.obj c.resp) ∷ W)
+
+-- A history with its linearization points written in (Sela, Herlihy & Petrank 2021, Definition 7.1).
+-- Each operation has one point, between its invocation and its response, and a pending invocation has
+-- one after it, or none. The point of an operation has its response too, and that of a pending
+-- invocation has the response that the operation would give. `H` is well formed, since `turns` is
+-- about every process. The operations, in the order of their points, are legal.
+pub record Pointed {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj)
+    (specs : Obj → SeqSpec (ℕ × Op) Resp) (H : History Obj Op Resp) : Type ℓ where
+  -- The events of `H` in their order, and the points between them.
+  pub steps : List (Step Obj Op Resp)
+  pub of_history : acts steps ≡ H
+  pub turns : (p : ℕ) → Turns (by p steps)
+  pub legal : Legal same specs (points steps)
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  -- The parts of a history with its points: on a process, and in two pieces.
+  pub acts_by : (p : ℕ) (W : List (Step Obj Op Resp)) → acts (by p W) ≡ at p (acts W)
+  acts_by p [] = refl
+  acts_by p (act e ∷ W) = go (ℕ_discrete (proc_of e) p) (acts_by p W)
+    where
+      go : (d : Dec (proc_of e ≡ p))
+          → acts (by p W) ≡ at p (acts W)
+          → acts (keep_if d (act e) (by p W)) ≡ keep_if d e (at p (acts W))
+      go (yes _) ih = ap (λ l. e ∷ l) ih
+      go (no _) ih = ih
+  acts_by p (point c ∷ W) = go (ℕ_discrete c.proc p) (acts_by p W)
+    where
+      go : (d : Dec (c.proc ≡ p))
+          → acts (by p W) ≡ at p (acts W)
+          → acts (keep_if d (point c) (by p W)) ≡ at p (acts W)
+      go (yes _) ih = ih
+      go (no _) ih = ih
+
+  pub points_by :
+      (p : ℕ) (W : List (Step Obj Op Resp)) → events (points (by p W)) ≡ at p (events (points W))
+  points_by p [] = refl
+  points_by p (act e ∷ W) = go (ℕ_discrete (proc_of e) p) (points_by p W)
+    where
+      go : (d : Dec (proc_of e ≡ p))
+          → events (points (by p W)) ≡ at p (events (points W))
+          → events (points (keep_if d (act e) (by p W))) ≡ at p (events (points W))
+      go (yes _) ih = ih
+      go (no _) ih = ih
+  points_by p (point c ∷ W) = go (ℕ_discrete c.proc p) (points_by p W)
+    where
+      go : (d : Dec (c.proc ≡ p))
+          → events (points (by p W)) ≡ at p (events (points W))
+          → events (points (keep_if d (point c) (by p W)))
+            ≡ keep_if d
+                (inv c.proc c.obj c.op)
+                (keep_if d (res c.proc c.obj c.resp) (at p (events (points W))))
+      go (yes _) ih = ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) ih
+      go (no _) ih = ih
+
+  pub points_append : (V W : List (Step Obj Op Resp)) → points (V ++ W) ≡ points V ++ points W
+  points_append [] W = refl
+  points_append (act e ∷ V) W = points_append V W
+  points_append (point c ∷ V) W = ap (λ l. c ∷ l) (points_append V W)
+
+  pub by_append : (p : ℕ) (V W : List (Step Obj Op Resp)) → by p (V ++ W) ≡ by p V ++ by p W
+  by_append p [] W = refl
+  by_append p (s ∷ V) W = go (ℕ_discrete (step_proc s) p) (by_append p V W)
+    where
+      go : (d : Dec (step_proc s ≡ p))
+          → by p (V ++ W) ≡ by p V ++ by p W
+          → keep_if d s (by p (V ++ W)) ≡ keep_if d s (by p V) ++ by p W
+      go (yes _) ih = ap (λ l. s ∷ l) ih
+      go (no _) ih = ih
+
+-- ---- A history with its points is linearizable ----
+
+abbrev either {κ} : {P : Type κ} → Dec P → Bool → Bool
+either (yes _) b = true
+either (no _) b = b
+
+either_yes {κ} : {P : Type κ} (d : Dec P) (b : Bool) → P → either d b ≡ true
+either_yes (yes _) b h = refl
+either_yes (no f) b h = absurd (f h)
+
+either_no {κ} : {P : Type κ} (d : Dec P) (b : Bool) → ¬ P → either d b ≡ b
+either_no (yes h) b f = absurd (f h)
+either_no (no _) b f = refl
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  -- In the steps `V`, process `p` has no more responses than points, and no more points than
+  -- invocations.
+  abbrev Balanced : ℕ → List (Step Obj Op Resp) → Type 0
+  Balanced p V =
+      (returned p (acts V) ≤ returned p (events (points V)))
+      × (returned p (events (points V)) ≤ called p (acts V))
+
+  -- That holds of every beginning of a history with its points.
+  turns_balanced : (p : ℕ) (V U : List (Step Obj Op Resp)) → Turns (V ++ U) → Balanced p V
+  turns_balanced p [] U h = (omega, omega)
+  turns_balanced p [ s ] U turns_waiting = (omega, omega)
+  turns_balanced p [ s ] U turns_open = (omega, omega)
+  turns_balanced p [ s ] U (turns_call h) = (omega, omega)
+  turns_balanced p [ s, t ] U (turns_open {c}) = (omega, omega)
+  turns_balanced p [ s, t ] U (turns_call {c} h) = (omega, omega)
+  turns_balanced p (s ∷ t ∷ u ∷ V) U (turns_call {c} h) =
+      let ih = turns_balanced p V U h in
+      (one_if_mono (ℕ_discrete c.proc p) ih.0, one_if_mono (ℕ_discrete c.proc p) ih.1)
+
+  balanced : (p : ℕ) (V U : List (Step Obj Op Resp)) → Turns (by p (V ++ U)) → Balanced p V
+  balanced p V U h =
+      let b = turns_balanced p (by p V) (by p U) (subst Turns (by_append p V U) h) in
+      let r = ap (returned p) (acts_by p V) ∙ returned_at p (acts V) in
+      let c = ap (called p) (acts_by p V) ∙ called_at p (acts V) in
+      let l = ap (returned p) (points_by p V) ∙ returned_at p (events (points V)) in
+      (omega (b.0, r, l), omega (b.1, c, l))
+
+  -- Whether process `p` has a response among the steps.
+  abbrev returns : ℕ → List (Step Obj Op Resp) → Bool
+  returns p [] = false
+  returns p (act (inv _ _ _) ∷ W) = returns p W
+  returns p (act (res q _ _) ∷ W) = either (ℕ_discrete q p) (returns p W)
+  returns p (point _ ∷ W) = returns p W
+
+  -- The responses of the pending invocations that have a point. These are the ones to add.
+  abbrev owed : List (Step Obj Op Resp) → List (ℕ × Obj × Resp)
+  owed [] = []
+  owed (act _ ∷ W) = owed W
+  owed (point c ∷ W) = cond (returns c.proc W) (owed W) ((c.proc, c.obj, c.resp) ∷ owed W)
+
+  returns_by : (p : ℕ) (W : List (Step Obj Op Resp)) → returns p (by p W) ≡ returns p W
+  returns_by p [] = refl
+  returns_by p (act (inv q x o) ∷ W) = go (ℕ_discrete q p) (returns_by p W)
+    where
+      go : (d : Dec (q ≡ p))
+          → returns p (by p W) ≡ returns p W
+          → returns p (keep_if d (act (inv q x o)) (by p W)) ≡ returns p W
+      go (yes _) ih = ih
+      go (no _) ih = ih
+  returns_by p (act (res q x r) ∷ W) = go (ℕ_discrete q p) (returns_by p W)
+    where
+      go : (d : Dec (q ≡ p))
+          → returns p (by p W) ≡ returns p W
+          → returns p (keep_if d (act (res q x r)) (by p W)) ≡ either (ℕ_discrete q p) (returns p W)
+      go (yes h) ih = either_yes (ℕ_discrete q p) _ h ∙ sym (either_yes (ℕ_discrete q p) _ h)
+      go (no f) ih = ih ∙ sym (either_no (ℕ_discrete q p) _ f)
+  returns_by p (point c ∷ W) = go (ℕ_discrete c.proc p) (returns_by p W)
+    where
+      go : (d : Dec (c.proc ≡ p))
+          → returns p (by p W) ≡ returns p W
+          → returns p (keep_if d (point c) (by p W)) ≡ returns p W
+      go (yes _) ih = ih
+      go (no _) ih = ih
+
+  -- The added responses, and the history that they extend.
+  abbrev added : List (Step Obj Op Resp) → History Obj Op Resp
+  added W = map reply (owed W)
+
+  -- The added responses of a process are those of its own steps.
+  owed_by : (p : ℕ) (W : List (Step Obj Op Resp)) → added (by p W) ≡ at p (added W)
+  owed_by p [] = refl
+  owed_by p (act e ∷ W) = go (owed_by p W) _
+    where
+      go : {P : Type 0}
+          → added (by p W) ≡ at p (added W)
+          → (d : Dec P) → added (keep_if d (act e) (by p W)) ≡ at p (added W)
+      go ih (yes _) = ih
+      go ih (no _) = ih
+  owed_by p (point c ∷ W) = go (ℕ_discrete c.proc p) refl (returns c.proc W) refl (owed_by p W)
+    where
+      go : (d : Dec (c.proc ≡ p))
+          → ℕ_discrete c.proc p ≡ d
+          → (b : Bool) → returns c.proc W ≡ b
+          → added (by p W) ≡ at p (added W)
+          → added (keep_if d (point c) (by p W))
+            ≡ at p (map reply (cond b (owed W) ((c.proc, c.obj, c.resp) ∷ owed W)))
+      go (yes h) ed b eb ih =
+          ap (λ z. map reply (cond z (owed (by p W)) ((c.proc, c.obj, c.resp) ∷ owed (by p W))))
+            (subst (λ z. returns z (by p W) ≡ returns z W) (sym h) (returns_by p W) ∙ eb)
+          ∙ fin b
+        where
+          fin : (b : Bool)
+              → map
+                  (reply {Op = Op})
+                  (cond b (owed (by p W)) ((c.proc, c.obj, c.resp) ∷ owed (by p W)))
+                ≡ at p (map reply (cond b (owed W) ((c.proc, c.obj, c.resp) ∷ owed W)))
+          fin true = ih
+          fin false =
+              ap (λ l. res c.proc c.obj c.resp ∷ l) ih
+              ∙ ap (λ d. keep_if d (res c.proc c.obj c.resp) (at p (added W))) (sym ed)
+      go (no f) ed true eb ih = ih
+      go (no f) ed false eb ih =
+          ih ∙ ap (λ d. keep_if d (res c.proc c.obj c.resp) (at p (added W))) (sym ed)
+
+  abbrev extended : List (Step Obj Op Resp) → History Obj Op Resp
+  extended W = acts W ++ added W
+
+  extended_by : (p : ℕ) (W : List (Step Obj Op Resp)) → extended (by p W) ≡ at p (extended W)
+  extended_by p W =
+      ap (λ l. l ++ added (by p W)) (acts_by p W)
+      ∙ ap (λ l. at p (acts W) ++ l) (owed_by p W)
+      ∙ sym (at_append p (acts W) (added W))
+
+  -- An invocation that has its response is given no other.
+  no_more : (c : Call Obj Op Resp) (W : List (Step Obj Op Resp))
+      → owed (point c ∷ act (res c.proc c.obj c.resp) ∷ W) ≡ owed W
+  no_more c W =
+      ap (λ b. cond b (owed W) ((c.proc, c.obj, c.resp) ∷ owed W))
+        (either_yes (ℕ_discrete c.proc c.proc) (returns c.proc W) refl)
+
+  -- For the steps of one process, the extended history is sequential, and without what is pending it
+  -- is the operations in the order of their points.
+  one_sequential : {W : List (Step Obj Op Resp)} → Turns W → Sequential (extended W)
+  one_sequential turns_done = seq_done
+  one_sequential turns_waiting = seq_open
+  one_sequential turns_open = seq_call seq_done
+  one_sequential (turns_call {c} {W} h) =
+      subst
+        (λ l.
+          Sequential (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ (acts W ++ map reply l)))
+        (sym (no_more c W)) (seq_call (one_sequential h))
+
+  is_answered : (same : Discrete Obj) (c : Call Obj Op Resp) (H : History Obj Op Resp)
+      → complete same (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ H)
+        ≡ inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ complete same H
+  is_answered same c H =
+      ap
+        (λ b.
+          cond b (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ complete same H)
+            (res c.proc c.obj c.resp ∷ complete same H))
+        (both_yes (ℕ_discrete c.proc c.proc) (same c.obj c.obj) (answered same c.proc c.obj H) refl
+          refl)
+
+  one_equivalent : (same : Discrete Obj) {W : List (Step Obj Op Resp)}
+      → Turns W
+      → complete same (extended W) ≡ events (points W)
+  one_equivalent same turns_done = refl
+  one_equivalent same turns_waiting = refl
+  one_equivalent same (turns_open {c}) = is_answered same c []
+  one_equivalent same (turns_call {c} {W} h) =
+      ap
+        (λ l.
+          complete same (inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ (acts W ++ map reply l)))
+        (no_more c W)
+      ∙ is_answered same c (acts W ++ added W)
+      ∙ ap (λ l. inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ l) (one_equivalent same h)
+
+  -- The steps up to the first `k` events.
+  cut_at : (k : ℕ) (W : List (Step Obj Op Resp))
+      → (V : List (Step Obj Op Resp)) × (U : List (Step Obj Op Resp)) × (W ≡ V ++ U)
+        × (acts V ≡ take k (acts W))
+  cut_at zero W = ([], W, refl, refl)
+  cut_at (suc k) [] = ([], [], refl, refl)
+  cut_at (suc k) (act e ∷ W) =
+      let r = cut_at k W in (act e ∷ r.0, r.1, ap (λ l. act e ∷ l) r.2, ap (λ l. e ∷ l) r.3)
+  cut_at (suc k) (point c ∷ W) =
+      let r = cut_at (suc k) W in (point c ∷ r.0, r.1, ap (λ l. point c ∷ l) r.2, r.3)
+
+  points_give_sc :
+      {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp} {H : History Obj Op Resp}
+      → Pointed same specs H
+      → SeqConsistent same specs H
+  points_give_sc {same} {H = H} P = record {
+    replies = owed P.steps;
+    well_formed = λ p.
+        subst (λ h. Sequential (at p (h ++ added P.steps))) P.of_history
+          (subst Sequential (extended_by p P.steps) (one_sequential (P.turns p)));
+    order = points P.steps;
+    equivalent = λ p.
+        ap (λ h. at p (complete same (h ++ added P.steps))) (sym P.of_history)
+        ∙ at_complete same p (extended P.steps)
+        ∙ ap (complete same) (sym (extended_by p P.steps))
+        ∙ one_equivalent same (P.turns p)
+        ∙ points_by p P.steps;
+    legal = P.legal;
+  }
+
+  -- At each place of `H`, an operation that returned has had its point, and one that was not yet
+  -- invoked has not. So the points keep the order of `H`.
+  keeps_order :
+      {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp} {H : History Obj Op Resp}
+      (L : SeqConsistent same specs H) (W : List (Step Obj Op Resp))
+      → acts W ≡ H
+      → ((p : ℕ) → Turns (by p W))
+      → points W ≡ L.order
+      → (a b : ℕ × ℕ) → Before (H ++ map reply L.replies) a b
+      → Before (events L.order) a b
+  keeps_order {H = H} L W of_H turns order a b (k, m, h, n) = go (dec_le k (length H))
+    where
+      R : History Obj Op Resp
+      R = map reply L.replies
+
+      go : Dec (k ≤ length H) → Before (events L.order) a b
+      -- After all of `H`, every operation was invoked.
+      go (no long) = absurd (
+          omega (h, n, long, order_was_called L b.0, returned_in_order L b.0,
+            ap (called b.0) (
+              take-append k H R ∙ ap (λ l. l ++ take (k - length H) R) (take_of_length-le H omega)),
+            called_append b.0 H (take (k - length H) R)))
+      go (yes short) = (length (events (points c.0)),
+          omega (m, ap (returned a.0) here_H, (bal a.0).0, ap (returned a.0) in_S),
+          omega (h, ap (called b.0) here_H, (bal b.0).1, ap (called b.0) in_S,
+            called_events b.0 (points c.0)),
+          omega (n, returned_in_order L b.0))
+        where
+          c :
+              (V : List (Step Obj Op Resp)) × (U : List (Step Obj Op Resp)) × (W ≡ V ++ U)
+              × (acts V ≡ take k (acts W))
+          c = cut_at k W
+
+          here_H : take k (H ++ map reply L.replies) ≡ acts c.0
+          here_H =
+              take-append_of_le k H (map reply L.replies) short ∙ ap (take k) (sym of_H) ∙ sym c.3
+
+          bal : (p : ℕ) → Balanced p c.0
+          bal p = balanced p c.0 c.1 (subst (λ l. Turns (by p l)) c.2 (turns p))
+
+          in_S : take (length (events (points c.0))) (events L.order) ≡ events (points c.0)
+          in_S =
+              ap (λ l. take (length (events (points c.0))) (events l))
+                (sym order ∙ ap points c.2 ∙ points_append c.0 c.1)
+              ∙ ap (take (length (events (points c.0)))) (events_append (points c.0) (points c.1))
+              ∙ take_first (events (points c.0)) (events (points c.1))
+
+  points_give_linearizable :
+      {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp} {H : History Obj Op Resp}
+      → Pointed same specs H
+      → Linearizable same specs H
+  unfolding points_give_sc
+  points_give_linearizable P = record {
+    l1 = points_give_sc P;
+    l2 = keeps_order (points_give_sc P) P.steps P.of_history P.turns refl;
+  }
+
+-- ---- A linearizable history has points ----
+
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
+  -- Process `p` had `r` responses, `l` points and `c` invocations before the steps `V`. Then, and
+  -- after each of these steps, it has no more responses than points, and no more points than
+  -- invocations.
+  abbrev Held : ℕ → ℕ → ℕ → ℕ → List (Step Obj Op Resp) → Type 0
+  Held p r l c [] = (r ≤ l) × (l ≤ c)
+  Held p r l c (act (inv q _ _) ∷ V) = (r ≤ l) × (l ≤ c) × Held p r l (one_if (ℕ_discrete q p) c) V
+  Held p r l c (act (res q _ _) ∷ V) = (r ≤ l) × (l ≤ c) × Held p (one_if (ℕ_discrete q p) r) l c V
+  Held p r l c (point d ∷ V) = (r ≤ l) × (l ≤ c) × Held p r (one_if (ℕ_discrete d.proc p) l) c V
+
+  held_now : {p r l c : ℕ} (V : List (Step Obj Op Resp)) → Held p r l c V → (r ≤ l) × (l ≤ c)
+  held_now [] h = h
+  held_now (act (inv _ _ _) ∷ V) h = (h.0, h.1)
+  held_now (act (res _ _ _) ∷ V) h = (h.0, h.1)
+  held_now (point _ ∷ V) h = (h.0, h.1)
+
+  held_by : (p r l c : ℕ) (V : List (Step Obj Op Resp)) → Held p r l c V → Held p r l c (by p V)
+  held_by p r l c [] h = h
+  held_by p r l c (act (inv q x o) ∷ V) h =
+      go (ℕ_discrete q p) refl (held_by p r l (one_if (ℕ_discrete q p) c) V h.2)
+    where
+      go : (d : Dec (q ≡ p))
+          → ℕ_discrete q p ≡ d
+          → Held p r l (one_if (ℕ_discrete q p) c) (by p V)
+          → Held p r l c (keep_if d (act (inv q x o)) (by p V))
+      go (yes _) e ih = (h.0, h.1, ih)
+      go (no _) e ih = subst (λ d. Held p r l (one_if d c) (by p V)) e ih
+  held_by p r l c (act (res q x v) ∷ V) h =
+      go (ℕ_discrete q p) refl (held_by p (one_if (ℕ_discrete q p) r) l c V h.2)
+    where
+      go : (d : Dec (q ≡ p))
+          → ℕ_discrete q p ≡ d
+          → Held p (one_if (ℕ_discrete q p) r) l c (by p V)
+          → Held p r l c (keep_if d (act (res q x v)) (by p V))
+      go (yes _) e ih = (h.0, h.1, ih)
+      go (no _) e ih = subst (λ d. Held p (one_if d r) l c (by p V)) e ih
+  held_by p r l c (point k ∷ V) h =
+      go (ℕ_discrete k.proc p) refl (held_by p r (one_if (ℕ_discrete k.proc p) l) c V h.2)
+    where
+      go : (d : Dec (k.proc ≡ p))
+          → ℕ_discrete k.proc p ≡ d
+          → Held p r (one_if (ℕ_discrete k.proc p) l) c (by p V)
+          → Held p r l c (keep_if d (point k) (by p V))
+      go (yes _) e ih = (h.0, h.1, ih)
+      go (no _) e ih = subst (λ d. Held p r (one_if d l) c (by p V)) e ih
+
+  -- All steps are of process `p`.
+  abbrev Own : ℕ → List (Step Obj Op Resp) → Type 0
+  Own p [] = Unit
+  Own p (s ∷ V) = (step_proc s ≡ p) × Own p V
+
+  own_by : (p : ℕ) (V : List (Step Obj Op Resp)) → Own p (by p V)
+  own_by p [] = tt
+  own_by p (s ∷ V) = go (ℕ_discrete (step_proc s) p) (own_by p V)
+    where
+      go : (d : Dec (step_proc s ≡ p)) → Own p (by p V) → Own p (keep_if d s (by p V))
+      go (yes h) ih = (h, ih)
+      go (no _) ih = ih
+
+  -- An event or a point of `p` adds one to its count.
+  counts : {p q : ℕ} (n : ℕ) → q ≡ p → one_if (ℕ_discrete q p) n ≡ suc n
+  counts {p} {q} n h = one_if_same (ℕ_discrete q p) n h
+
+  no_inv_inv : {p q : ℕ} {x y : Obj} {o u : Op} {H : History Obj Op Resp}
+      → Sequential (inv p x o ∷ inv q y u ∷ H)
+      → ⊥
+  no_inv_inv h = elim h [ ]
+
+  seq_two : {p q : ℕ} {x y : Obj} {o : Op} {r : Resp} {H : History Obj Op Resp}
+      → Sequential (inv p x o ∷ res q y r ∷ H)
+      → (p ≡ q) × (x ≡ y) × Sequential H
+  seq_two (seq_call h) = (refl, refl, h)
+
+  -- An invocation that its response follows is not pending.
+  not_pending :
+      (same : Discrete Obj) {a a' : ℕ} {x x' : Obj} (o : Op) (r : Resp) (l : History Obj Op Resp)
+      → a ≡ a'
+      → x ≡ x'
+      → complete same (inv a x o ∷ res a' x' r ∷ l) ≡ inv a x o ∷ res a' x' r ∷ complete same l
+  not_pending same {a} {a'} {x} {x'} o r l e k =
+      ap (λ b. cond b (inv a x o ∷ res a' x' r ∷ complete same l) (res a' x' r ∷ complete same l))
+        (both_yes (ℕ_discrete a' a) (same x' x) (answered same a x l) (sym e) (sym k))
+
+  -- The first operation of an equivalent history is the first one invoked.
+  open_call :
+      (same : Discrete Obj) {a : ℕ} {x : Obj} {o : Op} {f g : Event Obj Op Resp}
+      (R : History Obj Op Resp)
+      → Sequential (inv a x o ∷ R)
+      → complete same (inv a x o ∷ R) ≡ [ f, g ]
+      → f ≡ inv a x o
+  open_call same [] q eq = absurd (cc eq)
+  open_call same (inv _ _ _ ∷ R) q eq = absurd (no_inv_inv q)
+  open_call same (res a' x' r ∷ R) q eq =
+      let t = seq_two q in cc (not_pending same _ r R t.0 t.1, eq)
+
+  -- With these counts, and as the operations of an equivalent history, the steps take turns.
+  turns_from :
+      (same : Discrete Obj) (p n : ℕ) (V : List (Step Obj Op Resp)) (R : History Obj Op Resp)
+      → Own p V
+      → Held p n n n V
+      → Sequential (acts V ++ R)
+      → complete same (acts V ++ R) ≡ events (points V)
+      → Turns V
+  turns_from same p n [] R own h q eq = turns_done
+  turns_from same p n (point c ∷ V) R own h q eq =
+      absurd (omega ((held_now V h.2).1, counts n own.0))
+  turns_from same p n (act (res a x r) ∷ V) R own h q eq = elim q [ ]
+  turns_from same p n [ act (inv a x o) ] R own h q eq = turns_waiting
+  turns_from same p n (act (inv a x o) ∷ act (inv a' x' o') ∷ V) R own h q eq =
+      absurd (no_inv_inv q)
+  turns_from same p n (act (inv a x o) ∷ act (res a' x' r) ∷ V) R own h q eq =
+      absurd (omega ((held_now V h.2.2).0, counts n own.1.0))
+  turns_from same p n [ act (inv a x o), point c ] R own h q eq =
+      subst (λ e. Turns [ act e, point c ]) (open_call same R q eq) turns_open
+  turns_from same p n (act (inv a x o) ∷ point c ∷ point d ∷ V) R own h q eq = absurd (
+      omega ((held_now V h.2.2.2).1, counts n own.0, counts n own.1.0,
+        ap (one_if (ℕ_discrete d.proc p)) (counts n own.1.0), counts (suc n) own.1.1.0))
+  turns_from same p n (act (inv a x o) ∷ point c ∷ act (inv a' x' o') ∷ V) R own h q eq =
+      absurd (no_inv_inv q)
+  turns_from same p n (act (inv a x o) ∷ point c ∷ act (res a' x' r) ∷ V) R own h q eq =
+      subst (λ e. Turns (act e ∷ point c ∷ act (res a' x' r) ∷ V)) first
+        (subst (λ e. Turns (act (inv c.proc c.obj c.op) ∷ point c ∷ act e ∷ V)) second
+          (turns_call (turns_from same p (suc n) V R own.1.1.1 held t.2 rest)))
+    where
+      t : (a ≡ a') × (x ≡ x') × Sequential (acts V ++ R)
+      t = seq_two q
+
+      two :
+          inv a x o ∷ res a' x' r ∷ complete same (acts V ++ R)
+          ≡ inv c.proc c.obj c.op ∷ res c.proc c.obj c.resp ∷ events (points V)
+      two = sym (not_pending same o r (acts V ++ R) (seq_two q).0 (seq_two q).1) ∙ eq
+
+      first : ◌≡◌ {A = Event Obj Op Resp} (inv c.proc c.obj c.op) (inv a x o)
+      first = cc two
+
+      second : ◌≡◌ {A = Event Obj Op Resp} (res c.proc c.obj c.resp) (res a' x' r)
+      second = cc two
+
+      rest : complete same (acts V ++ R) ≡ events (points V)
+      rest = cc two
+
+      held : Held p (suc n) (suc n) (suc n) V
+      held =
+          subst (λ z. Held p z (suc n) (suc n) V) (counts n own.1.1.0)
+            (subst (λ z. Held p (one_if (ℕ_discrete a' p) n) z (suc n) V) (counts n own.1.0)
+              (subst (λ z. Held p (one_if (ℕ_discrete a' p) n) (one_if (ℕ_discrete c.proc p) n) z V)
+                (counts n own.0) h.2.2.2))
+
+  one_if_plus : {p q : ℕ} (d : Dec (q ≡ p)) (n : ℕ) → n + one_if d 0 ≡ one_if d n
+  one_if_plus (yes _) n = omega
+  one_if_plus (no _) n = omega
+
+  one_more : (p : ℕ) (A : List (Call Obj Op Resp)) (c : Call Obj Op Resp)
+      → returned p (events (A ++ [ c ])) ≡ one_if (ℕ_discrete c.proc p) (returned p (events A))
+  one_more p A c =
+      returned_events p A [ c ] ∙ one_if_plus (ℕ_discrete c.proc p) (returned p (events A))
+
+  mod _ {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp} {H : History Obj Op Resp}
+      (L : Linearizable same specs H) where
+    abbrev H' : History Obj Op Resp
+    H' = H ++ map reply L.l1.replies
+
+    abbrev S : List (Call Obj Op Resp)
+    S = L.l1.order
+
+    -- The events `X` and the points of the operations `A` are written, and the events `K` and the
+    -- operations `B` are left.
+    record Now (A B : List (Call Obj Op Resp)) (X K : History Obj Op Resp) : Type ℓ where
+      history : H ≡ X ++ K
+      order : S ≡ A ++ B
+      lower : (p : ℕ) → returned p X ≤ returned p (events A)
+      upper : (p : ℕ) → returned p (events A) ≤ called p X
+
+    -- The rest, written.
+    Written : (A B : List (Call Obj Op Resp)) (X K : History Obj Op Resp) → Type ℓ
+    Written A B X K =
+        (V : List (Step Obj Op Resp)) × (acts V ≡ K)
+        × (points V ≡ B)
+        × ((p : ℕ) → Held p (returned p X) (returned p (events A)) (called p X) V)
+
+    -- The next operation takes effect here: its process has invoked it.
+    write_point : (A B : List (Call Obj Op Resp)) (c : Call Obj Op Resp) (X K : History Obj Op Resp)
+        → Now A (c ∷ B) X K
+        → returned c.proc (events A) < called c.proc X
+        → (Now (A ++ [ c ]) B X K → Written (A ++ [ c ]) B X K)
+        → Written A (c ∷ B) X K
+    unfolding Written
+    write_point A B c X K w lt rec = (point c ∷ r.0, r.1, ap (λ l. c ∷ l) r.2,
+        λ p. (w.lower p, w.upper p,
+          subst (λ n. Held p (returned p X) n (called p X) r.0) (one_more p A c) (r.3 p)))
+      where
+        up : (p : ℕ) (d : Dec (c.proc ≡ p)) → one_if d (returned p (events A)) ≤ called p X
+        up p (yes e) = subst (λ q. returned q (events A) < called q X) e lt
+        up p (no _) = w.upper p
+
+        r : Written (A ++ [ c ]) B X K
+        r = rec record {
+          history = w.history;
+          order = w.order ∙ sym (append_assoc A [ c ] B);
+          lower = λ p.
+              omega (w.lower p, one_more p A c,
+                one_if_le (ℕ_discrete c.proc p) (returned p (events A)));
+          upper = λ p. omega (one_more p A c, up p (ℕ_discrete c.proc p));
+        }
+
+    -- The next step is an event, after which no process has more responses than points.
+    write_event :
+        (A B : List (Call Obj Op Resp)) (e : Event Obj Op Resp) (X K : History Obj Op Resp)
+        → Now A B X (e ∷ K)
+        → ((p : ℕ) → returned p (X ++ [ e ]) ≤ returned p (events A))
+        → (Now A B (X ++ [ e ]) K → Written A B (X ++ [ e ]) K)
+        → Written A B X (e ∷ K)
+    unfolding Written
+    write_event A B e X K w low rec = (act e ∷ r.0, ap (λ l. e ∷ l) r.1, r.2, λ p. go p e (r.3 p))
+      where
+        r : Written A B (X ++ [ e ]) K
+        r = rec record {
+          history = w.history ∙ sym (append_assoc X [ e ] K);
+          order = w.order;
+          lower = low;
+          upper = λ p. omega (w.upper p, called_append p X [ e ]);
+        }
+
+        go : (p : ℕ) (e' : Event Obj Op Resp)
+            → Held p (returned p (X ++ [ e' ])) (returned p (events A)) (called p (X ++ [ e' ])) r.0
+            → Held p (returned p X) (returned p (events A)) (called p X) (act e' ∷ r.0)
+        go p (inv q x o) h = (w.lower p, w.upper p,
+            subst (λ n. Held p n (returned p (events A)) (one_if (ℕ_discrete q p) (called p X)) r.0)
+              (omega (returned_append p X [ inv q x o ]))
+              (subst (λ n. Held p (returned p (X ++ [ inv q x o ])) (returned p (events A)) n r.0)
+                (called_append p X [ inv q x o ] ∙ one_if_plus (ℕ_discrete q p) (called p X)) h))
+        go p (res q x v) h = (w.lower p, w.upper p,
+            subst
+              (λ n. Held p (one_if (ℕ_discrete q p) (returned p X)) (returned p (events A)) n r.0)
+              (omega (called_append p X [ res q x v ]))
+              (subst (λ n. Held p n (returned p (events A)) (called p (X ++ [ res q x v ])) r.0)
+                (returned_append p X [ res q x v ] ∙ one_if_plus (ℕ_discrete q p) (returned p X))
+                h))
+
+    -- Once every operation of `S` has its point, the rest of `H` has responses to these only.
+    none_left : (A : List (Call Obj Op Resp)) (e : Event Obj Op Resp) (X K : History Obj Op Resp)
+        → Now A [] X (e ∷ K)
+        → (p : ℕ) → returned p (X ++ [ e ]) ≤ returned p (events A)
+    none_left A e X K w p =
+        omega (ap (λ h. returned p h) (w.history ∙ sym (append_assoc X [ e ] K)),
+          returned_append p (X ++ [ e ]) K, returned_append p H (map reply L.l1.replies),
+          returned_in_order L.l1 p, ap (λ l. returned p (events l)) (w.order ∙ append-nil A))
+
+    -- Condition L2: while the next operation of `S` is not yet invoked, no later one returns.
+    in_time :
+        (A B : List (Call Obj Op Resp)) (c : Call Obj Op Resp) (e : Event Obj Op Resp)
+        (X K : History Obj Op Resp)
+        → Now A (c ∷ B) X (e ∷ K)
+        → called c.proc (X ++ [ e ]) ≤ returned c.proc (events A)
+        → (p : ℕ) → returned p (X ++ [ e ]) ≤ returned p (events A)
+    in_time A B c e X K w not_yet p = go (dec_le (returned p (X ++ [ e ])) (returned p (events A)))
+      where
+        k : ℕ
+        k = length (X ++ [ e ])
+
+        so_far : take (length (X ++ [ e ])) (H ++ map reply L.l1.replies) ≡ X ++ [ e ]
+        so_far =
+            ap (take (length (X ++ [ e ]))) (
+              ap (λ h. h ++ map reply L.l1.replies) (w.history ∙ sym (append_assoc X [ e ] K))
+              ∙ append_assoc (X ++ [ e ]) K (map reply L.l1.replies))
+            ∙ take_first (X ++ [ e ]) (K ++ map reply L.l1.replies)
+
+        in_S : returned c.proc (events A) < returned c.proc (H ++ map reply L.l1.replies)
+        in_S = omega (returned_in_order L.l1 c.proc, ap (λ l. returned c.proc (events l)) w.order,
+            returned_events c.proc A (c ∷ B),
+            one_if_same (ℕ_discrete c.proc c.proc) (returned c.proc (events B)) refl)
+
+        go :
+            Dec (returned p (X ++ [ e ]) ≤ returned p (events A))
+            → returned p (X ++ [ e ]) ≤ returned p (events A)
+        go (yes le) = le
+        go (no gt) =
+            let b =
+              L.l2 (p, returned p (events A)) (c.proc, returned c.proc (events A)) (k,
+                  omega (gt, ap (returned p) so_far), omega (not_yet, ap (called c.proc) so_far),
+                  in_S) in
+            absurd (
+              omega
+                (subst (λ z. returned p (events A) < returned p (take b.0 (events z))) w.order b.1,
+                  returned_before_call p A c B b.0 (
+                    subst (λ z. called c.proc (take b.0 (events z)) ≤ returned c.proc (events A))
+                      w.order b.2)))
+
+    -- With no operation left, the rest is events.
+    write_rest : (K : History Obj Op Resp) (A : List (Call Obj Op Resp)) (X : History Obj Op Resp)
+        → Now A [] X K
+        → Written A [] X K
+    unfolding Written
+    write_rest [] A X w = ([], refl, refl, λ p. (w.lower p, w.upper p))
+    write_rest (e ∷ K) A X w =
+        write_event A [] e X K w (none_left A e X K w) λ v. write_rest K A (X ++ [ e ]) v
+
+    -- Events are written until the next operation is invoked, and then comes its point.
+    write_next : (c : Call Obj Op Resp) (B : List (Call Obj Op Resp))
+        → ((K : History Obj Op Resp) (A : List (Call Obj Op Resp)) (X : History Obj Op Resp)
+            → Now A B X K
+            → Written A B X K)
+        → (K : History Obj Op Resp) (A : List (Call Obj Op Resp)) (X : History Obj Op Resp)
+        → Now A (c ∷ B) X K
+        → Written A (c ∷ B) X K
+    write_next c B rec [] A X w = go (dec_le (called c.proc X) (returned c.proc (events A)))
+      where
+        go : Dec (called c.proc X ≤ returned c.proc (events A)) → Written A (c ∷ B) X []
+        go (no late) = write_point A B c X [] w (omega late) λ v. rec [] (A ++ [ c ]) X v
+        go (yes le) = absurd (
+            omega (le, order_was_called L.l1 c.proc, ap (called c.proc) (w.history ∙ append-nil X),
+              ap (λ l. returned c.proc (events l)) w.order, returned_events c.proc A (c ∷ B),
+              one_if_same (ℕ_discrete c.proc c.proc) (returned c.proc (events B)) refl))
+    write_next c B rec (e ∷ K) A X w =
+        go (dec_le (called c.proc X) (returned c.proc (events A)))
+          λ v. write_next c B rec K A (X ++ [ e ]) v
+      where
+        go :
+            Dec (called c.proc X ≤ returned c.proc (events A))
+            → (Now A (c ∷ B) (X ++ [ e ]) K → Written A (c ∷ B) (X ++ [ e ]) K)
+            → Written A (c ∷ B) X (e ∷ K)
+        go (no late) next =
+            write_point A B c X (e ∷ K) w (omega late) λ v. rec (e ∷ K) (A ++ [ c ]) X v
+        go (yes le) next = write_event A (c ∷ B) e X K w (low e w) next
+          where
+            low : (e : Event Obj Op Resp)
+                → Now A (c ∷ B) X (e ∷ K)
+                → (p : ℕ) → returned p (X ++ [ e ]) ≤ returned p (events A)
+            low (inv q x o) w p = omega (returned_append p X [ inv q x o ], w.lower p)
+            low (res q x v) w p =
+                in_time A B c (res q x v) X K w (omega (le, called_append c.proc X [ res q x v ])) p
+
+    write :
+        (B : List (Call Obj Op Resp)) (K : History Obj Op Resp) (A : List (Call Obj Op Resp))
+        (X : History Obj Op Resp)
+        → Now A B X K
+        → Written A B X K
+    write [] = write_rest
+    write (c ∷ B) = write_next c B (write B)
+
+    linearizable_gives_points : Pointed same specs H
+    unfolding Written
+    linearizable_gives_points = record {
+      steps = w.0;
+      of_history = w.1;
+      turns = turns;
+      legal = subst (Legal same specs) (sym w.2) L.l1.legal;
+    }
+      where
+        w : Written [] L.l1.order [] H
+        w =
+            write L.l1.order H [] []
+              record { history = refl; order = refl; lower = λ p. omega; upper = λ p. omega }
+
+        turns : (p : ℕ) → Turns (by p w.0)
+        turns p =
+            turns_from same p 0 (by p w.0) (at p R) (own_by p w.0) (held_by p 0 0 0 w.0 (w.3 p))
+              (subst Sequential (sym split) (L.l1.well_formed p))
+              (ap (complete same) split
+                ∙ sym (at_complete same p (H ++ R))
+                ∙ L.l1.equivalent p
+                ∙ ap (λ l. at p (events l)) (sym w.2)
+                ∙ sym (points_by p w.0))
+          where
+            R : History Obj Op Resp
+            R = map reply L.l1.replies
+
+            split :
+                acts (by p w.0) ++ at p (map reply L.l1.replies)
+                ≡ at p (H ++ map reply L.l1.replies)
+            split = ap (λ l. l ++ at p R) (acts_by p w.0 ∙ ap (at p) w.1) ∙ sym (at_append p H R)
+
+-- Claim 1 of Sela, Herlihy and Petrank (2021): a history is linearizable exactly when it has
+-- linearization points.
+pub linearizable_iff_points {ℓ} :
+    {Obj Op Resp : Type ℓ} {same : Discrete Obj} {specs : Obj → SeqSpec (ℕ × Op) Resp}
+    {H : History Obj Op Resp}
+    → Linearizable same specs H ↔ Pointed same specs H
+linearizable_iff_points = (linearizable_gives_points, points_give_linearizable)

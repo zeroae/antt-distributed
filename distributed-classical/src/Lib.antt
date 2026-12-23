@@ -8,3 +8,4 @@ pub mod PrintedFairness
 pub mod StrongFairness
 pub mod FairExtension
 pub mod Comparable
+pub mod LinearizationPoints

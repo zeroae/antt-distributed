@@ -9,13 +9,13 @@ from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Consistency.HistoryParts use
     Place, call_of_res, invoked_in, not_called, place, res_of_returned, responded_in,
-    returned_before_call, returned_of_res, split_exec
+    returned_before_call, returned_of_res, split_exec, take_first
 from distributed.Consistency.Linearizability use
     Before, Call, History, Linearizable, SeqConsistent, any_process, called, calls_on, events, inv,
     keep_if, linearizable_implies_sc, reply, res, returned
 from distributed.Network.Channel use
     InList, here, in_append_inv, in_append_left, in_append_right, there
-from native.List use length, take, take-append_of_le, take-length
+from native.List use length, take
 from std.HLevel use Discrete
 from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -213,10 +213,7 @@ read_after_write {w} H₁ H₂ {p} {q} {r} differ only_write only_read L returne
 
     -- At the end of `H₁`, `p` has returned and `q` was not called.
     at_H₁ : take (length H₁) ((H₁ ++ H₂) ++ R) ≡ H₁
-    at_H₁ =
-        ap (take (length H₁)) (append_assoc H₁ H₂ R)
-        ∙ take-append_of_le (length H₁) H₁ (H₂ ++ R) omega
-        ∙ take-length H₁
+    at_H₁ = ap (take (length H₁)) (append_assoc H₁ H₂ R) ∙ take_first H₁ (H₂ ++ R)
 
     on_reg0 : {n : ℕ} {o : RegOp} {K : History SingleObj RegOp RegResp} (x : SingleObj)
         → InList (inv n x o) K
