@@ -74,7 +74,8 @@ from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 use distributed.Transition.FairExtension
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom, StrongIf
 use distributed.Transition.IOA
-from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restrict_trace, to_lts
+from distributed.Transition.IOA use
+    Compatible, IOA, compose, input, internal, output, restrict_act, to_lts
 use distributed.Transition.LTS
 from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
 use distributed.Transition.PrintedFairness
@@ -82,7 +83,7 @@ use distributed.Transition.Progress
 from distributed.Transition.Progress use
     Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
 use distributed.Transition.Simulation
-from distributed.Transition.Simulation use ForwardSim, ObsTrace
+from distributed.Transition.Simulation use ForwardSim, ObsTrace, StutterRefinement
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
     Always, Behavior, ByClass, Enabled, EndsAt, Eventually, Fragment, LamportStrongFair,
@@ -116,17 +117,51 @@ pub forward_sim_trace {ℓ₁ κ₁ ℓ₂ κ₂ ο μ} :
     → ObsTrace M₂ obs₂ os
 forward_sim_trace = Simulation.forward_sim_trace
 
--- Execution pasting for a composition of I/O automata (after Lynch & Tuttle 1987): `tr` is a full
--- action sequence, internal actions included, not an external trace. `Compatible` is needed to form
--- the composition; the proof does not use what it says.
-pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
-    {Act : Type κ} (A : IOA {ℓ₁, κ} Act) (B : IOA {ℓ₂, κ} Act) (C : Compatible A B) (tr : List Act)
-    {sA tA : A.State} {sB tB : B.State}
-    → AllActive A B tr
-    → Exec (to_lts A) sA (restrict_trace A tr) tA
-    → Exec (to_lts B) sB (restrict_trace B tr) tB
-    → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
-ioa_exec_pasting = IOA.compose_exec_pasting
+-- The signature of a composition is the paper's (Lynch & Tuttle 1989, p. 228), for a countable
+-- compatible family `A` of I/O automata: `int(S) = ∪ᵢ int(Sᵢ)`. An action is internal to the
+-- composition exactly when it is internal to a component.
+pub role_internal {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (a : Act)
+    → ((compose N A C).role a ≡ internal) ↔ ((i : I) × ((A i).role a ≡ internal))
+role_internal = IOA.role_internal
+
+-- `out(S) = ∪ᵢ out(Sᵢ)`: an action is an output of the composition exactly when it is an output of a
+-- component.
+pub role_output {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (a : Act)
+    → ((compose N A C).role a ≡ output) ↔ ((i : I) × ((A i).role a ≡ output))
+role_output = IOA.role_output
+
+-- `in(S) = ∪ᵢ in(Sᵢ) − ∪ᵢ out(Sᵢ)`: an action is an input of the composition exactly when it is an
+-- input of a component and an output of none.
+pub role_input {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (a : Act)
+    → ((compose N A C).role a ≡ input)
+      ↔ (((i : I) × ((A i).role a ≡ input)) × ((i : I) → (A i).role a ≢ output))
+role_input = IOA.role_input
+
+-- A composition refines each component (after Lynch & Tuttle 1989, p. 228, Proposition 1): the state
+-- of the component is its part of the state of the composition, the actions that the component has
+-- are observed (`restrict_act`), and the others leave its state as it is. The proposition is about
+-- whole executions and their traces. This is what it says of one step.
+pub project_refinement {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (i : I)
+    → StutterRefinement (to_lts (compose N A C)) (to_lts (A i)) (restrict_act (A i))
+project_refinement = IOA.project_refinement
+
+-- An invariant of a component holds in the composition: what is true of every reachable state of the
+-- component is true of its part of every reachable state of the composition.
+pub compose_invariant {ι ℓ κ μ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
+    (i : I) {P : (A i).State → Type μ}
+    → ((s : (A i).State) → Reachable (to_lts (A i)) s → P s)
+    → (s : (compose N A C).State) → Reachable (to_lts (compose N A C)) s
+    → P (s i)
+compose_invariant = IOA.compose_invariant
 
 -- Every beginning of a run is a finite execution (after Lynch & Tuttle 1989 and Lamport 1994): up to
 -- any position, the actions taken so far lead from the first state to the state there. A run may

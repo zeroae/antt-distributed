@@ -82,7 +82,7 @@ Then import directly, e.g.:
 from distributed.Algebra.Semilattice use JoinSemilattice, fold_join, fold_join_same_elements
 from distributed.Consistency.Axiomatic use
     AbstractExec, StrictSerializable, ser_implies_si, strict_ser_implies_ser
-from distributed.Transition.IOA use Compatible, IOA, compose, compose_exec_pasting
+from distributed.Transition.IOA use Compatible, IOA, compose, compose_invariant
 ```
 
 To move a project from 0.2, see [Upgrading from 0.2](#upgrading-from-02). To move one from 0.1, follow [Upgrading from 0.1](#upgrading-from-01) first, and then the 0.2 section.
@@ -142,7 +142,7 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 
 - `Transition.LTS` — Labeled transition systems (`LTS`), finite executions (`Exec`), reachability (`Reachable`), prefix closure of finite traces (`Trace`, `trace_prefix_closed`), inductive invariants (`InductiveInvariant`, `invariant_sound`), relative induction (`invariant_strengthen`), and Abadi–Lamport history-variable augmentation (`history_lts`, `history_invariant`). After Keller (1976), Lynch (1996), and Abadi & Lamport (1991).
 - `Transition.Simulation` — Forward simulations against an observation of each system's actions (`ForwardSim`, `observe`): each step of the first system is matched by an execution of the second that shows exactly what the step shows, which is nothing or one observation. A simulation gives execution lifting (`forward_sim_exec`), inclusion of observable traces (`ObsTrace`, `forward_sim_trace`), and transfer of reachability and of invariants (`forward_sim_reachable`, `forward_sim_invariant`). Simulations have an identity and compose (`sim_id`, `sim_comp`). There are two special cases. In a refinement map (`RefinementMap`, `refinement_to_sim`) every action is observed and no two actions are merged. In a stutter refinement (`StutterRefinement`, `stutter_to_sim`, `stutter_invariant_transfer`) the type names the projection that erases actions. After Lynch & Vaandrager (1995) and Abadi & Lamport (1991).
-- `Transition.IOA` — Input/output automata (`IOA`) with input-enabledness, signature compatibility (`Compatible`), and parallel composition (`compose`). A composition refines each of its components, where the actions that the component takes part in are observed (`project_left_refinement`, `project_right_refinement`), so an invariant of a component holds in the composition (`compose_invariant_left`, `compose_invariant_right`). **Execution pasting** (`compose_exec_pasting`, in the index as `ioa_exec_pasting`): executions of the two components over their parts of one full action sequence paste into an execution of the composition. After Lynch & Tuttle (1987, 1989).
+- `Transition.IOA` — Input/output automata (`IOA`) with input-enabledness, and the composition (`compose`) of a countable family of them. The family has to be compatible (`Compatible`), by the paper's three conditions: no two components share an output, internal actions are private, and no action belongs to infinitely many components. The third is given as a number for each action, from which on no component has it. A finite family meets it whatever its automata are (`finite_family`), and two automata are a family over `Bool` (`bools`, `bools_end`). In a step, every component that has the action takes it, and the others keep their state. The signature is the paper's (`role_internal`, `role_output`, `role_input`): an action is internal to the composition exactly when it is internal to a component, an output exactly when it is an output of one, and an input exactly when it is an input of one and an output of none. The composition refines each component, where the actions that the component has are observed (`project_refinement`), so an invariant of any component holds in the composition (`compose_invariant`). After Lynch & Tuttle (1987, 1989).
 - `Transition.Temporal` — Infinite behaviors (`Behavior`) and the operators `Always`, `Eventually`, `LeadsTo`, `InfinitelyOften` and `EventuallyAlways`; `Always` of a state predicate is the predicate at every step (`always_lift_iff`). Transitivity of leads-to (`leads_to_trans`) and Floyd / Manna–Pnueli well-founded progress (`leads_to_variant`). A run (`Run`) is an infinite sequence of states that starts in an initial state, where each step is an action or a pause that keeps the state, and it records which (`StepOrPause`). A run from any state is a `Fragment`. A finite run only pauses from some position on (`EndsAt`), an infinite one always acts again (`ActsForever`), and a finite execution gives a finite run (`exec_to_fragment`). Every beginning of a run is an `Exec` over the actions taken so far (`run_prefix`), and an inductive invariant holds at every position (`run_invariant`). A trace of a run (`RunTrace`) is the sequence (`Seq`) of what is observed of its actions. Two sequences are the same (`Same`) when they have the same finite beginnings (`items`), pauses left out, and a list is a trace of a run exactly when it is an `ObsTrace` (`finite_trace_iff`). A run is weakly or strongly fair (`WeakFair`, `StrongFair`) to a set of transitions of its system: old state, action, new state. "Enabled" (`Enabled`) and "taken" (`Takes`) are read off the set and the run, and a pause never counts as taken. Each triple of the set should be a transition of the system, which no definition checks: a triple that is none can enable the set, but no run can take it, so there may be no fair run at all, and then a theorem that assumes fairness is about nothing. Every triple is a step in `ByClass C`, and in `Changing f K` when every triple of `K` is one. Lynch and Tuttle's set is every step by a class of actions (`ByClass`), and Lamport's is the transitions that change a state function (`Changing`); they disagree on a step that changes nothing, and a comment there says how. Strong fairness implies weak fairness (`strong_fair_implies_weak`). For a run that ends, each says that no transition of the set is enabled in the last state (`weak_fair_finite_iff`, `strong_fair_finite_iff`). A run that is fair as the papers print it is fair here: Lamport's formulas 17 and 18 (`LamportWeakFair`, `LamportStrongFair`) imply weak and strong fairness (`lamport_weak_implies_weak_fair`, `lamport_strong_implies_strong_fair`), and Lynch and Tuttle's fair execution (`LynchTuttleFair`) implies weak fairness (`lynch_tuttle_implies_weak_fair`). After Lamport (1994), Manna & Pnueli (1995) and, for runs and fairness, Lynch & Tuttle (1989).
 - `Transition.Progress` — Lamport's rules WF1 and SF1, which prove "`P` leads to `Q`" from fairness. WF1 has three premises about single steps, and asks for weak fairness. It is there on a run of a transition system (`weak_leads_to`), and with the premises and conclusion that Lamport prints (`lamport_wf1`), in his terms: `[N]_f` (`Square`), `⟨A⟩_f` (`Angle`) and `WF_f(A)` (`WF`). Neither has a premise that he does not. As in the rest of the library, "or" is a choice, "eventually" gives the position, and "Enabled" gives the new state, so a proof of a premise gives more than the paper asks; this holds for SF1 too. SF1 asks for strong fairness, and is for a set of transitions that is enabled again and again but not all the time. It has three forms. The first assumes nothing: its third premise gives, from each position with `P`, a later one where the set is enabled or `Q` holds (`strong_leads_to`). The other two are SF1 on a run (`markov_gives_strong_leads_to`) and SF1 as Lamport prints it, with `SF_f(A)` (`SF`) and his temporal formula `F` (`markov_gives_lamport_sf1`). Both are proved from Markov's principle (`Markov`): a sequence of marks that is not without a mark has one somewhere. They take that principle as an assumption, which the paper does not have. The limited principle of omniscience gives it (`lpo_gives_markov`), and the classical library has SF1 as printed without the principle (`lamport_sf1`). The walk along a run is there for further rules: from a position with `P`, each later position still has `P`, or `Q` was reached (`walk`). On a run that is weakly fair to a set, a predicate that implies that the set is enabled, and that no transition of the set keeps, cannot hold at every position (`weak_fair_refutes_forever`). After Lamport (1994), Fig. 5.
 - `Transition.Unpaused` — From our runs, which may pause, to those of Lynch & Tuttle (1989), which never do. A sequence is unpaused (`Unpaused`) when only pauses follow a pause, so an unpaused run has no pause before its last action. Every run gives an unpaused run, with the same start and the same actions in order, and the new run is weakly fair, and strongly fair, to every set of transitions to which the old one is (`lpo_gives_unpaused_run`). What holds of each transition of the old run holds of each one of the new run. This is proved from the limited principle of omniscience (`LPO`): every sequence of marks has a mark somewhere, or has none. The theorem takes that principle as an assumption, which the paper does not have. The classical library proves the principle from excluded middle, and has the theorem with no assumption (`unpaused_run`). The module also has the next item of a sequence from a position on (`NextItem`): any item from there on gives one (`next_item`), at one position only (`next_item_unique`). A choice gives a mark (`mark`), and the mark gives back the side that was chosen (`marked`, `unmarked`), so a principle on marks can search a sequence of choices.
@@ -197,7 +197,7 @@ The index of the headline theorems of `distributed`, from all six layers. Each e
 Every theorem here is checked. What is listed is the distance that remains between a statement and the known result it comes from. Each item has an issue.
 
 - **CAP** ([#3](https://github.com/zeroae/antt-distributed/issues/3)). The library has no CAP theorem. It has the register that the theorem is about, and two theorems on its reads. Nodes, messages, partitions and availability are not modeled.
-- **Pasting of automata** ([#5](https://github.com/zeroae/antt-distributed/issues/5)). `compose_exec_pasting` is about one full action sequence of the composition, internal actions included and already interleaved. Lynch and Tuttle's theorem is about external traces. Nothing here hides internal actions (`is_external` is unused), and no proof uses the fields of `Compatible`.
+- **Pasting of automata** ([#5](https://github.com/zeroae/antt-distributed/issues/5)). The library has no pasting theorem. Lynch and Tuttle's Proposition 7 (1989) says that a sequence of external actions is a trace of a composition exactly when its share for each component is a trace of that component. The composition here is the one it needs, but it is not stated or proved, and nothing here hides internal actions (`is_external` is unused).
 - **Locality** ([#7](https://github.com/zeroae/antt-distributed/issues/7)). The library has no locality theorem. Herlihy and Wing's Theorem 1 says that a history is linearizable exactly when, for each object, its part on that object is. The definitions here are the ones it needs, but it is not stated or proved.
 - **CALM** ([#43](https://github.com/zeroae/antt-distributed/issues/43)). The library has no CALM theorem. `monotone_pred_holds_of_larger_fold` is a fact about folds of lists, and there is no model of a query, of a distributed program or of coordination.
 
@@ -210,7 +210,66 @@ Four facts stand, and no issue changes them:
 
 ## Upgrading from 0.2
 
-The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The conditions that were assumed of vector clocks give way to clocks that are computed, with Mattern's Theorems 10 and 11 proved for them. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+The version after 0.2.0 replaces `StutterRun` with `Run`, which has the sequence of its actions, states fairness over the transitions of a run instead of two state predicates, and drops two hypotheses that the width bound does not need. It also replaces the histories with times by those of Herlihy and Wing, finite lists of invocations and responses, in which an invocation may be pending. The model of one replica, which could merge a state that no replica ever had, gives way to a system of replicas and Theorem 1 of Shapiro et al. The conditions that were assumed of vector clocks give way to clocks that are computed, with Mattern's Theorems 10 and 11 proved for them. The composition of two automata gives way to that of a countable family. The tables list every name that changed. "Changed" means that the name is the same and what it takes or states is not.
+
+### `Transition.IOA`
+
+`compose` now takes a family of automata. For two automata `A` and `B`, `compose A B C` becomes a family over `Bool`, with `A` at `true` and `B` at `false`. Your proofs in `C` go into the clauses about two different components: here `no_shared_output`, `internal_left_private` and `internal_right_private` stand for the three that you gave to the old record.
+
+```antt
+abbrev pub pair : Bool → IOA Act
+pair true = A
+pair false = B
+
+abbrev pub pair_compatible : Compatible bools pair
+pair_compatible = record {
+  outputs_apart = outputs;
+  internal_private = internals;
+  finitely_many = finite_family bools pair 2 bools_end;
+}
+  where
+    outputs : (i j : Bool) (a : Act) → i ≢ j → (pair i).role a ≡ output → (pair j).role a ≢ output
+    outputs true false a ne h k = no_shared_output a h k
+    outputs false true a ne h k = no_shared_output a k h
+    outputs true true a ne h k = ne refl
+    outputs false false a ne h k = ne refl
+
+    internals :
+        (i j : Bool) (a : Act) → i ≢ j → (pair i).role a ≡ internal → (pair j).role a ≡ absent
+    internals true false a ne h = internal_left_private a h
+    internals false true a ne h = internal_right_private a h
+    internals true true a ne h = absurd (ne refl)
+    internals false false a ne h = absurd (ne refl)
+```
+
+The composition is `compose bools pair pair_compatible`. If you had nested compositions to join more than two automata, take one family of all of them instead.
+
+**One universe level.** The states of all components are now in one universe level, while the old `compose` allowed two. If `A` has its states in `Type 0` and `B` in `Type 1`, the family above is refused. Raise the lower one first, with `Lift` of `std.Logic`: `raise {0, 1, 0} A` below is `A` with its states in `Type 1`. The third level is that of the actions, here `Type 0`.
+
+```antt
+abbrev pub raise {ℓ ℓ' κ} : {Act : Type κ} → IOA {ℓ, κ} Act → IOA {ℓ ⊔ ℓ', κ} Act
+raise A = record {
+  State = Lift {ℓ, ℓ'} A.State;
+  Init = λ s. Lift {ℓ, ℓ'} (A.Init s.lower);
+  Step = λ s a t. Lift {ℓ, ℓ'} (A.Step s.lower a t.lower);
+  role = A.role;
+  input_enabled = λ s a e.
+      let st = A.input_enabled s.lower a e in (record { lower = st.0 }, record { lower = st.1 });
+  absent_blocked = λ s t a e h. A.absent_blocked s.lower t.lower a e h.lower;
+}
+```
+
+| 0.2 | Next | What to do |
+|---|---|---|
+| `compose` | Changed | Give the list of the family, the family and the proof that it is compatible, as above. A state is a function of the component, not a pair: `p.0` becomes `s true` and `p.1` becomes `s false`, and the pair `(x, y)` becomes `elim [ true ↦ x \| false ↦ y ]`. A proof of `Init` changes in the same way. A step `h` still has the proof that some component has the action as `h.0`; the moves of the components are `h.1 true` and `h.1 false`, in place of `h.1` and `h.2`. |
+| `Compatible` | Changed | Give the list of the family and the family. Its fields are now `outputs_apart`, `internal_private` and `finitely_many`. |
+| `Compatible.no_shared_output` | `Compatible.outputs_apart` | It is about any two different components `i` and `j`, and takes the proof of `i ≢ j` after the action. |
+| `Compatible.internal_left_private`, `Compatible.internal_right_private` | `Compatible.internal_private` | As for `no_shared_output`: one field for any two different components. |
+| `project_left_refinement`, `project_right_refinement` | `project_refinement` | Give the list, the family, the proof `C` that it is compatible, and the component: `project_refinement bools pair C true` for the left one, and `false` for the right one. |
+| `compose_invariant_left`, `compose_invariant_right` | `compose_invariant` | Give the list, the family, `C` and the component, `true` for the left one and `false` for the right one, and then the invariant as before. If the checker cannot find the predicate, name it: `{P = P}`. |
+| `compose_exec_pasting` | Removed | The library has no pasting theorem until [#5](https://github.com/zeroae/antt-distributed/issues/5) brings the paper's. |
+| `AllActive` | Removed | It was a condition of `compose_exec_pasting`. In a step `h` of a composition, `h.0` says that some component has the action. |
+| `restrict_trace` | Removed | Use `observe (restrict_act A)`, with `observe` from `Transition.Simulation`. It gives the same list. |
 
 ### `Transition.Temporal`
 
@@ -331,6 +390,7 @@ object_semilattice = record {
 |---|---|---|
 | `stutter_run_invariant` | `run_invariant` | See `Transition.Temporal`. |
 | `wf_refutes_forever` | `weak_fair_refutes_forever` | See `Transition.Temporal`. |
+| `ioa_exec_pasting` | Removed | See `Transition.IOA`. |
 | `linearizable_implies_sc`, `linearizable_read_returns_initial_or_written` | Changed | See [Histories](#histories). |
 | `vc_sound`, `vc_rules_characterize_hb` | `mattern_theorem_10` | See `Time.VectorClock`. |
 | `obj_order_valid_gives_run`, `locality_with_distinct_points`, `cap_two_history_lemma` | Removed | See [Histories](#histories). |
