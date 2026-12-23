@@ -1,0 +1,67 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- From our fairness to the forms that the papers print: formulas 17 and 18 of Lamport (1994) and the
+-- fair execution of Lynch & Tuttle (1989). A printed form first says which of its cases holds, for
+-- the whole run. Here that is proved from the limited principle of omniscience (`LPO`), which each
+-- theorem takes as an assumption. The other direction needs no assumption and is in
+-- `Transition.Temporal`.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Temporal use
+    Fragment, LamportStrongFair, LamportWeakFair, LynchTuttleFair, Seq, StrongFair, WeakFair,
+    weak_fair_finite_iff
+from distributed.Transition.Unpaused use LPO, NextItem, ahead, mark, marked, unmarked
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+flip {β γ} : {X : Type β} {Y : Type γ} → X ⊎ Y → Y ⊎ X
+flip (inl x) = inr x
+flip (inr y) = inl y
+
+-- A sequence has items again and again, or it only pauses from some position on. It is proved from
+-- the limited principle of omniscience (`LPO`).
+pub again_or_never {ℓ} : {A : Type ℓ}
+    → LPO
+    → (α : Seq A)
+    → ((n : ℕ) → (m : ℕ) × (n ≤ m) × ((a : A) × (α m ≡ some a)))
+      ⊎ ((e : ℕ) × ((n : ℕ) → e ≤ n → α n ≡ none))
+again_or_never {A = A} lpo α = elim (lpo λ p. mark (over p)) [
+  | inl (e, over_there) ↦ inr (e, marked (over e) over_there)
+  | inr never_over ↦
+      inl λ n. let (m, (a, le, here, _)) = unmarked (over n) (never_over n) in (m, le, (a, here))
+]
+  where
+    -- From position `p` on there are only pauses, or there is a next item.
+    over : (p : ℕ) → ((n : ℕ) → p ≤ n → α n ≡ none) ⊎ NextItem α p
+    over p = flip (ahead lpo α p)
+
+mod _ {ℓ κ α} {M : LTS {ℓ, κ}} (lpo : LPO) (r : Fragment M)
+    (K : M.State → M.Action → M.State → Type α) where
+  -- Weak fairness gives Lamport's formula 17. It is proved from the limited principle of omniscience
+  -- (`LPO`). From each position on, fairness gives a transition taken or a state where `K` is not
+  -- enabled, and the principle says whether the first case comes again and again.
+  pub lpo_gives_lamport_weak_fair : WeakFair r K → LamportWeakFair r K
+  lpo_gives_lamport_weak_fair fair = elim (again_or_never lpo λ n. mark (fair n).2) [
+    | inl often ↦ inl λ n.
+        let (p, le, (u, taken)) = often n in
+        let (m, le', c) = fair p in (m, omega, marked (fair p).2 taken)
+    | inr (e, never) ↦ inr λ n.
+        let (m, le, c) = fair (e + n) in (m, omega, unmarked (fair (e + n)).2 (never (e + n) omega))
+  ]
+
+  -- Strong fairness gives Lamport's formula 18. It is proved from the limited principle of
+  -- omniscience (`LPO`).
+  pub lpo_gives_lamport_strong_fair : StrongFair r K → LamportStrongFair r K
+  lpo_gives_lamport_strong_fair fair = elim (lpo λ n. mark (flip (fair n))) [
+    | inl (n, stops) ↦ let (m, le, dis) = marked (flip (fair n)) stops in inr (m, dis)
+    | inr never_stops ↦ inl λ n. unmarked (flip (fair n)) (never_stops n)
+  ]
+
+  -- Weak fairness gives what a fair execution of Lynch and Tuttle owes one class. It is proved from
+  -- the limited principle of omniscience (`LPO`), which also says whether the run is finite.
+  pub lpo_gives_lynch_tuttle_fair : WeakFair r K → LynchTuttleFair r K
+  lpo_gives_lynch_tuttle_fair fair = elim (again_or_never lpo r.act) [
+    | inl acts ↦ inr (acts, lpo_gives_lamport_weak_fair fair)
+    | inr (e, ends) ↦ inl (e, ends, (weak_fair_finite_iff r K e ends).0 fair)
+  ]

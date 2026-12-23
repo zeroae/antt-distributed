@@ -55,6 +55,7 @@ use distributed.Transition.IOA
 from distributed.Transition.IOA use AllActive, Compatible, IOA, compose, restrict_trace, to_lts
 use distributed.Transition.LTS
 from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, Reachable
+use distributed.Transition.PrintedFairness
 use distributed.Transition.Progress
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Square, WF
 use distributed.Transition.Simulation
@@ -126,14 +127,19 @@ pub finite_trace_iff {ℓ κ ο} :
 finite_trace_iff = Temporal.finite_trace_iff
 
 -- Every run gives an unpaused run, which is a run of Lynch & Tuttle (1989), with the same start and
--- the same actions in order. It holds from any start state. It is proved from the limited principle
+-- the same actions in order. The new run is weakly fair, and strongly fair, to every set of
+-- transitions to which the old one is. It holds from any start state. It is proved from the limited principle
 -- of omniscience (`LPO`): every sequence of marks has a mark somewhere, or has none. The paper has no
 -- such assumption, since its runs never pause. The classical library proves the principle from
 -- excluded middle, and has this theorem with no assumption (`unpaused_run`).
-pub lpo_gives_unpaused_run {ℓ κ} : {M : LTS {ℓ, κ}}
+pub lpo_gives_unpaused_run {ℓ κ α} : {M : LTS {ℓ, κ}}
     → LPO
     → (r : Fragment M)
-    → (u : Fragment M) × Unpaused u.act × (u.state 0 ≡ r.state 0) × Same r.act u.act
+    → (u : Fragment M) × Unpaused u.act
+      × (u.state 0 ≡ r.state 0)
+      × Same r.act u.act
+      × ((K : M.State → M.Action → M.State → Type α)
+          → (WeakFair r K → WeakFair u K) × (StrongFair r K → StrongFair u K))
 lpo_gives_unpaused_run = Unpaused.lpo_gives_unpaused_run
 
 -- Transitivity of leads-to (`P ↝ Q ∧ Q ↝ R ⇒ P ↝ R`).
@@ -191,6 +197,35 @@ pub lynch_tuttle_implies_weak_fair {ℓ κ α} :
     → LynchTuttleFair r K
     → WeakFair r K
 lynch_tuttle_implies_weak_fair = Temporal.lynch_tuttle_implies_weak_fair
+
+-- Weak fairness gives Lamport's formula 17 (1994, p. 13): transitions of `K` are taken again and
+-- again, or `K` is again and again not enabled. It is proved from the limited principle of
+-- omniscience (`LPO`), which says which of the two holds. The classical library has it with no
+-- assumption (`weak_fair_implies_lamport_weak`).
+pub lpo_gives_lamport_weak_fair {ℓ κ α} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M) (K : M.State → M.Action → M.State → Type α) → WeakFair r K
+    → LamportWeakFair r K
+lpo_gives_lamport_weak_fair = PrintedFairness.lpo_gives_lamport_weak_fair
+
+-- Strong fairness gives Lamport's formula 18 (1994, p. 13): transitions of `K` are taken again and
+-- again, or `K` is not enabled from some position on. It is proved from the limited principle of
+-- omniscience (`LPO`). The classical library has it with no assumption
+-- (`strong_fair_implies_lamport_strong`).
+pub lpo_gives_lamport_strong_fair {ℓ κ α} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M) (K : M.State → M.Action → M.State → Type α) → StrongFair r K
+    → LamportStrongFair r K
+lpo_gives_lamport_strong_fair = PrintedFairness.lpo_gives_lamport_strong_fair
+
+-- Weak fairness gives what a fair execution of Lynch & Tuttle (1989, p. 230) owes a class, which
+-- first says whether the run is finite. It is proved from the limited principle of omniscience
+-- (`LPO`). The classical library has it with no assumption (`weak_fair_implies_lynch_tuttle`).
+pub lpo_gives_lynch_tuttle_fair {ℓ κ α} : {M : LTS {ℓ, κ}}
+    → LPO
+    → (r : Fragment M) (K : M.State → M.Action → M.State → Type α) → WeakFair r K
+    → LynchTuttleFair r K
+lpo_gives_lynch_tuttle_fair = PrintedFairness.lpo_gives_lynch_tuttle_fair
 
 -- WF1 on a run of a transition system (after Lamport 1994, Fig. 5): every step from `P` keeps `P` or
 -- reaches `Q`, a step from `P` in the set `K` reaches `Q`, and `K` is enabled wherever `P` holds. Then

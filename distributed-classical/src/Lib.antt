@@ -4,4 +4,5 @@
 pub mod Theorems
 pub mod Omniscience
 pub mod UnpausedRun
+pub mod PrintedFairness
 pub mod Comparable
