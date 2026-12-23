@@ -54,6 +54,8 @@ from distributed.Time.BoundedClock use
     Calibration, Contains, Interval, StrictlyBefore, ValidSample, lower, radius, upper
 from distributed.Time.Computation use
     Acyclic, Computation, FinitePast, Independent, Processes, causal
+use distributed.Time.FromRun
+from distributed.Time.FromRun use channel_clock, channel_computation
 use distributed.Time.HappensBefore
 from distributed.Time.HappensBefore use
     ClockCondition, EventSystem, HappensBefore, LamportTotal, LocalClockRules
@@ -553,6 +555,18 @@ pub mattern_theorem_11_n_processes :
     → b ≢ a
     → HappensBefore (causal C) a b ↔ (V a (C.proc a) ≤ V b (C.proc a))
 mattern_theorem_11_n_processes = VectorClock.mattern_theorem_11_n_processes
+
+-- Theorem 10 on the library's own network, for every run of `async_channel`, finite or infinite, with
+-- any number of processes. `from_p` and `to_p` give the sender and the receiver of each message. The
+-- events are the sends and the deliveries: a lost message is no event, and one that is delivered twice
+-- gives two. The clocks advance by 1. A delivery belongs to the send that put its message at the
+-- place in the pool that the step of the run names.
+pub channel_run_clocks {ℓ} :
+    {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M))
+    (a b : (channel_computation from_p to_p r).Event)
+    → HappensBefore (causal (channel_computation from_p to_p r)) a b
+      ↔ vc_lt (channel_clock from_p to_p r a) (channel_clock from_p to_p r b)
+channel_run_clocks = FromRun.channel_run_clocks
 
 -- TrueTime interval ordering (after Corbett et al. 2012): instants in two disjoint intervals are
 -- ordered as the intervals are. This is the clock step of external consistency only: transactions,

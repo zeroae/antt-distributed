@@ -1,0 +1,324 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- From a run, finite or infinite, to a computation: the events of each process in the order of the
+-- run, and the send of each receive. The run puts all events in one order, and the computation forgets
+-- the order of events of different processes. Theorems 10 and 11 of Mattern (1989) then apply. The
+-- worked case is the library's `async_channel`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from distributed.Network.Channel use
+    AsyncStep, ChannelAct, InList, as_deliver, as_drop, as_send, async_channel, deliver, drop,
+    in_append_inv, send
+from distributed.Time.Computation use
+    Acyclic, Before, Computation, FinitePast, Grounded, grounded_acyclic, grounded_past
+from distributed.Time.HappensBefore use hb_local, hb_msg, hb_trans
+from distributed.Time.VectorClock use
+    VC, advance_clock, advance_clock_rule, mattern_theorem_10, vc_lt
+from distributed.Transition.Temporal use Run, StepOrPause
+from native.Decide use dec_lt, ℕ_discrete
+from std.HLevel use Σ_prop_path
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.WellFounded use Acc, intro
+
+-- What each position of a run is. For a run `r` both functions are read off its actions `r.0.act`: a
+-- pause is no event, so a finite run, which only pauses from some position on, has finitely many
+-- events. There may be any number of processes.
+pub record Numbered : Type 0 where
+  -- The process of the event at this position, or none if there is no event.
+  pub at_process : ℕ → Option ℕ
+  -- The position that sent what this position receives, or none if it receives nothing.
+  pub from_position : ℕ → Option ℕ
+  -- A receive comes after its send, and the send is an event.
+  pub sent_before :
+      (i s : ℕ) → from_position i ≡ some s → (s < i) × ((q : ℕ) × (at_process s ≡ some q))
+
+option_set : IsSet (Option ℕ)
+option_set = hlevel
+
+mod _ (R : Numbered) where
+  one_if : {A : Type 0} → Dec A → ℕ
+  one_if (yes e) = 1
+  one_if (no n) = 0
+
+  -- 1 if `o` is process `p`, and 0 if not.
+  is_at : ℕ → Option ℕ → ℕ
+  is_at p none = 0
+  is_at p (some q) = one_if (ℕ_discrete q p)
+
+  -- How many events of `p` come before position `i`.
+  pub count : ℕ → ℕ → ℕ
+  count p zero = 0
+  count p (suc i) = count p i + is_at p (R.at_process i)
+
+  one_cases :
+      {A : Type 0} (d : Dec A) → (◌≡◌ {A = ℕ} (one_if d) 0) ⊎ (A × (◌≡◌ {A = ℕ} (one_if d) 1))
+  unfolding one_if
+  one_cases (yes e) = inr (e, refl)
+  one_cases (no n) = inl refl
+
+  one_yes : {A : Type 0} (d : Dec A) → A → ◌≡◌ {A = ℕ} (one_if d) 1
+  unfolding one_if
+  one_yes (yes e) a = refl
+  one_yes (no n) a = absurd (n a)
+
+  is_at_yes : (p : ℕ) (o : Option ℕ) → o ≡ some p → is_at p o ≡ 1
+  unfolding is_at
+  is_at_yes p none e = absurd (cc e)
+  is_at_yes p (some q) e = one_yes (ℕ_discrete q p) (cc e)
+
+  is_at_cases : (p : ℕ) (o : Option ℕ) → (is_at p o ≡ 0) ⊎ ((o ≡ some p) × (is_at p o ≡ 1))
+  unfolding is_at
+  is_at_cases p none = inl refl
+  is_at_cases p (some q) = elim (one_cases (ℕ_discrete q p)) [
+    | inl z ↦ inl z
+    | inr s ↦ inr (ap some s.0, s.1)
+  ]
+
+  count_le : (p i j : ℕ) → i ≤ j → count p i ≤ count p j
+  unfolding count
+  count_le p i zero h = omega (ap (count p) let e : i ≡ 0 = omega in e)
+  count_le p i (suc j) h = elim (ℕ_discrete i (suc j)) [
+    | yes e ↦ omega (ap (count p) e)
+    | no n ↦ omega (count_le p i j (omega (h, n)))
+  ]
+
+  -- From an event of `p` to a later position the count grows.
+  count_lt : (p i j : ℕ) → R.at_process i ≡ some p → i < j → count p i < count p j
+  unfolding count
+  count_lt p i j e h = omega (is_at_yes p (R.at_process i) e, count_le p (suc i) j h)
+
+  -- The event of `p` that has `k` events of `p` before it.
+  pub find :
+      (p k i : ℕ) → k < count p i → (j : ℕ) × (j < i) × (R.at_process j ≡ some p) × (count p j ≡ k)
+  unfolding count
+  find p k zero h = absurd omega
+  find p k (suc i) h = elim (dec_lt k (count p i)) [
+    | yes lt ↦ let f = find p k i lt in (f.0, omega f.1, f.2, f.3)
+    | no nl ↦ elim (is_at_cases p (R.at_process i)) [
+      | inl z ↦ absurd (omega (h, nl, z))
+      | inr s ↦ (i, omega, s.0, omega (h, nl, s.1))
+    ]
+  ]
+
+  -- An event of the run: a position that is one, with its process.
+  abbrev pub EventAt : Type 0
+  EventAt = (i : ℕ) × ((p : ℕ) × (R.at_process i ≡ some p))
+
+  one_process : (i : ℕ) → IsProp ((p : ℕ) × (R.at_process i ≡ some p))
+  one_process i a b = Σ_prop_path (λ p. option_set (R.at_process i) (some p)) (cc (a.1, b.1))
+
+  -- There is at most one event at each position.
+  pub same_position : (a b : EventAt) → a.0 ≡ b.0 → a ≡ b
+  same_position a b e = Σ_prop_path one_process e
+
+  pub same_count :
+      (a b : EventAt) → (a.1).0 ≡ (b.1).0 → count (a.1).0 a.0 ≡ count (b.1).0 b.0 → a ≡ b
+  same_count a b p n = same_position a b (elim (ℕ_discrete a.0 b.0) [
+    | yes e ↦ e
+    | no ne ↦ elim (dec_lt a.0 b.0) [
+      | yes lt ↦ absurd (omega (n, ap (λ q. count q b.0) p, count_lt (a.1).0 a.0 b.0 (a.1).1 lt))
+      | no nl ↦
+          absurd
+            (omega (n, ap (λ q. count q a.0) p, count_lt (b.1).0 b.0 a.0 (b.1).1 (omega (ne, nl))))
+    ]
+  ])
+
+  pub sender_at : (i : ℕ) (o : Option ℕ) → R.from_position i ≡ o → Option EventAt
+  sender_at i none e = none
+  sender_at i (some s) e = some (s, (R.sent_before i s e).1)
+
+  -- The computation of a run: its events, the order of the run within each process only, and the
+  -- send of each receive (`run_process_order`, `run_sender`).
+  abbrev pub from_run : Computation
+  from_run = record {
+    Event = EventAt;
+    proc = λ a. (a.1).0;
+    nth = λ a. count (a.1).0 a.0;
+    same_event = same_count;
+    prev = λ a k h. let f = find (a.1).0 k a.0 (omega h) in ((f.0, ((a.1).0, f.2)), refl, f.3);
+    sender = λ a. sender_at a.0 (R.from_position a.0) refl;
+  }
+
+  -- Of two events of one process, the earlier one in the run happens before the other.
+  pub run_process_order : (a b : EventAt) → (a.1).0 ≡ (b.1).0 → a.0 < b.0 → Before from_run a b
+  run_process_order a b p lt =
+      hb_local (p, omega (ap (λ q. count q b.0) p, count_lt (a.1).0 a.0 b.0 (a.1).1 lt))
+
+  sender_at_some : (i : ℕ) (o : Option ℕ) (e : R.from_position i ≡ o) (b : EventAt)
+      → o ≡ some b.0
+      → sender_at i o e ≡ some b
+  unfolding sender_at
+  sender_at_some i none e b h = absurd (cc h)
+  sender_at_some i (some s) e b h = ap some (same_position (s, (R.sent_before i s e).1) b (cc h))
+
+  -- An event that receives from the position of `b` has `b` as its sender.
+  pub run_sender : (a b : EventAt) → R.from_position a.0 ≡ some b.0 → from_run.sender a ≡ some b
+  run_sender a b h = sender_at_some a.0 (R.from_position a.0) refl b h
+
+  sender_earlier : (i : ℕ) (o : Option ℕ) (e : R.from_position i ≡ o) (d : EventAt)
+      → sender_at i o e ≡ some d
+      → d.0 < i
+  unfolding sender_at
+  sender_earlier i none e d h = absurd (cc h)
+  sender_earlier i (some s) e d h =
+      let q = R.sent_before i s e in let sd : (s, q.1) ≡ d = cc h in subst (λ z. z.0 < i) sd q.0
+
+  -- What happens before an event comes before it in the run. The converse fails: the run also puts
+  -- independent events in an order, such as two events of different processes that exchange no
+  -- message.
+  pub before_run_order : (a b : EventAt) → Before from_run a b → a.0 < b.0
+  before_run_order a b (hb_local h) = elim (dec_lt a.0 b.0) [
+    | yes lt ↦ lt
+    | no nl ↦ absurd (
+        omega (h.1, ap (λ q. count q b.0) h.0, count_le (b.1).0 b.0 a.0 (omega nl),
+          ap (λ q. count q a.0) h.0))
+  ]
+  before_run_order a b (hb_msg h) = sender_earlier b.0 (R.from_position b.0) refl a h
+  before_run_order a b (hb_trans {b = c} h k) =
+      omega (before_run_order a c h, before_run_order c b k)
+
+  pub from_run_grounded : Grounded from_run
+  from_run_grounded = intro λ a. go (suc a.0) a omega
+    where
+      go : (m : ℕ) (a : EventAt) → a.0 < m → Acc (Before from_run) a
+      go zero a h = absurd omega
+      go (suc m) a h = Acc.intro a λ d b. go m d (omega (before_run_order d a b, h))
+
+  -- The two conditions of Theorems 10 and 11 hold for every run: no event happens before itself, and
+  -- each has a finite causal past.
+  pub from_run_acyclic : Acyclic from_run
+  from_run_acyclic = grounded_acyclic from_run from_run_grounded
+
+  pub from_run_finite_past : FinitePast from_run
+  from_run_finite_past = grounded_past from_run from_run_grounded
+
+-- ---- The runs of `async_channel` ----
+
+in_one {ℓ} : {M : Type ℓ} {m x : M} → InList m [ x ] → m ≡ x
+in_one InList.here = refl
+in_one (InList.there h) = elim h [ ]
+
+-- `from_p m` is the process that sends the message `m`, and `to_p m` the one that receives it.
+mod _ {ℓ} {M : Type ℓ} (from_p to_p : M → ℕ) (r : Run (async_channel M)) where
+  -- The events are the sends and the deliveries. A pause and the loss of a message are no event. A
+  -- message that is delivered twice has two deliveries, at two positions, so it gives two events.
+  abbrev pub channel_process : Option (ChannelAct M) → Option ℕ
+  channel_process none = none
+  channel_process (some (send m)) = some (from_p m)
+  channel_process (some (deliver m)) = some (to_p m)
+  channel_process (some (drop m)) = none
+
+  -- `m` is sent at a position before `i`.
+  abbrev Sent : ℕ → M → Type ℓ
+  Sent i m = (s : ℕ) × (s < i) × (r.0.act s ≡ some (send m))
+
+  later : {i : ℕ} {m : M} → Sent i m → Sent (suc i) m
+  later h = (h.0, omega h.1, h.2)
+
+  sent_step : (i : ℕ) (o : Option (ChannelAct M))
+      → r.0.act i ≡ o
+      → StepOrPause (async_channel M) (r.0.state i) o (r.0.state (suc i))
+      → ((m : M) → InList m (r.0.state i) → Sent i m)
+      → (m : M) → InList m (r.0.state (suc i))
+      → Sent (suc i) m
+  sent_step i none e st ih m h = later (ih m (subst (InList m) (sym st) h))
+  sent_step i (some a) e st ih m h = go a (r.0.state i) (r.0.state (suc i)) e st ih h
+    where
+      go : (a : ChannelAct M) (q q' : List M)
+          → r.0.act i ≡ some a
+          → AsyncStep q a q'
+          → ((m : M) → InList m q → Sent i m)
+          → InList m q'
+          → Sent (suc i) m
+      go (send x) q q' e as_send ih h = elim (in_append_inv q [ x ] h) [
+        | inl k ↦ later (ih m k)
+        | inr k ↦ (i, omega, e ∙ ap (λ y. some (send y)) (sym (in_one k)))
+      ]
+      go (deliver x) q q' e (as_deliver k) ih h = later (ih m h)
+      go (drop x) q q' e (as_drop k) ih h = later (ih m h)
+
+  -- Each place in the pool was filled by one send, and this finds it.
+  sent : (i : ℕ) (m : M) → InList m (r.0.state i) → Sent i m
+  sent zero m h = elim (subst (InList m) r.1 h) [ ]
+  sent (suc i) m h = sent_step i (r.0.act i) refl (r.0.next i) (sent i) m h
+
+  delivered : {q q' : List M} {m : M} → AsyncStep q (deliver m) q' → InList m q
+  delivered (as_deliver h) = h
+
+  -- The send that a delivery belongs to. The action `deliver m` does not name it, and `m` may have
+  -- been sent more than once. The step of the run does: it comes with a place in the pool at which
+  -- `m` stands (`as_deliver`), and the send is the one that put `m` at that place. So two deliveries
+  -- of equal messages may belong to the same send or to different ones, as the run has it.
+  pub origin : (i : ℕ) (o : Option (ChannelAct M))
+      → StepOrPause (async_channel M) (r.0.state i) o (r.0.state (suc i))
+      → Option ((m : M) × Sent i m)
+  origin i none st = none
+  origin i (some (send m)) st = none
+  origin i (some (deliver m)) st = some (m, sent i m (delivered st))
+  origin i (some (drop m)) st = none
+
+  pub position_of : {i : ℕ} → Option ((m : M) × Sent i m) → Option ℕ
+  position_of none = none
+  position_of (some w) = some (w.1).0
+
+  pub origin_sent : {i : ℕ} (o : Option ((m : M) × Sent i m)) (s : ℕ)
+      → position_of o ≡ some s
+      → (s < i) × ((q : ℕ) × (channel_process (r.0.act s) ≡ some q))
+  unfolding position_of
+  origin_sent none s e = absurd (cc e)
+  origin_sent {i} (some w) s e =
+      let ws : (w.1).0 ≡ s = cc e in
+      subst (λ s. (s < i) × ((q : ℕ) × (channel_process (r.0.act s) ≡ some q))) ws
+        ((w.1).1, (from_p w.0, ap channel_process (w.1).2))
+
+  abbrev pub channel_numbered : Numbered
+  channel_numbered = record {
+    at_process = λ i. channel_process (r.0.act i);
+    from_position = λ i. position_of (origin i (r.0.act i) (r.0.next i));
+    sent_before = λ i s e. origin_sent (origin i (r.0.act i) (r.0.next i)) s e;
+  }
+
+  -- The computation of the run: its sends and deliveries.
+  abbrev pub channel_computation : Computation
+  channel_computation = from_run channel_numbered
+
+  origin_deliver :
+      (i : ℕ) (m : M) (o : Option (ChannelAct M))
+      (st : StepOrPause (async_channel M) (r.0.state i) o (r.0.state (suc i)))
+      → o ≡ some (deliver m)
+      → (w : Sent i m) × (position_of (origin i o st) ≡ some w.0)
+  unfolding origin position_of
+  origin_deliver i m none st e = absurd (cc e)
+  origin_deliver i m (some (send x)) st e = absurd (cc e)
+  origin_deliver i m (some (deliver x)) st e =
+      let xm : x ≡ m = cc e in
+      let w = sent i x (delivered st) in ((w.0, w.1, w.2 ∙ ap (λ y. some (send y)) xm), refl)
+  origin_deliver i m (some (drop x)) st e = absurd (cc e)
+
+  -- Every delivery of `m` has a sender, and it is an earlier send of `m`.
+  pub delivery_sender : (b : channel_computation.Event) (m : M)
+      → r.0.act b.0 ≡ some (deliver m)
+      → (a : channel_computation.Event) × (r.0.act a.0 ≡ some (send m))
+        × (channel_computation.sender b ≡ some a)
+  delivery_sender b m e =
+      let w = origin_deliver b.0 m (r.0.act b.0) (r.0.next b.0) e in
+      let a : channel_computation.Event = ((w.0).0, (from_p m, ap channel_process (w.0).2)) in
+      (a, (w.0).2, run_sender channel_numbered b a w.1)
+
+  -- The clocks of the run, by the clock rule with increment 1, which is that of `vc_tick`.
+  abbrev pub channel_clock : channel_computation.Event → VC
+  channel_clock =
+      advance_clock channel_computation (from_run_acyclic channel_numbered)
+        (from_run_finite_past channel_numbered) λ _. 1
+
+  -- Theorem 10 of Mattern (1989) for every run of `async_channel`, finite or infinite: of its sends
+  -- and deliveries, one happens before another exactly when its clock is smaller.
+  pub channel_run_clocks : (a b : channel_computation.Event)
+      → Before channel_computation a b ↔ vc_lt (channel_clock a) (channel_clock b)
+  channel_run_clocks a b =
+      let ac = from_run_acyclic channel_numbered in
+      let past = from_run_finite_past channel_numbered in
+      (mattern_theorem_10 channel_computation ac past (λ _. 1) (λ _. omega) channel_clock
+        (advance_clock_rule channel_computation ac past λ _. 1) a b).0
