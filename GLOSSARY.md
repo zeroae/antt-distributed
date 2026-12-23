@@ -56,9 +56,25 @@ _Avoid_: Completion, fair continuation
 
 ### Networks
 
+**Network**:
+Nodes, and from each node to each node a queue of messages. A step delivers or loses the first message of a queue, lets a node act, or brings an invocation to a node.
+_Avoid_: System, cluster
+
 **Algorithm**:
-What the nodes of a network do. In each state a node can name a step of its own that it can take, or it has none, and it accepts every message.
+What the nodes of a **Network** do. In each state each **Task** of a node can name a step that it can take, or it has none, and a node accepts every message and every invocation.
 _Avoid_: Protocol, service
+
+**Task**:
+A line of work of a node, which is owed turns of its own. A node may have several, for example one for each neighbour and one for responses.
+_Avoid_: Thread, process
+
+**Available**:
+Said of an **Algorithm**: in every **Run** that is fair to each **Task** and to each queue, each invocation is later followed by a response of the same node. In such a run a queue may lose messages.
+_Avoid_: Live, responsive
+
+**Linearizable run**:
+A **Run** in which each finite beginning has a linearizable **History**. Gilbert and Lynch call it atomic.
+_Avoid_: Atomic run, consistent run
 
 ### Histories
 
