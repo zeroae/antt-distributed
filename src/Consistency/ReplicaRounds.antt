@@ -5,7 +5,7 @@
 -- has crashed. So for such a set the assumption on the channels in "Conflict-free Replicated Data Types"
 -- (Shapiro, Preguiça, Baquero & Zawirski, SSS 2011, section 2.1) can always be met, and the theorems of
 -- `Consistency.Replicas` that rest on it are about something. The paper's set of processes is such a set,
--- while `Consistency.Replicas` allows any set. The paper does not state this.
+-- while `Consistency.Replicas` allows any set. The paper does not state this theorem.
 --
 -- The run that goes on takes the pairs of processes in turn, one pair in each round: the first process
 -- sends its state, and the second merges it. Nobody crashes or recovers any more. Only
@@ -286,8 +286,9 @@ mod _ {π σ ο χ ν} {Proc : Type π} (same : Discrete Proc) (o : Object {π, 
 -- Every finite execution from an initial state goes on as a strongly eventually consistent run, whoever
 -- has crashed. So no history makes convergence impossible. The run begins with the very execution given
 -- (`Begins`): it has the same start, takes the same actions, and has the same state at each position up
--- to the last one, which is position `e`. The theorem asks for a list of all processes, `all`, and for
--- at least one process. The paper's set of processes {p₀, …, pₙ₋₁} meets both.
+-- to the last one, which is position `e`. The theorem asks for an object with the monotonic
+-- semilattice property, a list of all processes, `all`, and at least one process. The paper's set of
+-- processes {p₀, …, pₙ₋₁} meets the last two.
 pub every_finite_run_goes_on {π σ ο χ ν} :
     {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
     → MonotonicSemilattice o

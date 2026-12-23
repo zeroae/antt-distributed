@@ -699,8 +699,9 @@ fair_channels_give_strong_eventual_consistency =
 
 -- Every finite execution from an initial state goes on as a strongly eventually consistent run, whoever
 -- has crashed. The run begins with the very execution given, whose last state is at position `e`
--- (`Begins`). It asks for a list of all processes, and for at least one process. The paper's set of
--- processes {p₀, …, pₙ₋₁} meets both. The paper does not state this theorem.
+-- (`Begins`). It asks for an object with the monotonic semilattice property, a list of all processes,
+-- and at least one process. The paper's set of processes {p₀, …, pₙ₋₁} meets the last two. The paper
+-- does not state this theorem.
 pub every_finite_run_goes_on {π σ ο χ ν} :
     {Proc : Type π} (same : Discrete Proc) (o : Object {π, σ, ο, χ, ν} Proc)
     → MonotonicSemilattice o
