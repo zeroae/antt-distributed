@@ -2,7 +2,7 @@
 
 -- Example 11: Two specifications of a lock with the same executions, which differ in what may be left
 -- pending. In the first a process may ask for the lock while another holds it, and waits. In the
--- second nobody may ask then. An execution is a list of operations that returned, so it does not
+-- second nobody may ask then. An execution is a list of operations, each with a response, so it does not
 -- show the difference. The history that ends with a process that waits does: only the first
 -- specification has it. So the set of histories needs more than a `SeqSpec`.
 -- Demonstrates `PendingSpec` and `HistoryOf` from `Consistency.Linearizability`.
@@ -34,11 +34,12 @@ pub data LockStep : Holder → ℕ × LockOp → LockResp → Holder → Type 0 
 abbrev pub lock : SeqSpec (ℕ × LockOp) LockResp
 lock = record { State = Holder; init = free; step = LockStep }
 
--- Any operation may be left pending in any state.
+-- Any invocation may be left pending in any state, also that of a release by a process that does not
+-- hold the lock.
 abbrev pub waiting_lock : PendingSpec (ℕ × LockOp) LockResp
 waiting_lock = record { seq = lock; may_pend = λ _ _. Unit; before_return = λ _. tt }
 
--- An operation may be left pending only where it can return.
+-- An invocation may be left pending only where it can be answered.
 abbrev pub refusing_lock : PendingSpec (ℕ × LockOp) LockResp
 refusing_lock = record {
   seq = lock;

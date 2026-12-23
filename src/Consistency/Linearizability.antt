@@ -12,6 +12,10 @@
 -- out of a list otherwise, and neither can the response that matches an invocation. Excluded middle
 -- compares the elements of any set (`lem_compares` in the classical library), and there
 -- `LinearizationPoints` defines a linearizable history for any set of names.
+--
+-- The last part is on specifications. In the paper the specification of an object is a set of
+-- histories, and here it is a `SeqSpec`. A `PendingSpec` gives the whole set, and linearizability needs
+-- only the `SeqSpec` in it.
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 from distributed.Consistency.History use SeqExec, SeqSpec, seq_nil, seq_step
 from distributed.Network.Channel use InList, here, there
@@ -464,13 +468,13 @@ pub record SpecSet {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) (P : History Obj Op 
   pub on_object :
       (H : History Obj Op Resp) → P H → (e : Event Obj Op Resp) → InList e H → obj_of e ≡ x
 
--- A `SeqSpec` together with the operations that may be left pending in each of its states. The
--- `SeqSpec` alone cannot say this, since its executions are lists of operations that returned.
+-- A `SeqSpec` together with the invocations that may be left pending in each of its states. The
+-- `SeqSpec` alone cannot say this, since its executions are lists of operations, each with a response.
 pub record PendingSpec {ℓ} (Op Resp : Type ℓ) : Type (ℓ + 1) where
   pub seq : SeqSpec Op Resp
   pub may_pend : seq.State → Op → Type ℓ
-  -- An operation that can return can also be pending: its invocation comes before its response, and
-  -- the set is prefix-closed.
+  -- An invocation that can be answered can also be pending: it comes before its response, and the set
+  -- is prefix-closed.
   pub before_return : {s t : seq.State} {o : Op} {r : Resp} → seq.step s o r t → may_pend s o
 
 -- The histories of such a specification, for the object `x`: the history of an execution, or that
@@ -495,8 +499,8 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) where
   sequential_on (seq_call {p} {x = y} {o} {r} {es} h) all =
       go (sequential_on h λ e m. all e (there (there m)))
     where
-      y-is-x : y ≡ x
-      y-is-x = all (inv p y o) here
+      y_is_x : y ≡ x
+      y_is_x = all (inv p y o) here
 
       go :
           (xs : List ((ℕ × Op) × Resp)) × ((es ≡ history_on x xs)
@@ -504,8 +508,8 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) where
           → (xs : List ((ℕ × Op) × Resp)) × ((inv p y o ∷ res p y r ∷ es ≡ history_on x xs)
               ⊎ ((a : ℕ × Op) × (inv p y o ∷ res p y r ∷ es
                     ≡ history_on x xs ++ [ inv a.0 x a.1 ])))
-      go (xs, inl e) = (((p, o), r) ∷ xs, inl (rw (y-is-x, e) refl))
-      go (xs, inr (a, e)) = (((p, o), r) ∷ xs, inr (a, rw (y-is-x, e) refl))
+      go (xs, inl e) = (((p, o), r) ∷ xs, inl (rw (y_is_x, e) refl))
+      go (xs, inr (a, e)) = (((p, o), r) ∷ xs, inr (a, rw (y_is_x, e) refl))
 
   -- ---- Each set of the paper is given by such a specification ----
 
@@ -520,7 +524,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) where
       state_is_done xs rest ∙ ap (λ l. l ++ xs) e ∙ append_assoc s [ a ] xs
 
   -- The specification of a set: a list of operations may be done if its history is in the set, and an
-  -- operation may be left pending if the history that ends in its invocation is in the set.
+  -- invocation may be left pending if the history that ends in it is in the set.
   abbrev spec_of_histories :
       {P : History Obj Op Resp → Type ℓ} → SpecSet x P → PendingSpec (ℕ × Op) Resp
   spec_of_histories {P} h = record {
@@ -710,9 +714,9 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (x : Obj) (S : PendingSpec (ℕ × Op) Resp
 
 -- ---- Linearizability with the paper's specifications ----
 
--- `Linearizable` as the paper words it, for the specification `P x` of each object `x`: the
--- sequential history is a history like any other, and it is legal when its part on each object `x`
--- belongs to `P x`. L2 is the corrected one here too.
+-- Linearizable as the paper words it, but for the comparison `same` of the object names. The
+-- specification of each object `x` is a set `P x`. The sequential history is a history like any other,
+-- and it is legal when its part on each object `x` belongs to `P x`. L2 is the corrected one here too.
 pub record LinearizableBySets {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj)
     (P : Obj → History Obj Op Resp → Type ℓ) (H : History Obj Op Resp) : Type ℓ where
   pub replies : List (ℕ × Obj × Resp)
@@ -723,7 +727,7 @@ pub record LinearizableBySets {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Ob
   pub legal : (x : Obj) → P x (on same x order)
   pub l2 : (a b : ℕ × ℕ) → Before (H ++ map reply replies) a b → Before order a b
 
-mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
+mod _ {ℓ} {Obj Op Resp : Type ℓ} where
   -- A sequential history is a list of operations, and perhaps one invocation after them.
   as_operations : {S : History Obj Op Resp}
       → Sequential S
@@ -749,6 +753,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
   events_sequential [] = seq_done
   events_sequential (c ∷ cs) = seq_call (events_sequential cs)
 
+mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
   -- A history without its pending invocations is not empty if an invocation in it was answered.
   answer_is_kept : (p : ℕ) (x : Obj) (X : History Obj Op Resp)
       → answered same p x X ≡ true
@@ -766,15 +771,16 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
       go false rec e = rec e
 
   -- So it does not end in an invocation.
-  no_open_end : (X Y : History Obj Op Resp) {p : ℕ} {x : Obj} {o : Op}
+  no_pending_end : (X Y : History Obj Op Resp) {p : ℕ} {x : Obj} {o : Op}
       → complete same X ≡ Y ++ [ inv p x o ]
       → ⊥
-  no_open_end [] [] e = cc e
-  no_open_end [] (_ ∷ Y) e = cc e
-  no_open_end (res q y r ∷ X) [] e = cc e
-  no_open_end (res q y r ∷ X) (_ ∷ Y) {p} {x} {o} e = no_open_end X Y {p = p} {x = x} {o = o} (cc e)
-  no_open_end (inv q y o' ∷ X) Y {p} {x} {o} e =
-      go (answered same q y X) refl (λ Y e. no_open_end X Y e) Y e
+  no_pending_end [] [] e = cc e
+  no_pending_end [] (_ ∷ Y) e = cc e
+  no_pending_end (res q y r ∷ X) [] e = cc e
+  no_pending_end (res q y r ∷ X) (_ ∷ Y) {p} {x} {o} e =
+      no_pending_end X Y {p = p} {x = x} {o = o} (cc e)
+  no_pending_end (inv q y o' ∷ X) Y {p} {x} {o} e =
+      go (answered same q y X) refl (λ Y e. no_pending_end X Y e) Y e
     where
       go : (b : Bool)
           → answered same q y X ≡ b
@@ -787,11 +793,11 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
       go false a rec Y e = rec Y e
 
   -- A sequential history that is equivalent to one without pending invocations has none.
-  nothing_open : (K : History Obj Op Resp) {S : History Obj Op Resp}
+  nothing_pending : (K : History Obj Op Resp) {S : History Obj Op Resp}
       → Sequential S
       → ((p : ℕ) → at p (complete same K) ≡ at p S)
       → (cs : List (Call Obj Op Resp)) × (S ≡ events cs)
-  nothing_open K {S} h equivalent = go (as_operations h)
+  nothing_pending K {S} h equivalent = go (as_operations h)
     where
       last : (p : ℕ) (x : Obj) (o : Op) → at {Resp = Resp} p [ inv p x o ] ≡ [ inv p x o ]
       last p x o = kept (ℕ_discrete p p)
@@ -807,7 +813,7 @@ mod _ {ℓ} {Obj Op Resp : Type ℓ} (same : Discrete Obj) where
           → (cs : List (Call Obj Op Resp)) × (S ≡ events cs)
       go (cs, inl e) = (cs, e)
       go (cs, inr (p, x, o, e)) = absurd (
-          no_open_end (at p K) (at p (events cs)) (
+          no_pending_end (at p K) (at p (events cs)) (
             sym (at_complete same p K)
             ∙ equivalent p
             ∙ ap (at p) e
@@ -844,7 +850,7 @@ linearizable_by_sets {Obj} {Op} {Resp} same P S gives H = (to, from_ours)
   where
     to : LinearizableBySets same P H → Linearizable same (λ x. (S x).seq) H
     to L =
-        let (cs, e) = nothing_open same (H ++ map reply L.replies) L.sequential L.equivalent in
+        let (cs, e) = nothing_pending same (H ++ map reply L.replies) L.sequential L.equivalent in
         record {
           l1 = record {
             replies = L.replies;
@@ -863,7 +869,7 @@ linearizable_by_sets {Obj} {Op} {Resp} same P S gives H = (to, from_ours)
       replies = L.l1.replies;
       well_formed = L.l1.well_formed;
       order = events L.l1.order;
-      sequential = events_sequential same L.l1.order;
+      sequential = events_sequential L.l1.order;
       equivalent = L.l1.equivalent;
       legal = λ x. subst (P x) (sym (on_events same x L.l1.order)) (
           (gives x (history_on x (calls_on same x L.l1.order))).0
