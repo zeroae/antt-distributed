@@ -1,10 +1,10 @@
 # `antt-distributed`
 
-Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries with **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, network calculus, and a two-history lemma from the CAP argument.
+Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, linearizability, axiomatic consistency, join-semilattices for CRDTs, PCMs, network calculus, and a two-history lemma from the CAP argument. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
 
-Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/solver` in `anthropics/rattle`): a single project file (`antt-project.json`, naming the library `distributed`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
+Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/reals-classical`, `antt/lib/solver` in `anthropics/rattle`): one project file for each library (`antt-project.json` for `distributed`, [`distributed-classical/antt-project.json`](distributed-classical/antt-project.json) for `distributed_classical`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
 
-Read [`src/Theorems.antt`](src/Theorems.antt) first for the exact statement of every headline theorem.
+Read [`src/Theorems.antt`](src/Theorems.antt) first for the exact statement of every headline theorem of `distributed`. The classical library has [its own index](distributed-classical/src/Theorems.antt).
 
 ## Checking
 
@@ -16,10 +16,11 @@ Or run AnTT directly:
 
 ```sh
 npx -y @zeroae/antt check --no-cache src
+(cd distributed-classical && npx -y @zeroae/antt check --no-cache src)
 (cd examples && npx -y @zeroae/antt check --no-cache src)
 ```
 
-Every module in `src/` and `examples/src/` is admitted in full with zero holes, zero warnings, and zero axioms. Every module in `negative-control/src/False*.antt` must be refused with the error its first line names (`-- expect: reject [<Kind>] <declaration>`) and no other. A control shows that the checker refuses one wrong proof of a false claim; it does not show that the claim has no proof.
+Every module in `src/` and `examples/src/` is admitted in full with zero holes, zero warnings, and zero axioms. Every module in `distributed-classical/src/` is admitted in full with zero holes and zero warnings, and that library rests on one axiom, excluded middle (`Prim.Axiom.lem`). `./check.sh` itself lists the axioms that each project has to rest on. One axiom more fails, and so does one fewer, whatever the project file accepts. Every module in `negative-control/src/False*.antt` must be refused with the error its first line names (`-- expect: reject [<Kind>] <declaration>`) and no other. A control shows that the checker refuses one wrong proof of a false claim; it does not show that the claim has no proof.
 
 ## Mounting from another AnTT project
 
@@ -85,6 +86,36 @@ from distributed.Transition.IOA use Compatible, IOA, compose, compose_exec_pasti
 ```
 
 To move a project from 0.2, see [Upgrading from 0.2](#upgrading-from-02). To move one from 0.1, follow [Upgrading from 0.1](#upgrading-from-01) first, and then the 0.2 section.
+
+## The classical library
+
+`distributed_classical` holds the theorems that need excluded middle. It is the folder [`distributed-classical/`](distributed-classical/src/Lib.antt) of the same npm package, under the same version. It builds on `distributed` and accepts one axiom, `Prim.Axiom.lem`: every proposition is true or false. Nothing in `distributed` uses or assumes that axiom.
+
+To use it, mount it beside `distributed`, and accept the axiom in your own project file:
+
+```json
+{
+  "name": "my_protocol",
+  "mounts": {
+    "std": "node_modules/@zeroae/antt/lib",
+    "native": "node_modules/@zeroae/antt/lib/native",
+    "distributed": "node_modules/@zeroae/antt-distributed",
+    "distributed_classical": "node_modules/@zeroae/antt-distributed/distributed-classical"
+  },
+  "native-extensions": ["nat"],
+  "axioms": ["Prim.Axiom.lem"]
+}
+```
+
+With the portable mount, its path is `.antt/pkg/distributed_classical`. From a local checkout, it is `../antt-distributed/distributed-classical`.
+
+AnTT asks only the project that it checks which axioms it accepts, not the libraries that the project mounts. So it refuses a project that uses a classical theorem, with the error `AxiomNotAccepted`, until the file of that project has the line `"axioms"`. A project that uses only `distributed` needs no such line, also when it mounts both libraries.
+
+The index [`distributed-classical/src/Theorems.antt`](distributed-classical/src/Theorems.antt) gives the exact statement of each theorem and the name of its proof:
+
+- `lem_compares` — The elements of any set can be compared: excluded middle decides equality in every set. The proof is in `distributed_classical.Comparable`.
+
+What this library still lacks is under [Not yet](#not-yet).
 
 ## Module inventory
 
@@ -411,6 +442,6 @@ These are in the repository, not in the npm package.
 - Backward simulations and prophecy variables (Lynch & Vaandrager 1995; Abadi & Lamport 1991).
 - FLP impossibility for asynchronous consensus with one crash fault (Fischer, Lynch & Paterson 1985).
 - Consensus algorithms (Paxos / Raft / PBFT safety and quorum intersection theorems).
-- Classical liveness extension (`distributed-classical`, opt-in under `lem` for full temporal WF1/SF1 and König's lemma).
+- In the classical library: the full temporal rules WF1 and SF1 (Lamport 1994), and König's lemma.
 - Operation-based CRDTs (CmRDTs) over causal broadcast channels and delay bounds (`D(t) ≥ A(t - d)`) in Network Calculus.
 - Service-specific overlays (`antt-aws` / `smithy-antt`) built on top of this core.
