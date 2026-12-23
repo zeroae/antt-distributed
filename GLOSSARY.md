@@ -50,6 +50,16 @@ _Avoid_: Justice, state weak fairness
 What a **Run** owes a set of **Transitions**: from every position on, one of them is later taken, or the set is not **Enabled** from some later position on. It implies **Weak fairness**.
 _Avoid_: Compassion, state strong fairness
 
+**Fair extension**:
+A **Run** that begins with a given finite run and is fair to every one of a countable family of sets of **Transitions**.
+_Avoid_: Completion, fair continuation
+
+### Networks
+
+**Algorithm**:
+What the nodes of a network do. In each state a node can name a step of its own that it can take, or it has none, and it accepts every message.
+_Avoid_: Protocol, service
+
 ### Histories
 
 **History**:
