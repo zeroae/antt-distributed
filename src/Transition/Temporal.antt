@@ -4,8 +4,10 @@
 -- well-founded liveness.
 -- Follows Lamport (1994), "The Temporal Logic of Actions", and Manna & Pnueli (1995).
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from distributed.Transition.LTS use InductiveInvariant, LTS
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, exec_snoc, nil
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, subst, sym, ◌≡◌
 
 -- An infinite behavior is an infinite sequence of states indexed by natural-number steps.
@@ -181,3 +183,53 @@ leads_to_variant {P = P} {Q = Q} rank {σ = σ} progress n pn =
         | inr pd ↦ let rec = go k (suc m) pd.0 omega in (suc rec.0, subst Q (ap σ omega) rec.1)
       ]
     ]
+
+-- ---- Sequences with pauses ----
+
+-- A finite or infinite sequence of items. Each position holds an item or a pause (`none`). The
+-- sequence is finite when it only pauses from some position on.
+abbrev pub Seq {ℓ} : Type ℓ → Type ℓ
+Seq A = ℕ → Option A
+
+-- Put what one position holds at the end of a list: an item is added, a pause adds nothing.
+abbrev pub add_item {ℓ} : {A : Type ℓ} → List A → Option A → List A
+add_item xs none = xs
+add_item xs (some a) = xs ++ [ a ]
+
+-- A finite beginning of a sequence, with the pauses left out: the items before position `n`.
+abbrev pub items {ℓ} : {A : Type ℓ} → Seq A → ℕ → List A
+items α zero = []
+items α (suc n) = add_item (items α n) (α n)
+
+-- ---- Runs ----
+
+-- What one position of a run asks of the states before and after it: an action is a step of `M`,
+-- and a pause keeps the state. An action that leaves the state unchanged is `some a`, not a pause.
+abbrev pub StepOrPause {ℓ κ} : (M : LTS {ℓ, κ}) → M.State → Option M.Action → M.State → Type ℓ
+StepOrPause M s none t = s ≡ t
+StepOrPause M s (some a) t = M.Step s a t
+
+-- A run from any state: an infinite sequence of states, and at each position the action taken or a
+-- pause. This is an execution fragment of Lynch & Tuttle (1989), finite or infinite, except that it
+-- may pause.
+pub record Fragment {ℓ κ} (M : LTS {ℓ, κ}) : Type (ℓ ⊔ κ) where
+  pub state : Behavior M.State
+  pub act : Seq M.Action
+  pub next : (n : ℕ) → StepOrPause M (state n) (act n) (state (suc n))
+
+-- A run starts in an initial state.
+abbrev pub Run {ℓ κ} : LTS {ℓ, κ} → Type (ℓ ⊔ κ)
+Run M = (r : Fragment M) × M.Init (r.state 0)
+
+mod _ {ℓ κ} {M : LTS {ℓ, κ}} where
+  -- Every beginning of a run is a finite execution over the actions taken so far.
+  pub run_prefix : (r : Fragment M) (n : ℕ) → Exec M (r.state 0) (items r.act n) (r.state n)
+  run_prefix r zero = nil
+  run_prefix r (suc n) = go (r.act n) (r.next n) (run_prefix r n)
+    where
+      go : (o : Option M.Action)
+          → StepOrPause M (r.state n) o (r.state (suc n))
+          → Exec M (r.state 0) (items r.act n) (r.state n)
+          → Exec M (r.state 0) (add_item (items r.act n) o) (r.state (suc n))
+      go none eq ex = subst (Exec M (r.state 0) (items r.act n)) eq ex
+      go (some a) st ex = exec_snoc ex st

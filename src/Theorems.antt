@@ -59,7 +59,7 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, LeadsTo, LiftPred, StateWeakFairness, StutterRun
+    Always, Behavior, Fragment, LeadsTo, LiftPred, StateWeakFairness, StutterRun, items
 from std.Bool use Bool, false, true
 from std.List use List, []
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -97,6 +97,13 @@ pub ioa_exec_pasting {ℓ₁ ℓ₂ κ} :
     → Exec (to_lts B) sB (restrict_trace B tr) tB
     → Exec (to_lts (compose A B C)) (sA, sB) tr (tA, tB)
 ioa_exec_pasting = IOA.compose_exec_pasting
+
+-- Every beginning of a run is a finite execution (after Lynch & Tuttle 1987 and Lamport 1994): up to
+-- any position, the actions taken so far lead from the first state to the state there. A run may
+-- pause, and the pauses are left out. It holds from any start state.
+pub run_prefix {ℓ κ} :
+    {M : LTS {ℓ, κ}} (r : Fragment M) (n : ℕ) → Exec M (r.state 0) (items r.act n) (r.state n)
+run_prefix = Temporal.run_prefix
 
 -- Stuttering invariance of safety on infinite runs (Lamport TLA 1994).
 pub stutter_run_invariant {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
