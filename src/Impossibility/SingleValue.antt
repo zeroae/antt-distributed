@@ -4,7 +4,7 @@
 -- countable set of nodes: each node answers each request by itself, a read with the initial value and a
 -- write with its acknowledgement, and sends no message. It is available in every fair run, whatever is
 -- lost. If every value is equal to the initial one, it is also linearizable, in every run
--- (`single_value_available_and_linearizable`). So without two different values the theorem fails.
+-- (`single_value_available_and_linearizable`). So for a register with a single value the theorem fails.
 -- The algorithm is that of Gilbert & Lynch (SIGACT News 2002), section 3.2.3, which returns the initial
 -- value "in response to every request". That a register with a single value escapes the theorem is not
 -- in the paper, whose proof takes a second value.
@@ -28,15 +28,15 @@ from distributed.Transition.Temporal use
     ByClass, Enabled, Fragment, Run, StepOrPause, Takes, add_item, items,
     lynch_tuttle_implies_weak_fair, observe_item, observe_seq
 from native.Decide use ℕ_discrete
-from std.Bool use false, true
+from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use Empty, inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value) where
-  -- ---- The algorithm that always answers with the initial value ----
+-- ---- The algorithm that always answers with the initial value ----
 
+mod _ {υ} {Value : Type υ} (v₀ : Value) where
   -- The response to a request: a read gets the initial value, whatever was written.
   abbrev pub answer : RegOp Value → RegResp Value
   answer reg_read = read_val v₀
@@ -56,6 +56,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       nothing e = cc e
   can_reply (some q) = inl (some (answer q), (q, refl, refl))
 
+mod _ {ν υ} {Node : Type ν} {Value : Type υ} (v₀ : Value) where
   -- A node keeps the request that it has to answer, and forgets it when it answers. So it answers no
   -- request twice. It never sends a message.
   abbrev pub eager : Algorithm {ν, υ, υ, 0, 0, υ} Node (RegOp Value) (RegResp Value)
@@ -67,28 +68,41 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
     Start = λ n l. l ≡ none;
     Asked = λ n l q l'. l' ≡ some q;
     Gets = λ n l a m l'. Empty;
-    Does = λ n k l out ans l'. Reply l ans × (l' ≡ none);
+    Does = λ n k l out ans l'. Reply v₀ l ans × (l' ≡ none);
     starts = λ n. (none, refl);
     asked = λ n l q. (some q, refl);
     gets = λ n l a m. absurd m;
-    does = λ n k l. elim (can_reply l) [
+    does = λ n k l. elim (can_reply v₀ l) [
       | inl d ↦ inl ([], d.0, none, (d.1, refl))
       | inr f ↦ inr λ out ans l' d. f ans d.0
     ];
   }
 
+mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀ : Value) where
   abbrev E : Type (ν ⊔ υ)
-  E = State listed eager
+  E = State listed (eager v₀)
+
+  at_same {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) (new old : A)
+      → n ≡ m
+      → if_same listed (eager v₀) d new old ≡ new
+  at_same (yes _) new old e = refl
+  at_same (no f) new old e = absurd (f e)
+
+  at_other {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) (new old : A)
+      → ¬ (n ≡ m)
+      → if_same listed (eager v₀) d new old ≡ old
+  at_other (yes e) new old f = absurd (f e)
+  at_other (no _) new old f = refl
 
   -- A node that holds a request answers it in its next step.
   abbrev Holds : E → Node → Type υ
   Holds s n = (q : RegOp Value) × (s.local n ≡ some q)
 
-  abbrev Answers : Node → Option (Act listed eager) → Type (ν ⊔ υ)
+  abbrev Answers : Node → Option (Act listed (eager v₀)) → Type (ν ⊔ υ)
   Answers n o = (k : Unit {0}) × (ans : RegResp Value) × (o ≡ some (own n k (some ans)))
 
   -- A step of `n` answers; any other step leaves its request there.
-  holds_on : (r : Fragment (network listed eager)) (n : Node) (i : ℕ)
+  holds_on : (r : Fragment (network listed (eager v₀))) (n : Node) (i : ℕ)
       → Holds (r.state i) n
       → Answers n (r.act i) ⊎ Holds (r.state (suc i)) n
   holds_on r n i h = go (r.act i) (r.next i)
@@ -96,26 +110,26 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       at_n : {m : Node} (d : Dec (m ≡ n)) (l : Option (RegOp Value)) {old : Option (RegOp Value)}
           → ((q : RegOp Value) × (old ≡ some q))
           → ((q : RegOp Value) × (l ≡ some q))
-          → (q : RegOp Value) × (if_same listed eager d l old ≡ some q)
+          → (q : RegOp Value) × (if_same listed (eager v₀) d l old ≡ some q)
       at_n (yes _) l old new = new
       at_n (no _) l old new = old
 
       own_step :
           {m : Node} (k : Unit {0}) (ans : Option (RegResp Value)) (l : Option (RegOp Value))
           (d : Dec (m ≡ n)) {q : RegOp Value} {old : Option (RegOp Value)}
-          → ans ≡ some (answer q)
+          → ans ≡ some (answer v₀ q)
           → ((q : RegOp Value) × (old ≡ some q))
           → Answers n (some (own m k ans))
-            ⊎ ((q : RegOp Value) × (if_same listed eager d l old ≡ some q))
+            ⊎ ((q : RegOp Value) × (if_same listed (eager v₀) d l old ≡ some q))
       own_step k ans l (yes e) {q} a old =
-          inl (k, answer q, ap (λ m. some (own m k ans)) e ∙ ap (λ o. some (own n k o)) a)
+          inl (k, answer v₀ q, ap (λ m. some (own m k ans)) e ∙ ap (λ o. some (own n k o)) a)
       own_step k ans l (no _) a old = inr old
 
       move : {s t : E} → t ≡ s → Holds s n → Holds t n
       move e h = subst (λ s. Holds s n) (sym e) h
 
-      go : (o : Option (Act listed eager))
-          → StepOrPause (network listed eager) (r.state i) o (r.state (suc i))
+      go : (o : Option (Act listed (eager v₀)))
+          → StepOrPause (network listed (eager v₀)) (r.state i) o (r.state (suc i))
           → Answers n o ⊎ Holds (r.state (suc i)) n
       go none st = inr (subst (λ s. Holds s n) st h)
       go (some (ask m q)) (_, l, a, eq) = inr (move eq (at_n (same_member listed m n) l h (q, a)))
@@ -128,7 +142,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       go (some (lose a b)) st = absurd st.0
 
   -- So up to any later position the node has answered, or its request is still there.
-  holds_until : (r : Fragment (network listed eager)) (n : Node) (i d : ℕ)
+  holds_until : (r : Fragment (network listed (eager v₀))) (n : Node) (i d : ℕ)
       → Holds (r.state i) n
       → ((j : ℕ) × (i ≤ j) × Answers n (r.act j)) ⊎ Holds (r.state (i + d)) n
   holds_until r n i zero h = inr (subst (λ k. Holds (r.state k) n) {x = i} {y = i + 0} omega h)
@@ -141,8 +155,9 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
   ]
 
   -- It is available in every fair run, whatever the network loses.
-  pub eager_available :
-      (r : Run (network listed eager)) → Fair listed eager r.0 → Available listed eager r.0
+  pub eager_available : (r : Run (network listed (eager v₀)))
+      → Fair listed (eager v₀) r.0
+      → Available listed (eager v₀) r.0
   eager_available r fair i n q e =
       let f = fair (inl (n, tt)) (suc i) in
       let asked : Holds (r.0.state (suc i)) n = go (r.0.act i) (r.0.next i) e in
@@ -155,30 +170,27 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
             finish f.0 f.1 h' f.2
       ]
     where
-      put_there : (d : Dec (n ≡ n)) {l old : Option (RegOp Value)}
-          → l ≡ some q
-          → if_same listed eager d l old ≡ some q
-      put_there (yes _) a = a
-      put_there (no f) a = absurd (f refl)
-
-      go : (o : Option (Act listed eager))
-          → StepOrPause (network listed eager) (r.0.state i) o (r.0.state (suc i))
+      go : (o : Option (Act listed (eager v₀)))
+          → StepOrPause (network listed (eager v₀)) (r.0.state i) o (r.0.state (suc i))
           → o ≡ some (ask n q)
           → Holds (r.0.state (suc i)) n
       go o st e =
-          let st' : NetworkStep listed eager (r.0.state i) (ask n q) (r.0.state (suc i)) =
-            subst (λ o. StepOrPause (network listed eager) (r.0.state i) o (r.0.state (suc i))) e
-              st in
-          (q, ap (λ t. t.local n) st'.3 ∙ put_there (same_member listed n n) st'.2)
+          let st' : NetworkStep listed (eager v₀) (r.0.state i) (ask n q) (r.0.state (suc i)) =
+            subst (λ o. StepOrPause (network listed (eager v₀)) (r.0.state i) o (r.0.state (suc i)))
+              e st in
+          (q,
+            ap (λ t. t.local n) st'.3
+              ∙ at_same (same_member listed n n) st'.1 ((r.0.state i).local n) refl
+              ∙ st'.2)
 
-      replied : (a : Act listed eager) {s t : E}
-          → TurnOf listed eager (inl (n, tt)) a
-          → NetworkStep listed eager s a t
+      replied : (a : Act listed (eager v₀)) {s t : E}
+          → TurnOf listed (eager v₀) (inl (n, tt)) a
+          → NetworkStep listed (eager v₀) s a t
           → Answers n (some a)
       replied (ask _ _) c st = absurd (cc c)
       replied (own m k ans) c st =
           let same_node : m ≡ n = cc c in
-          (k, answer st.2.0.0,
+          (k, answer v₀ st.2.0.0,
             ap (λ m. some (own m k ans)) same_node ∙ ap (λ o. some (own n k o)) st.2.0.2)
       replied (deliver _ _) c st = absurd (cc c)
       replied (lose _ _) c st = absurd (cc c)
@@ -186,9 +198,11 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       finish : (m : ℕ)
           → suc i ≤ m
           → Holds (r.0.state m) n
-          → Takes r.0 (ByClass {M = network listed eager} (TurnOf listed eager (inl (n, tt)))) m
+          → Takes r.0
+              (ByClass {M = network listed (eager v₀)} (TurnOf listed (eager v₀) (inl (n, tt))))
+              m
             ⊎ (Enabled
-                  (ByClass {M = network listed eager} (TurnOf listed eager (inl (n, tt))))
+                  (ByClass {M = network listed (eager v₀)} (TurnOf listed (eager v₀) (inl (n, tt))))
                   (r.0.state m)
                 → ⊥)
           → (j : ℕ) × (i < j)
@@ -197,20 +211,21 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
       finish m l h (inr stuck) =
           let s = r.0.state m in
           let t : E = record {
-            local = put listed eager s.local n none;
-            busy = put listed eager s.busy n false;
-            queue = send listed eager s n [];
+            local = put listed (eager v₀) s.local n none;
+            busy = put listed (eager v₀) s.busy n false;
+            queue = send listed (eager v₀) s n [];
           } in
-          let st : NetworkStep listed eager s (own n tt (some (answer h.0))) t =
+          let st : NetworkStep listed (eager v₀) s (own n tt (some (answer v₀ h.0))) t =
             ([], none, ((h.0, h.1, refl), refl), refl) in
-          absurd (stuck (own n tt (some (answer h.0)), t, (refl, st)))
+          absurd (stuck (own n tt (some (answer v₀ h.0)), t, (refl, st)))
 
   -- A fair run in the form that Lynch & Tuttle print is fair, so the algorithm is available there too.
-  pub eager_available_printed :
-      (r : Run (network listed eager)) → PrintedFair listed eager r.0 → Available listed eager r.0
+  pub eager_available_printed : (r : Run (network listed (eager v₀)))
+      → PrintedFair listed (eager v₀) r.0
+      → Available listed (eager v₀) r.0
   eager_available_printed r fair = eager_available r λ c.
       lynch_tuttle_implies_weak_fair r.0
-        (ByClass {M = network listed eager} (TurnOf listed eager c)) (fair.1 c)
+        (ByClass {M = network listed (eager v₀)} (TurnOf listed (eager v₀) c)) (fair.1 c)
 
   -- ---- With a single value it is linearizable ----
 
@@ -219,7 +234,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
 
   -- The operation of a node that is asked `q`.
   abbrev call_of : Node → RegOp Value → Call SingleObj (RegOp Value) (RegResp Value)
-  call_of n q = record { proc = name listed n; obj = reg0; op = q; resp = answer q }
+  call_of n q = record { proc = name listed n; obj = reg0; op = q; resp = answer v₀ q }
 
   -- Steps of one process in which nothing is pending: the turns of the process may go on after them.
   abbrev Finished : Steps → Type υ
@@ -258,7 +273,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
   one_more_call (d ∷ cs) c (seq_step h rest) st = seq_step h (one_more_call cs c rest st)
 
   -- This is where the single value is used: a write leaves `v₀` in the register.
-  answer_is_step : ((v : Value) → v ≡ v₀) → (q : RegOp Value) → RegStep v₀ q (answer q) v₀
+  answer_is_step : ((v : Value) → v ≡ v₀) → (q : RegOp Value) → RegStep v₀ q (answer v₀ q) v₀
   answer_is_step single reg_read = step_read
   answer_is_step single (reg_write w) =
       subst (RegStep v₀ (reg_write w) write_ok) (single w) step_write
@@ -291,21 +306,21 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
   turn_kept same (inr (m, e, busy, q, keeps, U, fin, ends)) =
       inr (m, e, (same m e).1 ∙ busy, q, (same m e).0 ∙ keeps, U, fin, ends)
 
-  at_same {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) (new old : A)
-      → n ≡ m
-      → if_same listed eager d new old ≡ new
-  at_same (yes _) new old e = refl
-  at_same (no f) new old e = absurd (f e)
-
-  at_other {α} : {A : Type α} {n m : Node} (d : Dec (n ≡ m)) (new old : A)
-      → ¬ (n ≡ m)
-      → if_same listed eager d new old ≡ old
-  at_other (yes e) new old f = absurd (f e)
-  at_other (no _) new old f = refl
+  -- A step that changes only node `n` changes nothing for the other processes.
+  others_kept : {s t : E} {p : ℕ} {V : Steps} (n : Node) {l : Option (RegOp Value)} {b : Bool}
+      → ¬ (name listed n ≡ p)
+      → t.local ≡ put listed (eager v₀) s.local n l
+      → t.busy ≡ put listed (eager v₀) s.busy n b
+      → Turn s p V
+      → Turn t p V
+  others_kept {s} {t} n {l} {b} off locals busies = turn_kept {s = s} {t = t} λ m on_p.
+      let other : ¬ (n ≡ m) = λ e. off (ap (name listed) e ∙ on_p) in
+      (ap (λ f. f m) locals ∙ at_other (same_member listed n m) l (s.local m) other,
+        ap (λ f. f m) busies ∙ at_other (same_member listed n m) b (s.busy m) other)
 
   mark_ask :
       {s t : E} {es : History SingleObj (RegOp Value) (RegResp Value)} (n : Node) (q : RegOp Value)
-      → NetworkStep listed eager s (ask n q) t
+      → NetworkStep listed (eager v₀) s (ask n q) t
       → Marked s es
       → Marked t (es ++ [ inv (name listed n) reg0 q ])
   mark_ask {s} {t} n q (idle, l, a, e) (W, hist, run, turn_at) = (W ++ [ new ],
@@ -331,27 +346,23 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
         where
           clash : true ≡ false → ⊥
           clash e = cc e
-      go p (no off) {V} turn = subst (Turn t p) (sym (append-nil V)) (
-          turn_kept {s = s} {t = t}
-            (λ m on_p.
-              let other : ¬ (n ≡ m) = λ e. off (ap (name listed) e ∙ on_p) in
-              (ap (λ t. t.local m) e ∙ at_other (same_member listed n m) l (s.local m) other,
-                ap (λ t. t.busy m) e ∙ at_other (same_member listed n m) true (s.busy m) other))
-            turn)
+      go p (no off) {V} turn =
+          subst (Turn t p) (sym (append-nil V))
+            (others_kept {s = s} {t = t} n off (ap (λ t. t.local) e) (ap (λ t. t.busy) e) turn)
 
   -- A node that responds had a request, and the point of the operation goes right before the response.
   mark_answer :
       ((v : Value) → v ≡ v₀)
       → {s t : E} {es : History SingleObj (RegOp Value) (RegResp Value)} (n : Node) (k : Unit {0})
         (r : RegResp Value)
-      → NetworkStep listed eager s (own n k (some r)) t
+      → NetworkStep listed (eager v₀) s (own n k (some r)) t
       → Marked s es
       → Marked t (es ++ [ res (name listed n) reg0 r ])
   mark_answer single {s} {t} {es} n k r (out, l, ((q, keeps, gives), empty), e)
         (W, hist, run, turn_at) =
       (W ++ new,
         acts_append W new
-          ∙ ap (λ l. l ++ [ res (name listed n) reg0 (answer q) ]) hist
+          ∙ ap (λ l. l ++ [ res (name listed n) reg0 (answer v₀ q) ]) hist
           ∙ ap (λ r. es ++ [ res (name listed n) reg0 r ]) (sym is_answer),
         subst (λ cs. RegExec v₀ one_object reg0 v₀ cs v₀) (sym (points_append W new))
           (one_more_call (points W) (call_of n q) run (answer_is_step single q)),
@@ -360,9 +371,9 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
             (go p (ℕ_discrete (name listed n) p) (turn_at p)))
     where
       new : Steps
-      new = [ point (call_of n q), act (res (name listed n) reg0 (answer q)) ]
+      new = [ point (call_of n q), act (res (name listed n) reg0 (answer v₀ q)) ]
 
-      is_answer : r ≡ answer q
+      is_answer : r ≡ answer v₀ q
       is_answer = cc gives
 
       nothing : none ≡ some q → ⊥
@@ -374,7 +385,7 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
               V
               ++ keep_if d
                   (point (call_of n q))
-                  (keep_if d (act (res (name listed n) reg0 (answer q))) []))
+                  (keep_if d (act (res (name listed n) reg0 (answer v₀ q))) []))
       go p (yes on_p) (inl (_, free)) = absurd (nothing (sym (free n on_p) ∙ keeps))
       go p (yes on_p) (inr (m, on_p', _, q', keeps', U, fin, ends)) =
           let same_node : m ≡ n = name_inj listed (on_p' ∙ sym on_p) in
@@ -391,39 +402,35 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
                 ∙ at_same (same_member listed n m') l (s.local m')
                     (name_inj listed (on_p ∙ sym on_p''))
                 ∙ empty)
-      go p (no off) {V} turn = subst (Turn t p) (sym (append-nil V)) (
-          turn_kept {s = s} {t = t}
-            (λ m on_p.
-              let other : ¬ (n ≡ m) = λ e. off (ap (name listed) e ∙ on_p) in
-              (ap (λ t. t.local m) e ∙ at_other (same_member listed n m) l (s.local m) other,
-                ap (λ t. t.busy m) e ∙ at_other (same_member listed n m) false (s.busy m) other))
-            turn)
+      go p (no off) {V} turn =
+          subst (Turn t p) (sym (append-nil V))
+            (others_kept {s = s} {t = t} n off (ap (λ t. t.local) e) (ap (λ t. t.busy) e) turn)
 
   -- So the history at every position of a run has its points.
   marked :
       ((v : Value) → v ≡ v₀)
-      → (r : Run (network listed eager)) (n : ℕ)
-      → Marked (r.0.state n) (items (observe_seq (seen listed eager) r.0.act) n)
+      → (r : Run (network listed (eager v₀))) (n : ℕ)
+      → Marked (r.0.state n) (items (observe_seq (seen listed (eager v₀)) r.0.act) n)
   marked single r zero = start r.1
     where
-      start : {s : E} → NetworkInit listed eager s → Marked s []
+      start : {s : E} → NetworkInit listed (eager v₀) s → Marked s []
       start (l, empty, e) =
           ([], refl, seq_nil, λ p. inl (λ U h. h, λ m _. ap (λ s. s.local m) e ∙ empty m))
   marked single r (suc n) = go (r.0.act n) (r.0.next n) (marked single r n)
     where
       es : History SingleObj (RegOp Value) (RegResp Value)
-      es = items (observe_seq (seen listed eager) r.0.act) n
+      es = items (observe_seq (seen listed (eager v₀)) r.0.act) n
 
-      go : (o : Option (Act listed eager))
-          → StepOrPause (network listed eager) (r.0.state n) o (r.0.state (suc n))
+      go : (o : Option (Act listed (eager v₀)))
+          → StepOrPause (network listed (eager v₀)) (r.0.state n) o (r.0.state (suc n))
           → Marked (r.0.state n) es
-          → Marked (r.0.state (suc n)) (add_item es (observe_item (seen listed eager) o))
+          → Marked (r.0.state (suc n)) (add_item es (observe_item (seen listed (eager v₀)) o))
       go none st w = subst (λ s. Marked s es) st w
       go (some (ask m q)) st w = mark_ask m q st w
       go (some (own m k (some a))) st w = mark_answer single m k a st w
       go (some (own m k none)) st w = absurd (silent st.2.0.2)
         where
-          silent : none ≡ some (answer st.2.0.0) → ⊥
+          silent : none ≡ some (answer v₀ st.2.0.0) → ⊥
           silent e = cc e
       go (some (deliver a b)) st w = absurd st.0
       go (some (lose a b)) st w = absurd st.0
@@ -432,7 +439,8 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
   -- not, whatever the network loses.
   pub eager_linearizable :
       ((v : Value) → v ≡ v₀)
-      → (r : Run (network listed eager)) → LinearizableRun listed eager (atomic_reg_spec v₀) r.0
+      → (r : Run (network listed (eager v₀)))
+      → LinearizableRun listed (eager v₀) (atomic_reg_spec v₀) r.0
   eager_linearizable single r n =
       let (W, hist, run, turn_at) = marked single r n in
       linearizable_iff_points.1 record {
@@ -449,8 +457,9 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) (v₀
 
 -- The condition of the CAP theorem that the register has two different values is needed. If all values
 -- are equal to the initial one, some algorithm is available in every fair run and linearizable in every
--- run, those in which messages are lost included. The nodes are any countable set, so there may be two
--- and more. "Fair" is `Fair`, and also the definition that Lynch & Tuttle print (`PrintedFair`).
+-- run, whatever the network loses. The algorithm sends no message, so there is none to lose. The nodes
+-- are any countable set, so there may be two and more. "Fair" is `Fair`, and also the definition that
+-- Lynch & Tuttle print (`PrintedFair`).
 pub single_value_available_and_linearizable {ν υ} :
     {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ : Value}
     → ((v : Value) → v ≡ v₀)
@@ -460,6 +469,5 @@ pub single_value_available_and_linearizable {ν υ} :
         → Available listed alg r.0)
       × ((r : Run (network listed alg)) → PrintedFair listed alg r.0 → Available listed alg r.0)
       × ((r : Run (network listed alg)) → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
-single_value_available_and_linearizable listed {v₀} single = (eager listed v₀,
-    eager_available listed v₀, eager_available_printed listed v₀,
-    eager_linearizable listed v₀ single)
+single_value_available_and_linearizable listed {v₀} single = (eager v₀, eager_available listed v₀,
+    eager_available_printed listed v₀, eager_linearizable listed v₀ single)

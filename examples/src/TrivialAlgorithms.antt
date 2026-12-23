@@ -209,13 +209,13 @@ mod _ {ν υ} {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀
   -- The algorithm that always answers with the initial value is available, so by Corollary 1.1 it is
   -- not linearizable, not even in the fair runs in which no message is lost.
   pub eager_not_linearizable :
-      ((r : Run (network listed (eager listed v₀)))
-        → Fair listed (eager listed v₀) r.0
-        → NothingLost listed (eager listed v₀) r.0
-        → LinearizableRun listed (eager listed v₀) (atomic_reg_spec v₀) r.0)
+      ((r : Run (network listed (eager v₀)))
+        → Fair listed (eager v₀) r.0
+        → NothingLost listed (eager v₀) r.0
+        → LinearizableRun listed (eager v₀) (atomic_reg_spec v₀) r.0)
       → ⊥
   eager_not_linearizable =
-      cap_corollary_1_1 listed two_values two_nodes (eager listed v₀) (eager_available listed v₀)
+      cap_corollary_1_1 listed two_values two_nodes (eager v₀) (eager_available listed v₀)
 
 -- ---- A register with one value ----
 

@@ -1377,9 +1377,10 @@ pub cap_theorem_1 {ν υ σ μ τ ρ} :
 cap_theorem_1 = Cap.cap_theorem_1
 
 -- The CAP theorem needs its condition `v₀ ≢ v₁`. If every value of the register is equal to the initial
--- one, some algorithm is available in every fair run and linearizable in every run, those in which
--- messages are lost included, for any countable set of nodes. It is available in the runs that are fair as
--- Lynch & Tuttle print it too (`PrintedFair`). Each node answers by itself. This is not in the paper.
+-- one, some algorithm is available in every fair run and linearizable in every run, whatever the
+-- network loses, for any countable set of nodes. It is available in the runs that are fair as Lynch &
+-- Tuttle print it too (`PrintedFair`). Each node answers by itself and sends no message, so there is none
+-- to lose. This is not in the paper.
 pub single_value_available_and_linearizable {ν υ} :
     {Node : Type ν} {Value : Type υ} (listed : Countable Node) {v₀ : Value}
     → ((v : Value) → v ≡ v₀)
