@@ -462,4 +462,4 @@ These are in the repository, not in the npm package.
 - Consensus algorithms (Paxos / Raft / PBFT safety and quorum intersection theorems).
 - In the classical library: the full temporal rules WF1 and SF1 (Lamport 1994), and König's lemma.
 - Operation-based CRDTs (CmRDTs) over causal broadcast channels and delay bounds (`D(t) ≥ A(t - d)`) in Network Calculus.
-- Service-specific overlays (`antt-aws` / `smithy-antt`) built on top of this core.
+- Service-specific overlays (`antt-aws` / `smithy-antt`) built on top of the main library.
