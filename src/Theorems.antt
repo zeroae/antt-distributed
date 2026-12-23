@@ -108,7 +108,8 @@ from distributed.Transition.Pasting use
 use distributed.Transition.PrintedFairness
 use distributed.Transition.PrintedPasting
 from distributed.Transition.PrintedPasting use
-    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace, lpo_gives_compatible
+    EqualRun, LynchTuttleCompatible, LynchTuttleFairRun, UnpausedFairTrace, UnpausedTrace,
+    lpo_gives_compatible, lpo_gives_projection
 use distributed.Transition.Progress
 from distributed.Transition.Progress use
     Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
@@ -176,7 +177,7 @@ role_input = IOA.role_input
 -- A composition refines each component (after Lynch & Tuttle 1989, p. 228, Proposition 1): the state
 -- of the component is its part of the state of the composition, the actions that the component has
 -- are observed (`restrict_act`), and the others leave its state as it is. The proposition is about
--- whole executions and their traces. This is what it says of one step.
+-- whole executions and their traces (`lpo_gives_proposition1`). This is what it says of one step.
 pub project_refinement {ι ℓ κ} :
     {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
     (i : I)
@@ -294,8 +295,8 @@ finite_external_traces_paste = Pasting.finite_external_traces_paste
 -- component is the run given, states included, up to pauses (`SameRun`). The projection is weakly
 -- fair, and strongly fair, to every set of transitions to which the run given is. `vis` says which
 -- roles are seen: `is_external` for external traces, `participates` for schedules.
--- The runs here may pause. The propositions over the paper's runs, which never pause, are missing:
--- neither library has them.
+-- The runs here may pause, and nothing is assumed. Over the paper's runs, which never pause, the
+-- propositions are `lpo_gives_proposition2` and `lpo_gives_proposition5`.
 pub runs_paste {ι ℓ κ α} :
     {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
     (vis : ActRole → Bool)
@@ -312,16 +313,101 @@ runs_paste = Pasting.runs_paste
 
 -- A run of a composition is fair exactly when its projection on each component is fair (Lynch &
 -- Tuttle 1989, p. 231, Proposition 4 and its converse). With `runs_paste`, fair runs of the
--- components paste into a fair run (Proposition 5).
--- The runs here may pause, and fair is weakly fair to each class (`FairRun`). Proposition 4 and its
--- converse over the paper's runs, which never pause, and with its definition of fair
--- (`LynchTuttleFair`) are missing: neither library has them.
+-- components paste into a fair run (Proposition 5). The runs here may pause, and fair is weakly
+-- fair to each class (`FairRun`). Over the paper's runs, which never pause, and with its definition
+-- of fair, this is `lpo_gives_proposition4`.
 pub fair_run_iff {ι ℓ κ τ} :
     {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (C : Compatible N A)
     (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts (compose N A C)))
     → FairRun (compose N A C) (compose_classes N A C F) r
       ↔ ((i : I) → FairRun (A i) (F i) (project N A C r i))
 fair_run_iff = Pasting.fair_run_iff
+
+-- Proposition 1 of Lynch & Tuttle (1989, p. 228) over the paper's runs. The projection of a run of
+-- the composition on a component (`lpo_gives_projection`) is an unpaused run of the component. It
+-- is `project` with its pauses left out (`SameRun`): it has the steps in which the component takes
+-- part, in order, and no other. It is finite when the run is, and it shows the component's share of
+-- what the run shows. With `participates` for `vis` that is the proposition for schedules, and with
+-- `is_external` for external traces, finite ones included. It holds of any run, so of each unpaused
+-- one. It is proved from the limited principle of omniscience (`LPO`), an assumption that the paper
+-- does not have. The classical library has it without (`proposition1`).
+pub lpo_gives_proposition1 {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (lpo : LPO)
+    (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+    → let C' = lpo_gives_compatible N A lpo C in
+      let S = compose N A C' in
+      (r : Run (to_lts S)) (i : I)
+      → let p = lpo_gives_projection N A C' lpo r.0 i in
+        (A i).Init (p.state 0)
+        × Unpaused p.act
+        × SameRun p (project N A C' r.0 i)
+        × ((e : ℕ) → EndsAt r.0 e → (e' : ℕ) × EndsAt p e')
+        × ((vis : ActRole → Bool)
+            → SeesExternal vis
+            → (β : Seq Act) → Same (observe_seq (seen vis S) r.0.act) β
+            → Same (observe_seq (seen vis (A i)) p.act) (share (A i) β))
+lpo_gives_proposition1 = PrintedPasting.lpo_gives_proposition1
+
+-- Proposition 2 of Lynch & Tuttle (1989, p. 229) over the paper's runs. Given are an unpaused run of
+-- each component, and a sequence `β` of actions of the composition whose share for each component is
+-- what its run shows. Then an unpaused run of the composition shows `β`, and its projection on each
+-- component is the run given: at each position the same state, and the same action or a pause
+-- (`EqualRun`). With `participates` for `vis` (`all_seen`) it is the paper's form for all actions, and
+-- with `is_external` (`external_seen`) its form for external actions.
+-- It is proved from the limited principle of omniscience (`LPO`), an assumption that the paper does
+-- not have. The classical library has it without (`proposition2`).
+pub lpo_gives_proposition2 {ι ℓ κ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (lpo : LPO)
+    (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+    → let C' = lpo_gives_compatible N A lpo C in
+      let S = compose N A C' in
+      (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only S vis β
+      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts S)) × Unpaused R.0.act
+        × Same (observe_seq (seen vis S) R.0.act) β
+        × ((i : I) → EqualRun (lpo_gives_projection N A C' lpo R.0 i) (r i).0)
+lpo_gives_proposition2 = PrintedPasting.lpo_gives_proposition2
+
+-- Proposition 4 of Lynch & Tuttle (1989, p. 231) over the paper's runs, and its converse: a run of
+-- the composition is fair exactly when its projection on each component is. Fair is the paper's
+-- definition (p. 230) for each class (`LynchTuttleFairRun`). It holds of any run, so of each
+-- unpaused one. For fair schedules and fair external traces, the proposition follows from this and
+-- `lpo_gives_proposition1`: the projection of a fair run that shows `β` is fair
+-- and shows the share of `β`. It is proved from the limited principle of omniscience (`LPO`), an
+-- assumption that the paper does not have. The classical library has it without (`proposition4`).
+pub lpo_gives_proposition4 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (lpo : LPO)
+    (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+    → let C' = lpo_gives_compatible N A lpo C in
+      let S = compose N A C' in
+      (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts S))
+      → LynchTuttleFairRun S (compose_classes N A C' F) r
+        ↔ ((i : I) → LynchTuttleFairRun (A i) (F i) (lpo_gives_projection N A C' lpo r i))
+lpo_gives_proposition4 = PrintedPasting.lpo_gives_proposition4
+
+-- Proposition 5 of Lynch & Tuttle (1989, p. 231) over the paper's runs: Proposition 2 with fair runs,
+-- as the paper defines them (`LynchTuttleFairRun`).
+-- It is proved from the limited principle of omniscience (`LPO`), an assumption that the paper does
+-- not have. The classical library has it without (`proposition5`).
+pub lpo_gives_proposition5 {ι ℓ κ τ} :
+    {I : Type ι} {Act : Type κ} (N : Countable I) (A : I → IOA {ℓ, κ} Act) (lpo : LPO)
+    (C : LynchTuttleCompatible (λ i. (N.1 i).0) A)
+    → let C' = lpo_gives_compatible N A lpo C in
+      let S = compose N A C' in
+      (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only S vis β
+      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
+      → ((i : I) → LynchTuttleFairRun (A i) (F i) (r i).0)
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts S)) × Unpaused R.0.act
+        × LynchTuttleFairRun S (compose_classes N A C' F) R.0
+        × Same (observe_seq (seen vis S) R.0.act) β
+        × ((i : I) → EqualRun (lpo_gives_projection N A C' lpo R.0 i) (r i).0)
+lpo_gives_proposition5 = PrintedPasting.lpo_gives_proposition5
 
 -- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed, its four equations in one theorem:
 -- `Behs`, `Scheds`, `Fairbehs` and `Fairscheds` of a composition are the products of those of its

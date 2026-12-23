@@ -1,18 +1,23 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Proposition 7 of Lynch & Tuttle (1989, p. 233) as printed, with no assumption but its own. The
--- main library assumes the limited principle of omniscience, which excluded middle gives, and takes
--- the family with its list. Here "countable" is an injection of the family into the natural numbers.
+-- Propositions 1, 2, 4, 5 and 7 of Lynch & Tuttle (1989, pp. 228-233) as printed, over runs that
+-- never pause before their end, with no assumption but the paper's own. The main library assumes
+-- the limited principle of omniscience, which excluded middle gives, and takes the family with its
+-- list. Here "countable" is an injection of the family into the natural numbers.
 from Prim.Axiom use lem
 from Prim.Native.Nat use ℕ
 from distributed.Transition.FairExtension use Countable
-from distributed.Transition.IOA use IOA, compose, is_external, participates
-from distributed.Transition.Pasting use FairnessClasses, Only, compose_classes, share
+from distributed.Transition.IOA use ActRole, IOA, compose, is_external, participates, to_lts
+from distributed.Transition.Pasting use
+    FairnessClasses, Only, SameRun, SeesExternal, compose_classes, project, seen, share
 from distributed.Transition.PrintedPasting use
-    LynchTuttleCompatible, UnpausedFairTrace, UnpausedTrace, lpo_gives_compatible,
-    lpo_gives_proposition7
-from distributed.Transition.Temporal use Seq
+    EqualRun, LynchTuttleCompatible, LynchTuttleFairRun, UnpausedFairTrace, UnpausedTrace,
+    lpo_gives_compatible, lpo_gives_projection, lpo_gives_proposition1, lpo_gives_proposition2,
+    lpo_gives_proposition4, lpo_gives_proposition5, lpo_gives_proposition7
+from distributed.Transition.Temporal use EndsAt, Fragment, Run, Same, Seq, observe_seq
+from distributed.Transition.Unpaused use Unpaused
 from distributed_classical.Omniscience use lem_gives_lpo
+from std.Bool use Bool
 from std.HLevel use Σ_prop_path
 from std.Logic use ◌↔◌
 from std.Option use Option, none, some
@@ -62,7 +67,63 @@ mod _ {ι ℓ κ} {I : Type ι} {Act : Type κ} (place : I → ℕ)
       compose_classes (lem_gives_countable place apart) A
         (lpo_gives_compatible (lem_gives_countable place apart) A lem_gives_lpo C)
 
-  -- The four equations: `Behs(A) = ∏ᵢ Behs(Aᵢ)`, `Scheds(A) = ∏ᵢ Scheds(Aᵢ)`,
+  -- `project` of the main library: it pauses where the component takes no part.
+  abbrev pub pausing_projection : Fragment (to_lts composition) → (i : I) → Fragment (to_lts (A i))
+  pausing_projection =
+      project (lem_gives_countable place apart) A
+        (lpo_gives_compatible (lem_gives_countable place apart) A lem_gives_lpo C)
+
+  -- The paper's projection `α|Aᵢ` (p. 228), without the steps in which the component takes no part.
+  abbrev pub projection : Fragment (to_lts composition) → (i : I) → Fragment (to_lts (A i))
+  projection =
+      lpo_gives_projection (lem_gives_countable place apart) A
+        (lpo_gives_compatible (lem_gives_countable place apart) A lem_gives_lpo C) lem_gives_lpo
+
+  -- Proposition 1 (p. 228): the projection of a run is an unpaused run of the component.
+  pub proposition1 : (r : Run (to_lts composition)) (i : I)
+      → let p = projection r.0 i in
+        (A i).Init (p.state 0)
+        × Unpaused p.act
+        × SameRun p (pausing_projection r.0 i)
+        × ((e : ℕ) → EndsAt r.0 e → (e' : ℕ) × EndsAt p e')
+        × ((vis : ActRole → Bool)
+            → SeesExternal vis
+            → (β : Seq Act) → Same (observe_seq (seen vis composition) r.0.act) β
+            → Same (observe_seq (seen vis (A i)) p.act) (share (A i) β))
+  proposition1 = lpo_gives_proposition1 (lem_gives_countable place apart) A lem_gives_lpo C
+
+  -- Proposition 2 (p. 229): unpaused runs of the components paste into one of the composition.
+  pub proposition2 : (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only composition vis β
+      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts composition)) × Unpaused R.0.act
+        × Same (observe_seq (seen vis composition) R.0.act) β
+        × ((i : I) → EqualRun (projection R.0 i) (r i).0)
+  proposition2 = lpo_gives_proposition2 (lem_gives_countable place apart) A lem_gives_lpo C
+
+  -- Proposition 4 (p. 231) and its converse: a run is fair exactly when its projections are.
+  pub proposition4 {τ} :
+      (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (r : Fragment (to_lts composition))
+      → LynchTuttleFairRun composition (composition_classes F) r
+        ↔ ((i : I) → LynchTuttleFairRun (A i) (F i) (projection r i))
+  proposition4 = lpo_gives_proposition4 (lem_gives_countable place apart) A lem_gives_lpo C
+
+  -- Proposition 5 (p. 231): Proposition 2 with fair runs.
+  pub proposition5 {τ} : (F : (i : I) → FairnessClasses {ℓ, κ, τ} (A i)) (vis : ActRole → Bool)
+      → SeesExternal vis
+      → (β : Seq Act) → Only composition vis β
+      → (r : (i : I) → Run (to_lts (A i))) → ((i : I) → Unpaused (r i).0.act)
+      → ((i : I) → LynchTuttleFairRun (A i) (F i) (r i).0)
+      → ((i : I) → Same (observe_seq (seen vis (A i)) (r i).0.act) (share (A i) β))
+      → (R : Run (to_lts composition)) × Unpaused R.0.act
+        × LynchTuttleFairRun composition (composition_classes F) R.0
+        × Same (observe_seq (seen vis composition) R.0.act) β
+        × ((i : I) → EqualRun (projection R.0 i) (r i).0)
+  proposition5 = lpo_gives_proposition5 (lem_gives_countable place apart) A lem_gives_lpo C
+
+  -- Proposition 7, the four equations: `Behs(A) = ∏ᵢ Behs(Aᵢ)`, `Scheds(A) = ∏ᵢ Scheds(Aᵢ)`,
   -- `Fairbehs(A) = ∏ᵢ Fairbehs(Aᵢ)` and `Fairscheds(A) = ∏ᵢ Fairscheds(Aᵢ)`.
   pub proposition7 {τ} :
       ((β : Seq Act)
