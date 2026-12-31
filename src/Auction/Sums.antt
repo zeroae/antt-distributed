@@ -3,14 +3,14 @@
 -- Finite real sums indexed by native Fin, for summing over both sides
 -- of an assignment. Only the first n entries of the extension contribute.
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
-from native.Decide use dec_lt
+from native.Decide use Fin-discrete, dec_lt
 from native.Fin use Fin, is_lt, mk, val_path
 from reals.Dedekind use ℝ
 from reals.Dedekind.Real use ℝ_field
 from reals.Field.CompleteField use whole, 𝟘, ◌*◌, ◌+◌, ◌≤◌
 from reals.Field.FieldLaws use add-zero, mul-zero, zero-add
-from reals.Field.Sum use sum, sum-add, sum-const, sum-scale, sum_mono
-from std.Logic use ◌≢◌
+from reals.Field.Sum use sum, sum-add, sum-const, sum-scale, sum_mono, sum_nonneg
+from std.Logic use if_neg, if_pos, ite, ◌≢◌
 from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
 
 mod _ {n : ℕ} where
@@ -93,3 +93,33 @@ mod _ {n : ℕ} where
       scale : (k : ℕ) (d : Dec (k <ℕ n)) → at (λ i. c * f i) k d ≡ c * at f k d
       scale k (yes _) = refl
       scale k (no _) = sym (mul-zero _)
+
+  pub total_zero : (f : Fin n → ℝ) → ((i : Fin n) → f i ≡ 𝟘) → total f ≡ 𝟘
+  total_zero f h = ap total (fun_ext h) ∙ total_const 𝟘 ∙ mul-zero _
+
+  pub total_nonneg : (f : Fin n → ℝ) → ((i : Fin n) → 𝟘 ≤ f i) → 𝟘 ≤ total f
+  total_nonneg f h = sum_nonneg (extend f) n λ k l. rw (at_index f (mk k l)) (h (mk k l))
+
+  -- If one entry gains d and none falls, the sum gains at least d.
+  pub total_gain : (f g : Fin n → ℝ) (i : Fin n) (d : ℝ)
+      → ((j : Fin n) → f j ≤ g j)
+      → f i + d ≤ g i
+      → total f + d ≤ total g
+  total_gain f g i d mono gain =
+      rw (total_add, total_single extra i off, here) at
+        (total_mono (λ j. f j + extra j) g pointwise)
+    where
+      extra : Fin n → ℝ
+      extra j = ite (Fin-discrete n j i) d 𝟘
+
+      off : (j : Fin n) → j ≢ i → extra j ≡ 𝟘
+      off j ne = if_neg (Fin-discrete n j i) ne d 𝟘
+
+      here : extra i ≡ d
+      here = if_pos (Fin-discrete n i i) refl d 𝟘
+
+      pointwise : (j : Fin n) → f j + extra j ≤ g j
+      pointwise j = elim (Fin-discrete n j i) [
+        | yes e ↦ rw (e, here) gain
+        | no ne ↦ rw (off j ne, add-zero) (mono j)
+      ]

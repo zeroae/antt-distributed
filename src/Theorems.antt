@@ -1923,3 +1923,47 @@ pub auction_scaled_optimal : {n : ℕ} (P : Problem n)
     → (S C : Complete P) (p : Fin n → ℝ) → CS (Auction.scaled P) S p
     → total_benefit P C ≤ℝ total_benefit P S
 auction_scaled_optimal = Auction.scaled_optimal
+
+-- §3, Assumptions 1–2 and Proposition 1. No bound on delay is assumed.
+pub auction_alternatives_fresh : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Auction.Fresh r
+    → (i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ t → s ≤ (r.reads t).later i j)
+auction_alternatives_fresh = Auction.alternatives_fresh
+
+pub auction_terminates : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Complete P
+    → Auction.EventuallyReady r
+    → Auction.Fresh r
+    → Auction.Termination r
+auction_terminates = Auction.terminates
+
+-- Current first reads force current second reads. All unassigned
+-- bidders are ready but any nonempty subset may submit.
+pub auction_synchronous_progress : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Auction.Current r
+    → Auction.AllReady r
+    → ((t : ℕ) (i j : Fin n) → (r.reads t).later i j ≡ t)
+      × Auction.EventuallyReady r
+      × Auction.Fresh r
+auction_synchronous_progress = Auction.synchronous_progress
+
+pub auction_synchronous : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Complete P
+    → Auction.Current r
+    → Auction.AllReady r
+    → Auction.Termination r
+auction_synchronous = Auction.synchronous
+
+-- Either termination theorem supplies the same first-position certificate.
+pub auction_integer_at_termination :
+    {n : ℕ} {P : Problem n} (r : AuctionRun P) (d : Auction.Termination r)
+    → IntegerBenefits P
+    → whole n *ℝ P.ε <ℝ 𝟙
+    → (C : Complete P) → total_benefit P C ≤ℝ total_benefit P d.assignment
+auction_integer_at_termination = Auction.integer_at_termination
+
+pub auction_scaled_at_termination :
+    {n : ℕ} (P : Problem n) (r : AuctionRun (Auction.scaled P)) (d : Auction.Termination r)
+    → IntegerBenefits P
+    → (C : Complete P) → total_benefit P C ≤ℝ total_benefit P d.assignment
+auction_scaled_at_termination = Auction.scaled_at_termination

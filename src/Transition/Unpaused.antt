@@ -10,6 +10,8 @@ from distributed.Transition.LTS use LTS
 from distributed.Transition.Temporal use
     Enabled, EndsAt, Fragment, Same, Seq, StepOrPause, StrongFair, TakenOften, Takes, WeakFair,
     add_item, items
+from native.Bridge use le_prop
+from std.HLevel use Σ_prop_path
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -217,6 +219,11 @@ mod _ {ℓ} {A : Type ℓ} where
             let (k, _, le, quiet) = reached n 0 omega in
             (k, items_packed k ∙ items_kept (pos k) n le quiet),
           λ k. (pos k, sym (items_packed k)))
+
+-- That a sequence of marks has a first mark is a proposition, since only one position holds it.
+pub first_mark_prop : (α : Seq (Unit {0})) → IsProp (NextItem α 0)
+first_mark_prop α (m, i) (n, j) =
+    Σ_prop_path {B = IsNext α 0} (λ k. hlevel le_prop) (next_item_unique i j)
 
 -- ---- Runs ----
 

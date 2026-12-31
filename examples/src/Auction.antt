@@ -1,12 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Bertsekas and Castañon (1991), §3. People and objects both have indices 0 and 1.
-from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌ as ◌≤ℕ◌
+-- Bertsekas and Castañon (1991), §3. The first example has two people and two objects.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌ as ◌+ℕ◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
 from distributed.Auction use
-    AuctionRun, Batch, CS, Complete, Integer, IntegerBenefits, Problem, Reads, ReadyBid, Round,
-    Safe, State, StepAt, Update, accepted, as_run, benefit_bound, bid, no_bid, prices_mono,
-    rejected, safe_at, scaled, scaled_optimal, second, total_benefit
-from native.Decide use Fin-discrete, dec_lt
+    AuctionRun, Batch, CS, Complete, EventuallyReady, Fresh, Incomplete, Integer, IntegerBenefits,
+    Problem, Reads, Ready, ReadyBid, Round, Safe, State, StepAt, Termination, Unassigned, Update,
+    accepted, alternatives_fresh, as_run, benefit_bound, bid, integer_at_termination, no_bid,
+    prices_mono, rejected, safe_at, scaled, scaled_at_termination, scaled_optimal, second,
+    synchronous, synchronous_progress, terminates, total_benefit
+from native.Decide use Fin-discrete, dec_le, dec_lt
 from native.Fin use Fin, is_lt, mk, val_path
 from reals.Dedekind use ℝ
 from reals.Dedekind.Real use ℝ_field
@@ -17,7 +19,7 @@ from reals.Field.Solve use alike, decide, fold-rat, follows, reify, ring, with
 from reals.Field.Strict use zero-lt-one
 from reals.Field.Sum use sum
 from std.List use []
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use if_neg, if_pos, inl, inr, ite, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -191,11 +193,14 @@ finish = record {
     as_sum : whole {R = ℝ} 2 ≡ 𝟙 + 𝟙
     as_sum = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
 
+abbrev fresh : {n : ℕ} (t : ℕ) → Reads n t
+fresh t = record { τ = λ i j. t; later = λ i j. t; ordered = λ i j. omega; past = λ i j. omega }
+
 abbrev observations : (t : ℕ) → Reads 2 t
 observations zero = old 0
 observations (suc zero) = old 1
 observations (suc (suc zero)) = mixed
-observations (suc (suc (suc t))) = old _
+observations (suc (suc (suc t))) = fresh _
 
 abbrev actions : ℕ → Option (Batch 2)
 actions zero = some both
@@ -346,9 +351,6 @@ abbrev fresh_states : ℕ → State 2
 fresh_states zero = empty
 fresh_states (suc t) = award
 
-abbrev fresh : (t : ℕ) → Reads 2 t
-fresh t = record { τ = λ i j. t; later = λ i j. t; ordered = λ i j. omega; past = λ i j. omega }
-
 abbrev offer : Fin 2 → ℝ
 offer = bid (scaled boundary) fresh_states 0 (fresh 0) scaled_batch
 
@@ -427,3 +429,289 @@ cross_cs i = (safe_at scaled_run 1).slack i (swap i) (ap some (cross.left i))
 -- The certificate compares the original benefits against every competitor.
 original_optimum : (C : Complete boundary) → total_benefit boundary C ≤ total_benefit boundary cross
 original_optimum C = scaled_optimal boundary integral cross C award.price cross_cs
+
+-- Assumption 2 alone also discards old observations of alternatives.
+later_fresh : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → ((i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ℕ t → s ≤ℕ (r.reads t).τ i j))
+    → (i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ℕ t → s ≤ℕ (r.reads t).later i j)
+later_fresh = alternatives_fresh
+
+-- Fresh first reads force fresh second reads. Readiness of all unassigned
+-- people is sufficient, even when just a subset submits.
+fresh_progress : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → ((t : ℕ) (i j : Fin n) → (r.reads t).τ i j ≡ t)
+    → ((t : ℕ) (i : Fin n) → Unassigned (r.state t) i → Ready (r.act t) i)
+    → ((t : ℕ) (i j : Fin n) → (r.reads t).later i j ≡ t)
+      × ((t : ℕ)
+          → ((i : Fin n) × Unassigned (r.state t) i)
+          → (u : ℕ) × (t ≤ℕ u) × ((i : Fin n) × Ready (r.act u) i))
+      × Fresh r
+fresh_progress = synchronous_progress
+
+-- Proposition 1 on arbitrary runs, including idle positions, rejected
+-- batches, and the empty prefix when everyone starts assigned.
+first_complete : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Complete P
+    → ((t : ℕ)
+        → ((i : Fin n) × Unassigned (r.state t) i)
+        → (u : ℕ) × (t ≤ℕ u) × ((i : Fin n) × Ready (r.act u) i))
+    → ((i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ℕ t → s ≤ℕ (r.reads t).τ i j))
+    → (t : ℕ) × (S : Complete P) × ((i : Fin n) → (r.state t).owner (S.object i) ≡ some i)
+      × ((k : ℕ) → k <ℕ t → (i : Fin n) × Unassigned (r.state k) i)
+      × CS P S (r.state t).price
+      × ((C : Complete P) → total_benefit P C ≤ total_benefit P S + whole n * P.ε)
+first_complete r F ready read =
+    let d = terminates r F ready read in
+    (d.time, d.assignment, d.assigned, d.earlier, d.slack, d.bound)
+
+-- In the strict integer case, the very assignment returned at the
+-- first complete position dominates every competitor.
+exact_result :
+    {n : ℕ} {P : Problem n} (r : AuctionRun P) (F : Complete P) (ready : EventuallyReady r)
+    (read : Fresh r)
+    → IntegerBenefits P
+    → whole n * P.ε < 𝟙
+    → (C : Complete P) → total_benefit P C ≤ total_benefit P (terminates r F ready read).assignment
+exact_result r F ready read = integer_at_termination r (terminates r F ready read)
+
+-- Compare a reported time with the known first complete position.
+check_time : {n : ℕ} {P : Problem n} (r : AuctionRun P) (d : Termination r) (t : ℕ)
+    → ((k : ℕ) → k <ℕ t → Incomplete (r.state k))
+    → ((i : Fin n) → (r.state t).owner i ≡ some i)
+    → d.time ≡ t
+check_time r d t before held = elim (dec_lt d.time t) [
+  | yes h ↦ let (i, u) = before d.time h in absurd (u (d.assignment.object i) (d.assigned i))
+  | no h ↦ elim (dec_le d.time t) [
+    | yes l ↦ omega
+    | no l ↦ let (i, u) = d.earlier t omega in absurd (u i (held i))
+  ]
+]
+
+-- The mixed-read run includes a rejected bid. Its idle suffix uses
+-- current reads, so every old observation eventually expires.
+example_ready : EventuallyReady example
+example_ready zero _ = (0, omega, (X, tt))
+example_ready (suc zero) _ = (1, omega, (Y, refl))
+example_ready (suc (suc zero)) _ = (2, omega, (Y, refl))
+example_ready (suc (suc (suc t))) (i, u) = absurd (u i refl)
+
+example_fresh : Fresh example
+example_fresh i j s = (s +ℕ 3, after)
+  where
+    after : (t : ℕ) → s +ℕ 3 ≤ℕ t → s ≤ℕ (observations t).τ i j
+    after zero h = absurd omega
+    after (suc zero) h = absurd omega
+    after (suc (suc zero)) h = absurd omega
+    after (suc (suc (suc t))) h = omega
+
+after_rejection : (terminates example diagonal example_ready example_fresh).time ≡ 3
+after_rejection =
+    check_time example (terminates example diagonal example_ready example_fresh) 3 early λ i. refl
+  where
+    early : (k : ℕ) → k <ℕ 3 → Incomplete (states k)
+    early zero h = (Y, λ j. none-ne-some Y)
+    early (suc zero) h = (Y, free Y refl)
+    early (suc (suc zero)) h = (Y, free Y refl)
+    early (suc (suc (suc t))) h = absurd omega
+
+-- After the scaled round either bidder can point to the object won.
+-- Apply the synchronous result, then compare in the original units.
+scaled_result : Termination scaled_run
+scaled_result = synchronous scaled_run diagonal (λ t i j. refl) all
+  where
+    all : (t : ℕ) (i : Fin 2) → Unassigned (fresh_states t) i → Ready (fresh_actions t) i
+    all zero i _ = tt
+    all (suc t) i unassigned = unassigned (swap i) (ap some (cross.left i))
+
+scaled_result_optimal : (C : Complete boundary)
+    → total_benefit boundary C ≤ total_benefit boundary scaled_result.assignment
+scaled_result_optimal = scaled_at_termination boundary scaled_run scaled_result integral
+
+-- At an initially complete state the empty prefix is the right answer.
+abbrev already_done : AuctionRun ties
+already_done = record {
+  state = λ t. done;
+  reads = fresh;
+  act = λ t. none;
+  initial = safe_at example 3;
+  next = λ t. refl;
+}
+
+start_result : Termination already_done
+start_result = synchronous already_done diagonal (λ t i j. refl) λ t i u. u i refl
+
+at_start : start_result.time ≡ 0
+at_start = check_time already_done start_result 0 (λ k h. absurd omega) λ i. refl
+
+-- A sparse synchronous run. Everyone chooses the diagonal from a tie.
+-- All three are ready in the first round but only the last submits.
+-- The first two cannot use the third object, so they still see a tie.
+abbrev a : Fin 3
+a = mk 0 omega
+
+abbrev b : Fin 3
+b = mk 1 omega
+
+abbrev other : Fin 3 → Fin 3
+other i = ite (Fin-discrete 3 i a) b a
+
+other_ok : (i : Fin 3) → (other i ≢ last) × (other i ≢ i)
+other_ok i = elim (Fin-discrete 3 i a) [
+  | yes e ↦
+      rw (if_pos (Fin-discrete 3 i a) e b a, e)
+        (λ h. omega (ap (λ j. j.val) h), λ h. omega (ap (λ j. j.val) h))
+  | no ne ↦
+      rw (if_neg (Fin-discrete 3 i a) ne b a) (λ h. omega (ap (λ j. j.val) h), λ h. ne (sym h))
+]
+
+abbrev single : Batch 3
+single = record {
+  ready = λ i. Unit;
+  submit = λ i. i ≡ last;
+  selected = λ i h. tt;
+  nonempty = (last, refl);
+  choice = λ i. i;
+  other = other;
+}
+
+only_last :
+    single.ready a
+    × single.ready b
+    × single.ready last
+    × (¬ (single.submit a))
+    × (¬ (single.submit b))
+    × single.submit last
+only_last = (tt, tt, tt, λ h. omega (ap (λ j. j.val) h), λ h. omega (ap (λ j. j.val) h), refl)
+
+abbrev remaining : Batch 3
+remaining = record single {
+  ready = λ i. i ≢ last;
+  submit = λ i. i ≢ last;
+  selected = λ i h. h;
+  nonempty = (a, only_last.3);
+}
+
+abbrev partial : State 3
+partial = record {
+  price = λ j. ite (Fin-discrete 3 j last) 𝟙 𝟘;
+  owner = λ j. ite (Fin-discrete 3 j last) (some last) none;
+}
+
+abbrev sparse_states : ℕ → State 3
+sparse_states zero = record { price = λ j. 𝟘; owner = λ j. none }
+sparse_states (suc zero) = partial
+sparse_states (suc (suc t)) = record { price = λ j. 𝟙; owner = λ j. some j }
+
+-- Every admissible object still costs zero for the bidders in either round.
+mod _ (t : ℕ) (batch : Batch 3) (diagonal_choice : (i : Fin 3) → batch.choice i ≡ i)
+    (alternative : (i : Fin 3) → batch.other i ≡ other i) where
+  zero_prices : (i : Fin 3)
+      → Unassigned (sparse_states t) i
+      → ((j : Fin 3) → sparse.allowed i j → (sparse_states t).price j ≡ 𝟘)
+      → ReadyBid sparse sparse_states t (fresh t) batch i
+        × (bid sparse sparse_states t (fresh t) batch i ≡ 𝟙)
+  zero_prices i u prices =
+      (record {
+        free = u;
+        allowed = inr (diagonal_choice i);
+        best = λ k h. rw (prices k h, prices _ (inr (diagonal_choice i))) (≤_refl _);
+        alternative = alt;
+        distinct = rw (alternative i, diagonal_choice i) (other_ok i).1;
+        second_best = λ k h ne. rw (prices k h, prices _ alt) (≤_refl _);
+      },
+        rw (prices _ alt, add-neg, add-neg, zero-add))
+    where
+      alt : sparse.allowed i (batch.other i)
+      alt = rw (alternative i) (inl (other_ok i).0)
+
+last_price : partial.price last ≡ 𝟙
+last_price = if_pos (Fin-discrete 3 last last) refl 𝟙 𝟘
+
+last_owner : partial.owner last ≡ some last
+last_owner = if_pos (Fin-discrete 3 last last) refl (some last) none
+
+free_price : (j : Fin 3) → j ≢ last → partial.price j ≡ 𝟘
+free_price j h = if_neg (Fin-discrete 3 j last) h 𝟙 𝟘
+
+vacant : (j : Fin 3) → j ≢ last → partial.owner j ≡ none
+vacant j h = if_neg (Fin-discrete 3 j last) h (some last) none
+
+one_bid : Round sparse sparse_states 0 (fresh 0) single partial
+one_bid = record {
+  bids = λ i _. (offers i).0;
+  update = λ j. elim (Fin-discrete 3 j last) [
+    | yes e ↦ rw e (
+        accepted last (refl, refl, λ i h eq. ≤_refl _) (rw ((offers last).1, zero-add) (≤_refl _))
+          (last_price ∙ sym (offers last).1) last_owner)
+    | no ne ↦ no_bid (λ i h eq. ne (sym eq ∙ h)) (free_price j ne) (vacant j ne)
+  ];
+}
+  where
+    offers : (i : Fin 3)
+        → ReadyBid sparse sparse_states 0 (fresh 0) single i
+          × (bid sparse sparse_states 0 (fresh 0) single i ≡ 𝟙)
+    offers i = zero_prices 0 single (λ j. refl) (λ j. refl) i (λ j. none-ne-some i) λ j h. refl
+
+still_free : (i : Fin 3) → i ≢ last → Unassigned partial i
+still_free i ne j h = elim (Fin-discrete 3 j last) [
+  | yes e ↦ ne (some-injective i last (sym h ∙ ap partial.owner e ∙ last_owner))
+  | no free ↦ none-ne-some i (sym (vacant j free) ∙ h)
+]
+
+two_bids : Round sparse sparse_states 1 (fresh 1) remaining (sparse_states 2)
+two_bids = record {
+  bids = λ i h. (offers i h).0;
+  update = λ j. elim (Fin-discrete 3 j last) [
+    | yes e ↦ rw e (no_bid (λ i h eq. h eq) (sym last_price) (sym last_owner))
+    | no ne ↦
+        accepted j (ne, refl, λ i h eq. rw eq (≤_refl _))
+          (rw ((offers j ne).1, free_price j ne, zero-add) (≤_refl _)) (sym (offers j ne).1) refl
+  ];
+}
+  where
+    offers : (i : Fin 3)
+        → i ≢ last
+        → ReadyBid sparse sparse_states 1 (fresh 1) remaining i
+          × (bid sparse sparse_states 1 (fresh 1) remaining i ≡ 𝟙)
+    offers i ne =
+        zero_prices 1 remaining (λ j. refl) (λ j. refl) i (still_free i ne)
+          λ j h. free_price j (elim h [ inl k ↦ k | inr e ↦ λ eq. ne (sym e ∙ eq) ])
+
+abbrev sparse_actions : ℕ → Option (Batch 3)
+sparse_actions zero = some single
+sparse_actions (suc zero) = some remaining
+sparse_actions (suc (suc t)) = none
+
+sparse_steps : (t : ℕ) → StepAt sparse sparse_states fresh t (sparse_actions t)
+sparse_steps zero = (refl, one_bid)
+sparse_steps (suc zero) = (refl, two_bids)
+sparse_steps (suc (suc t)) = refl
+
+abbrev sparse_run : AuctionRun sparse
+sparse_run = record {
+  state = sparse_states;
+  reads = fresh;
+  act = sparse_actions;
+  initial = record {
+    admissible = λ i j h. absurd (none-ne-some i h);
+    unique = λ i j k h g. absurd (none-ne-some i h);
+    slack = λ i j h. absurd (none-ne-some i h);
+  };
+  next = sparse_steps;
+}
+
+sparse_result : Termination sparse_run
+sparse_result = synchronous sparse_run feasible (λ t i j. refl) all
+  where
+    all : (t : ℕ) (i : Fin 3) → Unassigned (sparse_states t) i → Ready (sparse_actions t) i
+    all zero i _ = tt
+    all (suc zero) i u = λ e. u last (last_owner ∙ ap some (sym e))
+    all (suc (suc t)) i u = u i refl
+
+sparse_time : sparse_result.time ≡ 2
+sparse_time = check_time sparse_run sparse_result 2 early λ i. refl
+  where
+    early : (t : ℕ) → t <ℕ 2 → Incomplete (sparse_states t)
+    early zero h = (a, λ j. none-ne-some a)
+    early (suc zero) h = (a, still_free a only_last.3)
+    early (suc (suc t)) h = absurd omega
