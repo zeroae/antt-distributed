@@ -3,12 +3,15 @@
 -- Richard J. Lipton, "Reduction: A Method of Proving Properties of Parallel Programs"
 -- (CACM 1975), §§2–3.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌ as ◌+ℕ◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
-from distributed.Transition.LTS use LTS, Reachable, exec_preserves, reachable_init, reachable_step
+from distributed.Transition.LTS use
+    Exec, LTS, Reachable, exec_preserves, nil, reachable_init, reachable_step, step
 from distributed.Transition.Temporal use Enabled
 from native.Decide use dec_lt
 from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from std.HLevel use Discrete
+from std.List use List, [], ◌∷◌
 from std.Logic use if_neg, if_pos, inl, inr, ite, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A statement is a position in one process. Its effect relates the old valuation to
@@ -634,3 +637,82 @@ mod _ (M : Program) (B : Block M) where
 
         reverse : Final (reduce M B) v → Final M v
         reverse f = (f.0, (expansion f.0 f.1).0, restore f.0 f.1 f.2, f.3)
+
+  -- Lipton's two control lemmas, on the input trace itself. Scan for
+  -- the last owner label of a prefix or the first one of a suffix.
+  abbrev pub last_owner : Option P.Action → List P.Action → Option P.Action
+  last_owner prev [] = prev
+  last_owner prev (h ∷ xs) = last_owner (ite (M.same h.0 B.owner) (some h) prev) xs
+
+  abbrev pub first_owner : List P.Action → Option P.Action
+  first_owner [] = none
+  first_owner (h ∷ xs) = ite (M.same h.0 B.owner) (some h) (first_owner xs)
+
+  abbrev Previous : P.State → Option P.Action → Type 0
+  Previous s prev = (j : ℕ) → suc j <ℕ B.count → At s (suc j) → prev ≡ some (action j)
+
+  free_previous : (s : P.State) (prev : Option P.Action) → Free s → Previous s prev
+  free_previous s prev free j lt pc =
+      let n = ap B.index pc ∙ B.numbered (suc j) lt in
+      elim free [ inl z ↦ absurd omega | inr out ↦ absurd omega ]
+
+  -- Only component j can leave the owner ready for component j+1.
+  previous_step :
+      (s t : P.State) (p : M.Position) → P.Step s (B.owner, p) t → Previous t (some (B.owner, p))
+  previous_step s t p h j lt pc = elim (dec_lt (B.index p) B.count) [
+    | no out ↦ free_previous t _ (B.outside p omega s.1 (t.0 B.owner) t.1 h.1) j lt pc
+    | yes inside ↦
+        let src = B.locate p inside in
+        let dest = next (B.index p) inside s t (subst (λ x. P.Step s (B.owner, x) t) (sym src) h) in
+        elim (dec_lt (suc (B.index p)) B.count) [
+          | no last ↦
+              let end : suc (B.index p) ≡ B.count = omega in
+              free_previous t _ (rw (dest, end) B.exit) j lt pc
+          | yes more ↦
+              let target = ap B.index (sym dest ∙ pc) in
+              let same : B.index p ≡ j =
+                omega (B.numbered (suc (B.index p)) more, B.numbered (suc j) lt) in
+              ap (λ x. some (B.owner, x)) (sym src ∙ ap B.pc same)
+        ]
+  ]
+
+  scan : {s t : P.State} {xs : List P.Action}
+      → Exec P s xs t
+      → (prev : Option P.Action) → Previous s prev
+      → Previous t (last_owner prev xs)
+  scan nil prev seen = seen
+  scan (step {s = s} {t = t} {a = h} edge rest) prev seen =
+      scan rest (ite (M.same h.0 B.owner) (some h) prev) (elim (M.same h.0 B.owner) [
+        | no ne ↦
+            rw (if_neg (M.same h.0 B.owner) ne _ _)
+              λ j lt pc. seen j lt (sym (keep s t h ne edge) ∙ pc)
+        | yes eq ↦ rw (if_pos (M.same h.0 B.owner) eq _ _) (
+            subst (λ q. Previous t (some (q, h.1))) (sym eq)
+              (previous_step s t h.1 (subst (λ q. P.Step s (q, h.1) t) eq edge)))
+      ])
+
+  pub lipton_lemma_1 : (j : ℕ)
+      → suc j <ℕ B.count
+      → (s : P.State) (r : Reachable P s) → At s (suc j)
+      → last_owner none r.1 ≡ some (action j)
+  lipton_lemma_1 j lt s r pc = scan r.3 none (free_previous r.0 none (initial_free r.0 r.2)) j lt pc
+
+  -- If the owner never acted again, it would still be ready at the same
+  -- interior position at the purported halt.
+  pub lipton_lemma_2 : (D : DReduction M B) (j : ℕ)
+      → suc j <ℕ B.count
+      → (s t : P.State) (xs : List P.Action) → Reachable P s
+      → At s (suc j)
+      → Exec P s xs t
+      → Stopped M t
+      → first_owner xs ≡ some (action (suc j))
+  lipton_lemma_2 D j lt s t [] reach pc nil stop =
+      absurd (stop (interior_enabled D s reach (suc j) omega lt pc))
+  lipton_lemma_2 D j lt s t (h ∷ xs) reach pc (step {t = u} edge rest) stop =
+      elim (M.same h.0 B.owner) [
+        | yes e ↦ if_pos (M.same h.0 B.owner) e _ _ ∙ ap some (identify D s u h (suc j) pc e edge)
+        | no ne ↦
+            if_neg (M.same h.0 B.owner) ne _ _
+            ∙ lipton_lemma_2 D j lt u t xs (reachable_step {M = P} {t = u} {a = h} reach edge)
+                (keep s u h ne edge ∙ pc) rest stop
+      ]

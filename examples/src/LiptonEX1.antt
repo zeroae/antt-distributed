@@ -3,16 +3,17 @@
 -- Lipton (1975), EX1, p. 719. Process false takes a then b and
 -- releases a then b. Process true exchanges the roles of a and b.
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
-from distributed.Transition.LTS use LTS, Reachable, invariant_sound, nil, step
+from distributed.Transition.LTS use Exec, LTS, Reachable, invariant_sound, nil, step
 from distributed.Transition.Reduction use
     Block, Boundary, DReduction, Final, Halts, LeftMover, PVProgram, Stopped, component,
-    lipton_final_values, lipton_theorem_1, program_lts, pv_program, reduce, signal, step_of_effect,
-    unit_at, wait_on
+    first_owner, last_owner, lipton_final_values, lipton_lemma_1, lipton_lemma_2, lipton_theorem_1,
+    program_lts, pv_program, reduce, signal, step_of_effect, unit_at, wait_on
 from distributed.Transition.Temporal use Enabled
 from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌
 from std.Bool use Bool, Bool-discrete, false, not, true
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
+from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub data PC : Type 0 where
@@ -119,7 +120,7 @@ taken = (elim [ false ↦ second | true ↦ first ], (elim [ false ↦ 𝟘 | tr
 abbrev pub stuck : P.State
 stuck = (λ _. second, (λ _. 𝟘, tt))
 
-both_take : Reachable P stuck
+pub both_take : Reachable P stuck
 both_take = (start, [ (false, first), (true, first) ], (refl, λ _. refl), step a (step b nil))
   where
     a : P.Step start (false, first) taken
@@ -311,3 +312,19 @@ pub same_halt :
 same_halt =
     let eq = lipton_final_values (pv_program ex1) suffix valid (λ _. 𝟘, tt) in
     let reduced_halt = eq.0 zero_halt in (reduced_halt, eq.1 reduced_halt)
+
+-- The other process intervened between P(a) and the blocked P(b).
+-- Lemma 1 still identifies the last instruction of process false.
+pub before_block : last_owner (pv_program ex1) whole none both_take.1 ≡ some (false, first)
+before_block = lipton_lemma_1 (pv_program ex1) whole 0 omega stuck both_take refl
+
+-- In a halting continuation after P(b) in the valid suffix, the
+-- next action of this process must be V(a), through any interleaving.
+pub release_follows_wait : (s t : P.State)
+    → Reachable P s
+    → s.0 false ≡ release
+    → (xs : List P.Action) → Exec P s xs t
+    → Stopped (pv_program ex1) t
+    → first_owner (pv_program ex1) suffix xs ≡ some (false, release)
+release_follows_wait s t reach ready xs path stop =
+    lipton_lemma_2 (pv_program ex1) suffix valid 0 omega s t xs reach ready path stop
