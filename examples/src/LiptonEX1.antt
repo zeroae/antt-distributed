@@ -109,7 +109,10 @@ atomic = program_lts (reduce (pv_program ex1) whole)
 pub no_partial_step : (s t : atomic.State) → s.1.0 true ≡ 𝟘 → atomic.Step s (false, first) t → ⊥
 no_partial_step s t blocked h = elim h.1 [
   | inl old ↦ omega old.0
-  | inr run ↦ omega (linear, ap (λ v. v.0 true) run.2.1.1.1.1, run.2.1.1.2.1, run.2.1.1.1.2.3 true)
+  | inr run ↦
+      let waits = run.2.1.1 in
+      let take_a = waits.1.2 in
+      let take_b = waits.2 in omega (linear, ap (λ v. v.0 true) waits.1.1, take_a.3 true, take_b.1)
 ]
 
 abbrev start : P.State
@@ -165,9 +168,12 @@ preserve : (s t : atomic.State) (f : atomic.Action) → Own s → atomic.Step s 
 preserve s t (false, p) own h i = elim h.1 [
   | inl old ↦ absurd (beyond p old.0)
   | inr run ↦
-      let r = run.2 in
+      let waits = run.2.1.1 in
+      let give_a = run.2.1.2 in
+      let give_b = run.2.2 in
       let unchanged : t.1.0 i ≡ s.1.0 i =
-        omega (linear, ap (λ v. v.0 i) r.1.1.1.1, r.1.1.1.2.3 i, r.1.1.2.3 i, r.1.2.2 i, r.2.2 i) in
+        omega
+          (linear, ap (λ v. v.0 i) waits.1.1, waits.1.2.3 i, waits.2.3 i, give_a.2 i, give_b.2 i) in
       unchanged ∙ own i ∙ ap (λ x. balances x i) (sym (h.2 true λ e. cc))
 ]
 preserve s t (true, first) own h i = rw h.1.0 (go i)

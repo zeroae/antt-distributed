@@ -278,6 +278,9 @@ mod _ (M : Program) (B : Block M) where
   Effects zero v w = v ≡ w
   Effects (suc j) v w = (u : M.Value) × Effects j v u × M.effect (component j) u (B.pc (suc j)) w
 
+  -- Keep the original label at the entry. The owner has no transition
+  -- at an interior label in the reduced program. All other labels keep
+  -- their original effects.
   abbrev pub reduce : Program
   reduce = record M {
     effect = λ f v p w.
@@ -394,6 +397,8 @@ mod _ (M : Program) (B : Block M) where
       → R.Step s (B.owner, p) t
   outside s t p out h = (h.0, rw (if_pos (M.same B.owner B.owner) refl _ _) (inl (out, h.1)), h.2)
 
+  -- An unchanged label can be replayed even after exchanging it with
+  -- another step. An entry label instead expands to one complete visit.
   abbrev View : P.State → P.State → P.Action → Type 0
   View s t h =
       (P.Step s h t × (Free s → Free t) × ((x y : P.State) → P.Step x h y → R.Step x h y))
@@ -564,8 +569,10 @@ mod _ (M : Program) (B : Block M) where
         let moved = bring_forward gap reach j after lt swap.0 swap.1 in
         (moved.0, moved.1, append moved.2 h ne swap.2)
 
-    -- An invariant of *every* executable prefix, even one interrupted
-    -- inside a visit. Ending a visit resets the invariant for the next.
+    -- Invariant of each executable prefix. Before the pivot, only
+    -- right movers remain after the reduced execution. After the pivot,
+    -- a gap can follow the pending visit. On exit, contract the visit
+    -- and replay that gap, restoring the boundary for the next visit.
     data Grouped : P.State → Type 0 where
       boundary : {t : P.State} → Reachable R t → Grouped t
       before :
