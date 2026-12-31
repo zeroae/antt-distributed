@@ -150,7 +150,7 @@ token_bucket_rate_latency_deviation r b R T le d = grind (le, mul_mono (d - T) r
     mul_mono : (k x y : ℕ) → x ≤ y → x * k ≤ y * k
     mul_mono k x y xy = grind xy
 
--- Theorem 2 — Rate-Latency Backlog Formula (Le Boudec & Thiran, Corollary 1.4.1):
+-- Theorem 2 — Rate-Latency Backlog Formula (Le Boudec & Thiran, §1.4.1, Figure 1.10):
 -- Under token-bucket arrivals `(r, b)` and rate-latency service `(R, T)` with `r ≤ R`,
 -- the worst-case backlog is bounded by `b + r * T` for all time `t`.
 pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)

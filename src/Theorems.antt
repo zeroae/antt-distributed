@@ -1439,7 +1439,7 @@ pub delay_bound_at_output : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
     → A.cum (u - d) ≤ D.cum u
 delay_bound_at_output = NetworkCalculus.delay_bound_at_output
 
--- Rate-latency token-bucket backlog formula: `A(t) - D(t) ≤ b + r * T` (Corollary 1.4.1).
+-- Rate-latency token-bucket backlog formula: `A(t) - D(t) ≤ b + r * T` (Le Boudec & Thiran, §1.4.1, Figure 1.10).
 pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
     → r ≤ R
     → HasArrivalCurve A (token_bucket_curve r b)
