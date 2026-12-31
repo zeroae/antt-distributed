@@ -3,13 +3,16 @@
 -- Lipton (1975), EX1, p. 719. Process false takes a then b and
 -- releases a then b. Process true exchanges the roles of a and b.
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
-from distributed.Transition.LTS use LTS
+from distributed.Transition.LTS use LTS, Reachable, invariant_sound, nil, step
 from distributed.Transition.Reduction use
-    Block, PVProgram, program_lts, pv_program, reduce, signal, wait_on
-from native.Int use linear, 𝟘, 𝟙
+    Block, DReduction, Final, Halts, PVProgram, Stopped, program_lts, pv_program, reduce, signal,
+    step_of_effect, unit_at, wait_on
+from distributed.Transition.Temporal use Enabled
+from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌
 from std.Bool use Bool, Bool-discrete, false, not, true
+from std.List use [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub data PC : Type 0 where
   first : PC
@@ -51,6 +54,12 @@ number second = 1
 number release = 2
 number finish = 3
 
+abbrev beyond : (p : PC) → 4 ≤ number p → ⊥
+beyond first h = omega
+beyond second h = omega
+beyond release h = omega
+beyond finish h = omega
+
 abbrev pub whole : Block (pv_program ex1)
 whole = record {
   owner = false;
@@ -89,12 +98,6 @@ whole = record {
     advance (suc (suc (suc zero))) _ _ _ _ h = h.0
     advance (suc (suc (suc (suc _)))) h _ _ _ _ = absurd omega
 
-    beyond : (p : PC) → 4 ≤ number p → ⊥
-    beyond first h = omega
-    beyond second h = omega
-    beyond release h = omega
-    beyond finish h = omega
-
 abbrev pub atomic : LTS {0, 0}
 atomic = program_lts (reduce (pv_program ex1) whole)
 
@@ -105,3 +108,118 @@ no_partial_step s t blocked h = elim h.1 [
   | inl old ↦ omega old.0
   | inr run ↦ omega (linear, ap (λ v. v.0 true) run.2.1.1.1.1, run.2.1.1.2.1, run.2.1.1.1.2.3 true)
 ]
+
+abbrev start : P.State
+start = (λ _. first, (λ _. 𝟙, tt))
+
+abbrev taken : P.State
+taken = (elim [ false ↦ second | true ↦ first ], (elim [ false ↦ 𝟘 | true ↦ 𝟙 ], tt))
+
+abbrev pub stuck : P.State
+stuck = (λ _. second, (λ _. 𝟘, tt))
+
+both_take : Reachable P stuck
+both_take = (start, [ (false, first), (true, first) ], (refl, λ _. refl), step a (step b nil))
+  where
+    a : P.Step start (false, first) taken
+    a = (refl, (refl, omega linear, refl, elim [ false ↦ omega linear | true ↦ omega linear ]),
+        elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
+
+    b : P.Step taken (true, first) stuck
+    b = (refl, (refl, omega linear, refl, elim [ false ↦ omega linear | true ↦ omega linear ]),
+        elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
+
+blocked : Stopped (pv_program ex1) stuck
+blocked h = impossible h.0.0 h.0.1 h.1 h.2
+  where
+    impossible : (i : Bool) (p : PC) (t : P.State) → P.Step stuck (i, p) t → ⊥
+    impossible i p t step_here =
+        let waiting : P.Step stuck (i, second) t = rw (← step_here.0) at step_here in
+        omega (linear, waiting.1.1)
+
+pub zero_halt : Final (pv_program ex1) (λ _. 𝟘, tt)
+zero_halt = (stuck, both_take, blocked, refl)
+
+-- This visit started but can never finish. The choice of pivot cannot
+-- excuse the second acquisition from the executability condition.
+pub whole_fails : DReduction (pv_program ex1) whole → ⊥
+whole_fails d =
+    let enabled = d.executable 1 omega omega stuck both_take refl in
+    blocked ((false, second), enabled.0, enabled.1)
+
+-- With the first body indivisible its two waits and two signals cancel.
+-- The second process therefore sees exactly its own changes.
+abbrev balances : PC → Bool → ℤ
+balances first _ = 𝟙
+balances second i = elim i [ false ↦ 𝟙 | true ↦ 𝟘 ]
+balances release _ = 𝟘
+balances finish i = elim i [ false ↦ 𝟘 | true ↦ 𝟙 ]
+
+abbrev Own : atomic.State → Type 0
+Own s = (i : Bool) → s.1.0 i ≡ balances (s.0 true) i
+
+preserve : (s t : atomic.State) (f : atomic.Action) → Own s → atomic.Step s f t → Own t
+preserve s t (false, p) own h i = elim h.1 [
+  | inl old ↦ absurd (beyond p old.0)
+  | inr run ↦
+      let r = run.2 in
+      let unchanged : t.1.0 i ≡ s.1.0 i =
+        omega (linear, ap (λ v. v.0 i) r.1.1.1.1, r.1.1.1.2.3 i, r.1.1.2.3 i, r.1.2.2 i, r.2.2 i) in
+      unchanged ∙ own i ∙ ap (λ x. balances x i) (sym (h.2 true λ e. cc))
+]
+preserve s t (true, first) own h i = rw h.1.0 (go i)
+  where
+    go : (b : Bool) → t.1.0 b ≡ balances second b
+    go false = omega (linear, rw h.0 at (own false), h.1.3 false)
+    go true = omega (linear, rw h.0 at (own true), h.1.3 true)
+preserve s t (true, second) own h i = rw h.1.0 (go i)
+  where
+    go : (b : Bool) → t.1.0 b ≡ balances release b
+    go false = omega (linear, rw h.0 at (own false), h.1.3 false)
+    go true = omega (linear, rw h.0 at (own true), h.1.3 true)
+preserve s t (true, release) own h i = rw h.1.0 (go i)
+  where
+    go : (b : Bool) → t.1.0 b ≡ balances finish b
+    go false = omega (linear, rw h.0 at (own false), h.1.2 false)
+    go true = omega (linear, rw h.0 at (own true), h.1.2 true)
+preserve s t (true, finish) own h i = rw h.1.0 (go i)
+  where
+    go : (b : Bool) → t.1.0 b ≡ balances first b
+    go false = omega (linear, rw h.0 at (own false), h.1.2 false)
+    go true = omega (linear, rw h.0 at (own true), h.1.2 true)
+
+-- At each position of process true, its next instruction is enabled.
+progress : (s : atomic.State) → Own s → Enabled atomic.Step s
+progress s own = go (s.0 true) refl
+  where
+    go : (p : PC) → s.0 true ≡ p → Enabled atomic.Step s
+    go first e =
+        let h =
+          step_of_effect (reduce (pv_program ex1) whole) s (true, first) second
+            (λ b. s.1.0 b - unit_at ex1 true b, tt) e
+            (refl, omega (linear, rw e at (own true)), refl, λ _. refl) in
+        ((true, first), h.0, h.1)
+    go second e =
+        let h =
+          step_of_effect (reduce (pv_program ex1) whole) s (true, second) release
+            (λ b. s.1.0 b - unit_at ex1 false b, tt) e
+            (refl, omega (linear, rw e at (own false)), refl, λ _. refl) in
+        ((true, second), h.0, h.1)
+    go release e =
+        let h =
+          step_of_effect (reduce (pv_program ex1) whole) s (true, release) finish
+            (λ b. s.1.0 b + unit_at ex1 true b, tt) e (refl, refl, λ _. refl) in
+        ((true, release), h.0, h.1)
+    go finish e =
+        let h =
+          step_of_effect (reduce (pv_program ex1) whole) s (true, finish) first
+            (λ b. s.1.0 b + unit_at ex1 false b, tt) e (refl, refl, λ _. refl) in
+        ((true, finish), h.0, h.1)
+
+pub whole_removes_halt : Halts (reduce (pv_program ex1) whole) → ⊥
+whole_removes_halt halt =
+    let f = halt.1 in
+    f.2 (
+      progress f.0 (
+        invariant_sound {M = atomic} {P = Own}
+          record { init_holds = λ s h i. rw h.0 (h.1 i); step_preserves = preserve } f.0 f.1))

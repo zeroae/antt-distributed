@@ -282,3 +282,24 @@ mod _ (M : Program) (B : Block M) where
             ⊎ ((f.1 ≡ B.pc 0) × (p ≡ B.pc B.count) × Effects B.count v w))
           (M.effect f v p w);
   }
+
+-- D-reduction (§3, p. 720). The pivot, like the positions, is zero-based.
+-- Even when it is the pivot, an interior statement must be enabled.
+pub record DReduction (M : Program) (B : Block M) : Type 0 where
+  pub pivot : ℕ
+  pub within : pivot <ℕ B.count
+  pub right : (j : ℕ) → j <ℕ pivot → RightMover M (component M B j)
+  pub left : (j : ℕ) → pivot <ℕ j → j <ℕ B.count → LeftMover M (component M B j)
+  pub executable : (j : ℕ)
+      → 0 <ℕ j
+      → j <ℕ B.count
+      → (s : (program_lts M).State) → Reachable (program_lts M) s
+      → s.0 B.owner ≡ B.pc j
+      → (t : (program_lts M).State) × (program_lts M).Step s (component M B j) t
+
+-- A final valuation retains every variable, forgetting only the control.
+abbrev pub Final : (M : Program) → M.Value → Type 0
+Final M v = (s : (program_lts M).State) × Reachable (program_lts M) s × Stopped M s × (s.1 ≡ v)
+
+abbrev pub Halts : Program → Type 0
+Halts M = (v : M.Value) × Final M v
