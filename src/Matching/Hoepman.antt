@@ -13,8 +13,8 @@ pub mod Delivery
 pub mod Events
 pub mod Refinement
 pub from distributed.Matching.Hoepman.Choice use
-    Below, Chosen, Committed, Heard, Inbox, Lex, Live, Message, Order, Started, awake, candidate,
-    commit, drop, lex_order, request, tied_order
+    Below, Chosen, Committed, Heard, Inbox, Lex, Live, Message, Order, Started, candidate, commit,
+    drop, lex_order, request, tied_order
 pub from distributed.Matching.Hoepman.Delivery use delivery, sent_forever, task_once
 pub from distributed.Matching.Hoepman.Events use Joined, agrees, events
 pub from distributed.Matching.Hoepman.Progress use

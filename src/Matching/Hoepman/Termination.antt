@@ -8,10 +8,10 @@ from distributed.Matching.Hoepman.Choice use
     cell_eq, choose, chosen_dec, drop, edge_eq, highest, request
 from distributed.Matching.Hoepman.Progress use Quiet, Reliable, quiescent
 from distributed.Matching.Hoepman.Protocol use
-    Safe, Sent, State, opposite, peer, protocol, receive, safety, start
+    Safe, Sent, State, incoming_started, opposite, peer, protocol, receive, safety, start
 from distributed.Matching.Sequential use Edge, Graph, Incident, Original
 from distributed.Transition.Temporal use Run, run_invariant
-from std.Logic use if_pos, inl, inr, ⊎_elim, ◌⊎◌
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
 use std.Logic.Dec
 from std.Option use Option, none, none-ne-some, some, some-ne-none
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
@@ -52,10 +52,7 @@ mod _ (G : Graph) (s : State) (h : Safe G s) (q : Quiet G s) where
       go : (o : Option Message) → s.mail x (some e) ≡ o → Heard s.mail x e m
       go none free = absurd (
           q (receive x e) ((i, j), free,
-            λ empty. none-ne-some m (
-              sym empty
-              ∙ if_pos (cell_eq (s.mail x none) (some request)) (started x bounded) _ _
-              ∙ p)))
+            λ empty. none-ne-some m (sym empty ∙ incoming_started s x e j (started x bounded) ∙ p)))
       go (some k) got = got ∙ sym (h.1 x e i j k got) ∙ p
 
   pub arrived : (x : ℕ) (e : Edge)

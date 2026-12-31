@@ -105,10 +105,6 @@ pub data Message : Type 0 where
 abbrev pub Inbox : Type 0
 Inbox = ℕ → Option Edge → Option Message
 
-abbrev pub awake : Inbox
-awake x none = some request
-awake x (some e) = none
-
 abbrev pub Started : Inbox → ℕ → Type 0
 Started s x = s x none ≡ some request
 

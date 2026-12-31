@@ -5,8 +5,8 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from distributed.Impossibility.FiniteSet use dec_in_list
 from distributed.Matching.Hoepman.Choice use
-    Chosen, Committed, Extends, Heard, Inbox, Message, Order, Other, cell_eq, chosen_dec, drop,
-    edge_eq, keeps_other, other_dec, request, retains, unique
+    Chosen, Committed, Extends, Heard, Inbox, Message, Order, Other, Started, cell_eq, chosen_dec,
+    drop, edge_eq, keeps_other, other_dec, request, retains, unique
 from distributed.Matching.Sequential use Edge, Graph, Incident, Original, incident_dec
 from distributed.Network.Channel use
     Remove, ReorderStep, deliver, re_deliver, re_send, rm_here, send
@@ -67,16 +67,30 @@ initial = record { mail = λ x k. none; sent = λ x e. none }
 abbrev pub Sent : State → ℕ → Edge → Message → Type 0
 Sent s x e m = s.sent x e ≡ some m
 
--- The queue from peer x e to x. No single global delivery order.
+-- Only endpoints have a peer on this edge.
+abbrev from_peer : State → ℕ → Edge → Option Message
+from_peer s x e = ite (incident_dec x e) (s.sent (peer x e) e) none
+
+peer_log : (s : State) (x : ℕ) (e : Edge) → Incident x e → from_peer s x e ≡ s.sent (peer x e) e
+peer_log s x e j = if_pos (incident_dec x e) j _ _
+
+-- Mail waits in the queue until x starts. Delivery includes processing.
 abbrev pub queue : State → ℕ → Edge → List Message
 queue s x e = elim (s.mail x (some e)) [
   | some _ ↦ []
-  | none ↦ elim (s.sent (peer x e) e) [ none ↦ [] | some m ↦ [ m ] ]
+  | none ↦ elim (from_peer s x e) [ none ↦ [] | some m ↦ [ m ] ]
 ]
 
 abbrev pub incoming : State → Task → Option Message
 incoming s (x, none) = some request
-incoming s (x, some e) = ite (cell_eq (s.mail x none) (some request)) (s.sent (peer x e) e) none
+incoming s (x, some e) = ite (cell_eq (s.mail x none) (some request)) (from_peer s x e) none
+
+pub incoming_started : (s : State) (x : ℕ) (e : Edge)
+    → Incident x e
+    → Started s.mail x
+    → incoming s (receive x e) ≡ s.sent (peer x e) e
+incoming_started s x e j h =
+    if_pos (cell_eq (s.mail x none) (some request)) h _ _ ∙ peer_log s x e j
 
 abbrev pub vacant : State → Task → Type 0
 vacant s a = s.mail a.0 a.1 ≡ none
@@ -97,10 +111,11 @@ ready_dec G s a = elim (valid_dec G a) [
 ]
 
 pub pending : (s : State) (x : ℕ) (e : Edge) (m : Message)
+    → Incident x e
     → vacant s (receive x e)
     → Sent s (peer x e) e m
     → Remove m (queue s x e) []
-pending s x e m free sent = rw (free, sent) rm_here
+pending s x e m j free sent = rw (free, peer_log s x e j, sent) rm_here
 
 abbrev pub write : State → Task → Inbox
 write s a x k = ite (task_eq (x, k) a) (incoming s a) (s.mail x k)
@@ -285,17 +300,18 @@ mod _ (G : Graph) (cmp : Order G) (s : State) (a : Task) (r : Ready G s a) where
         × (s.mail x (some e) ≡ none)
         × ReorderStep (queue s x e) (deliver m) []
   receipt x e m eq h =
+      let j = (subst (Valid G) (sym eq) r.0).1 in
       let free = subst (vacant s) (sym eq) r.1 in
       let got : incoming s (receive x e) ≡ some m =
         subst (λ b. incoming s b ≡ some m) (sym eq)
           (sym (written s a) ∙ subst (λ b. t.mail b.0 b.1 ≡ some m) eq h) in
       let sent : Sent s (peer x e) e m = elim (cell_eq (s.mail x none) (some request)) [
-        | yes y ↦ sym (if_pos (cell_eq (s.mail x none) (some request)) y _ _) ∙ got
+        | yes y ↦ sym (incoming_started s x e j y) ∙ got
         | no n ↦ absurd (
             Option.none-ne-some m
               (sym (if_neg (cell_eq (s.mail x none) (some request)) n _ _) ∙ got))
       ] in
-      (sent, free, re_deliver (pending s x e m free sent))
+      (sent, free, re_deliver (pending s x e m j free sent))
 
   pub origin :
       Authentic G s
@@ -318,7 +334,7 @@ mod _ (G : Graph) (cmp : Order G) (s : State) (a : Task) (r : Ready G s a) where
   send_step h x e i j m free p =
       let before : s.mail x (some e) ≡ none = empty (s.mail x (some e)) (h x e i j) in
       let after : t.mail x (some e) ≡ none = empty (t.mail x (some e)) (origin h x e i j) in
-      rw (after, p, before, free) re_send
+      rw (after, peer_log t x e j, p, before, peer_log s x e j, free) re_send
     where
       empty : (o : Option Message) → ((v : Message) → o ≡ some v → Sent s (peer x e) e v) → o ≡ none
       empty none f = refl

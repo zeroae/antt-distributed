@@ -4,9 +4,10 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌
 from distributed.Matching.Hoepman use
     Committed, Finished, Heard, Message, Order, Outcome, Quiet, Reliable, Sent, State, Task,
-    Unmatched, advance, awake, candidate, certify, commit, delivery, drop, events, execute, initial,
+    Unmatched, advance, candidate, certify, commit, delivery, drop, events, execute, initial,
     lex_order, peer, play, protocol, queue, quiescent, quiet_dec, quiet_ends, receive, receive_step,
     reliable_execution, request, start, tied_order, unmatched
+from distributed.Matching.Hoepman.Protocol use incoming
 from distributed.Matching.Sequential use
     Edge, Graph, Incident, IsMatching, Maximum, Original, incident_dec, weight
 from distributed.Network.Channel use InList, ReorderStep, deliver, here, there
@@ -89,8 +90,11 @@ abbrev to_run : (G : Graph) (cmp : Order G) {xs : List Task} {z : State}
 to_run G cmp ex = (exec_to_fragment ex, unfold exec_to_fragment exec_states in refl)
 
 -- Crossed requests. The third vertex is isolated.
+abbrev starts : List Task
+starts = [ start 0, start 1, start 2 ]
+
 abbrev actions : List Task
-actions = [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ]
+actions = starts ++ [ receive 0 ab, receive 1 ab ]
 
 mod _ (w : ℝ) (pos : 𝟘 < w) where
   abbrev graph : Graph
@@ -99,15 +103,33 @@ mod _ (w : ℝ) (pos : 𝟘 < w) where
   abbrev order : Order graph
   order = tied_order graph λ e f. refl
 
+  abbrev started : State
+  started = play graph order initial starts
+
   abbrev z : State
   z = play graph order initial actions
 
   pub crossed_start :
-      (candidate graph order awake 0 ≡ some ab)
-      × (candidate graph order awake 1 ≡ some ab)
-      × (candidate graph order awake 2 ≡ none)
-  unfolding Option.discrete Option.Dec-some incident_dec ℕ_discrete
+      (candidate graph order started.mail 0 ≡ some ab)
+      × (candidate graph order started.mail 1 ≡ some ab)
+      × (candidate graph order started.mail 2 ≡ none)
+  unfolding Option.discrete Option.Dec-some incident_dec ℕ_discrete ×_discrete Dec.and
   crossed_start = (refl, refl, refl)
+
+  pub crossed_queues :
+      (queue started 0 ab ≡ [ request ])
+      × (queue started 1 ab ≡ [ request ])
+      × (queue started 2 ab ≡ [])
+      × (queue z 0 ab ≡ [])
+      × (queue z 1 ab ≡ [])
+      × (queue z 2 ab ≡ [])
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  crossed_queues = (refl, refl, refl, refl, refl, refl)
+
+  pub isolated_incoming :
+      (incoming started (receive 2 ab) ≡ none) × (incoming z (receive 2 ab) ≡ none)
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  isolated_incoming = (refl, refl)
 
   pub crossed : Exec (protocol graph order) initial actions z
   unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
