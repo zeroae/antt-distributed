@@ -28,6 +28,8 @@ from distributed.Algebra.Semilattice use
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
+use distributed.Consistency.BoundedCounter
+from distributed.Consistency.BoundedCounter use Population, bounded_counter
 from distributed.Consistency.History use SeqExec, SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
@@ -44,7 +46,7 @@ use distributed.Consistency.ReplicaRounds
 use distributed.Consistency.Replicas
 from distributed.Consistency.Replicas use
     Correct, Delivered, EventualDelivery, FairChannels, MonotoneAnswer, MonotonicSemilattice,
-    Object, ReplicaAct, Replicas, StrongEventualConsistency, Update, replica_lts
+    Object, ReplicaAct, Replicas, StrongConvergence, StrongEventualConsistency, Update, replica_lts
 from distributed.Consistency.Store use LaggingRead, StoreHistory
 use distributed.Impossibility.Ambiguity
 use distributed.Impossibility.Calm
@@ -122,6 +124,7 @@ from distributed.Transition.Temporal use
     WeakFair, items, observe_seq, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
+from native.Int use ℤ
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -1137,6 +1140,27 @@ pub fair_channels_give_strong_eventual_consistency {π σ ο χ ν} :
     → StrongEventualConsistency same o r.0
 fair_channels_give_strong_eventual_consistency =
     Replicas.fair_channels_give_strong_eventual_consistency
+
+-- The bounded counter of Balegas et al. (SRDS 2015, Figure 1) satisfies Shapiro et al.'s
+-- Definition 4. All runs have strong convergence. Theorem 1 gives strong eventual consistency
+-- with eventual delivery, in particular when the channels are fair.
+mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
+  pub counter_semilattice : MonotonicSemilattice (bounded_counter P K)
+  counter_semilattice = BoundedCounter.counter_semilattice P K
+
+  pub counter_strong_convergence : (r : Run (replica_lts P.same (bounded_counter P K)))
+      → StrongConvergence P.same (bounded_counter P K) r.0
+  counter_strong_convergence = BoundedCounter.counter_strong_convergence P K
+
+  pub counter_strong_eventual_consistency : (r : Run (replica_lts P.same (bounded_counter P K)))
+      → EventualDelivery P.same (bounded_counter P K) r.0
+      → StrongEventualConsistency P.same (bounded_counter P K) r.0
+  counter_strong_eventual_consistency = BoundedCounter.counter_strong_eventual_consistency P K
+
+  pub counter_with_fair_channels : (r : Run (replica_lts P.same (bounded_counter P K)))
+      → FairChannels P.same (bounded_counter P K) r.0
+      → StrongEventualConsistency P.same (bounded_counter P K) r.0
+  counter_with_fair_channels = BoundedCounter.counter_with_fair_channels P K
 
 -- Every finite execution from an initial state goes on as a strongly eventually consistent run, whoever
 -- has crashed. The run begins with the very execution given, whose last state is at position `e`

@@ -1,0 +1,246 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The bounded counter of Balegas et al. (SRDS 2015).
+from Prim.Native.Nat use ℕ
+from distributed.Consistency.BoundedCounter use
+    Population, bounded_counter, counter_semilattice, counter_strong_convergence,
+    counter_strong_eventual_consistency, counter_with_fair_channels, decrement, decrement_reads,
+    increment, increment_reads, insufficient_rights, other_writer_unchanged, rights, start_reads,
+    transfer, transfer_preserves_value, transfer_reads, value
+from distributed.Consistency.Replicas use
+    EventualDelivery, FairChannels, MonotonicSemilattice, Object, ReplicaAct, Replicas, SameUpdates,
+    StrongEventualConsistency, do_merge, do_send, do_update, replica_lts
+from distributed.Network.Channel use here, there
+from distributed.Transition.LTS use Exec, LTS, Trace, nil, step
+from distributed.Transition.Temporal use Run, exec_to_fragment
+from native.Decide use dec_le
+from native.Int use computes, neg_of_nat, of_nat, ℤ, ◌+◌, ◌-◌, ◌≤◌
+from std.Bool use Bool, Bool-discrete, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub pair : Population Bool
+pair = record {
+  same = Bool-discrete;
+  ids = [ true, false ];
+  once = elim [ true ↦ refl | false ↦ refl ];
+}
+
+-- Even a negative bound starts with no rights to spend.
+abbrev pub counter : Object {0, 0, 0, 0, 0} Bool
+counter = bounded_counter pair (neg_of_nat 1)
+
+pub initial_reads :
+    (counter.read counter.start value ≡ neg_of_nat 1)
+    × (counter.read counter.start (rights true) ≡ of_nat 0)
+    × (counter.read counter.start (rights false) ≡ of_nat 0)
+unfolding computes
+initial_reads = (refl, refl, refl)
+
+abbrev funded : counter.State
+funded = counter.update counter.start true (increment 1)
+
+pub increment_funds_only_the_writer :
+    (counter.read funded value ≡ of_nat 0)
+    × (counter.read funded (rights true) ≡ of_nat 1)
+    × (counter.read funded (rights false) ≡ of_nat 0)
+unfolding computes
+increment_funds_only_the_writer = (refl, refl, refl)
+
+pub spend_at_the_limit :
+    (counter.update funded true (decrement 2) ≡ funded)
+    × (counter.read (counter.update funded true (decrement 1)) value ≡ neg_of_nat 1)
+    × (counter.read (counter.update funded true (decrement 1)) (rights true) ≡ of_nat 0)
+unfolding computes dec_le
+spend_at_the_limit = (refl, refl, refl)
+
+pub transfer_to_a_peer :
+    (counter.update funded true (transfer 1 true) ≡ funded)
+    × (counter.update funded true (transfer 2 false) ≡ funded)
+    × (counter.read (counter.update funded true (transfer 1 false)) value ≡ of_nat 0)
+    × (counter.read (counter.update funded true (transfer 1 false)) (rights true) ≡ of_nat 0)
+unfolding computes dec_le
+transfer_to_a_peer = (refl, refl, refl, refl)
+
+-- Read each execution from top to bottom. ▷ is step from Transition.LTS.
+-- A merge cites the position of a sent state in the list, so the checker infers
+-- both the payload and its causal history from the corresponding send.
+infixr 40 ◌▷◌
+abbrev ◌▷◌ : {M : LTS {0, 0}} {s t u : M.State} {a : M.Action} {xs : List M.Action}
+    → M.Step s a t
+    → Exec M t xs u
+    → Exec M s (a ∷ xs) u
+◌▷◌ = step
+
+mod _ {Proc : Type 0} (o : Object {0, 0, 0, 0, 0} Proc) where
+  abbrev initial : Replicas o
+  initial = record {
+    replica = λ p. record { state = o.start; causal_history = [] };
+    count = λ p. 0;
+    up = λ p. true;
+    sent = [];
+  }
+
+-- Give away the last right. The first three attempts to spend or transfer it fail.
+-- Both merges deliver the very same message, the only one sent.
+abbrev replay_trace : (xs : List (ReplicaAct counter)) × Trace (replica_lts pair.same counter) xs
+replay_trace = (_, (initial counter, _, (λ i. refl, λ i. refl, λ i. refl, refl),
+    do_update {p = true} {a = increment 1} refl
+      ▷ do_update {p = true} {a = transfer 1 false} refl
+      ▷ do_send {p = true} refl
+      ▷ do_update {p = true} {a = decrement 1} refl
+      ▷ do_update {p = false} {a = transfer 1 true} refl
+      ▷ do_update {p = false} {a = decrement 1} refl
+      ▷ do_merge {p = false} refl here
+      ▷ do_update {p = false} {a = decrement 1} refl
+      ▷ do_merge {p = false} refl here
+      ▷ do_update {p = false} {a = decrement 1} refl
+      ▷ nil))
+
+abbrev pub replay : Run (replica_lts pair.same counter)
+unfolding exec_to_fragment
+replay = (exec_to_fragment replay_trace.1.3, replay_trace.1.2)
+
+abbrev held : ℕ → Bool → counter.State
+held n i = ((replay.0.state n).replica i).state
+
+-- Neither party can spend the right in transit. The recipient cannot pass it on either.
+pub in_transit :
+    (held 4 true ≡ held 3 true)
+    × (held 5 false ≡ counter.start)
+    × (held 6 false ≡ counter.start)
+    × (counter.read (held 7 false) (rights false) ≡ of_nat 1)
+    × (counter.read (held 7 false) value ≡ of_nat 0)
+unfolding computes dec_le exec_to_fragment
+in_transit = (refl, refl, refl, refl, refl)
+
+pub spent_only_once :
+    (counter.read (held 8 false) value ≡ neg_of_nat 1)
+    × (counter.read (held 9 false) (rights false) ≡ of_nat 0)
+    × (held 10 false ≡ held 9 false)
+unfolding computes dec_le exec_to_fragment
+spent_only_once = (refl, refl, refl)
+
+-- SRDS Figure 2. The first site sends its two transfers and its decrement together.
+-- Each peer merges that message before decrementing, then sends its own state.
+pub data Site : Type 0 where
+  first : Site
+  second : Site
+  third : Site
+
+abbrev pub sites : Population Site
+sites = record {
+  same = Site.discrete_by_fields;
+  ids = [ first, second, third ];
+  once = elim [ first ↦ refl | second ↦ refl | third ↦ refl ];
+}
+
+abbrev pub figure_counter : Object {0, 0, 0, 0, 0} Site
+figure_counter = bounded_counter sites (of_nat 10)
+
+abbrev figure_trace :
+    (xs : List (ReplicaAct figure_counter)) × Trace (replica_lts sites.same figure_counter) xs
+figure_trace = (_, (initial figure_counter, _, (λ i. refl, λ i. refl, λ i. refl, refl),
+    do_update {p = first} {a = increment 30} refl
+      ▷ do_update {p = second} {a = increment 1} refl
+      ▷ do_update {p = third} {a = increment 0} refl
+      ▷ do_update {p = first} {a = transfer 10 second} refl
+      ▷ do_update {p = first} {a = transfer 10 third} refl
+      ▷ do_update {p = first} {a = decrement 5} refl
+      ▷ do_send {p = first} refl
+      ▷ do_merge {p = second} refl here
+      ▷ do_merge {p = third} refl here
+      ▷ do_update {p = second} {a = decrement 4} refl
+      ▷ do_update {p = third} {a = decrement 2} refl
+      ▷ do_send {p = second} refl
+      ▷ do_send {p = third} refl
+      ▷ do_merge {p = first} refl (there here)
+      ▷ do_merge {p = first} refl (there (there here))
+      ▷ do_merge {p = second} refl (there (there here))
+      ▷ do_merge {p = third} refl (there here)
+      ▷ nil))
+
+abbrev pub figure_run : Run (replica_lts sites.same figure_counter)
+unfolding exec_to_fragment
+figure_run = (exec_to_fragment figure_trace.1.3, figure_trace.1.2)
+
+abbrev final_read : Site → figure_counter.Read → ℤ
+final_read i = figure_counter.read ((figure_run.0.state 17).replica i).state
+
+-- The rights total 20. The value includes the bound of 10, as in the companion report, III.B.
+pub figure_two :
+    (final_read first (rights first) ≡ of_nat 5)
+    × (final_read second (rights second) ≡ of_nat 7)
+    × (final_read third (rights third) ≡ of_nat 8)
+    × (final_read first (rights first)
+          + final_read second (rights second)
+          + final_read third (rights third)
+        ≡ of_nat 20)
+    × (final_read first value ≡ of_nat 30)
+    × (final_read second value ≡ of_nat 30)
+    × (final_read third value ≡ of_nat 30)
+unfolding computes dec_le exec_to_fragment
+figure_two = (refl, refl, refl, refl, refl, refl, refl)
+
+-- The consistency results apply to any finite population and any integer lower bound.
+mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
+  pub monotonic : MonotonicSemilattice (bounded_counter P K)
+  monotonic = counter_semilattice P K
+
+  abbrev o : Object {π, π, π, π, 0} Proc
+  o = bounded_counter P K
+
+  pub any_bound : (o.read o.start value ≡ K) × ((i : Proc) → o.read o.start (rights i) ≡ of_nat 0)
+  any_bound = start_reads P K
+
+  pub increment_at_writer : (s : o.State) (i : Proc) (n : ℕ)
+      → (o.read (o.update s i (increment n)) value ≡ o.read s value + of_nat n)
+        × (o.read (o.update s i (increment n)) (rights i) ≡ o.read s (rights i) + of_nat n)
+  increment_at_writer = increment_reads P K
+
+  pub decrement_at_writer : (s : o.State) (i : Proc) (n : ℕ)
+      → of_nat n ≤ o.read s (rights i)
+      → (o.read (o.update s i (decrement n)) value ≡ o.read s value - of_nat n)
+        × (o.read (o.update s i (decrement n)) (rights i) ≡ o.read s (rights i) - of_nat n)
+  decrement_at_writer = decrement_reads P K
+
+  pub refused_at_writer : (s : o.State) (i : Proc) (n : ℕ)
+      → ¬ (of_nat n ≤ o.read s (rights i))
+      → (o.update s i (decrement n) ≡ s) × ((j : Proc) → o.update s i (transfer n j) ≡ s)
+  refused_at_writer = insufficient_rights P K
+
+  pub only_the_writer : (s : o.State) (i : Proc) (a : o.Args) (j : Proc)
+      → ¬ (i ≡ j)
+      → ((o.update s i a).R j ≡ s.R j) × ((o.update s i a).U j ≡ s.U j)
+  only_the_writer = other_writer_unchanged P
+
+  pub transfer_keeps_value : (s : o.State) (i j : Proc) (n : ℕ)
+      → o.read (o.update s i (transfer n j)) value ≡ o.read s value
+  transfer_keeps_value = transfer_preserves_value P K
+
+  pub transfer_moves_rights : (s : o.State) (i j : Proc) (n : ℕ)
+      → ¬ (i ≡ j)
+      → of_nat n ≤ o.read s (rights i)
+      → (o.read (o.update s i (transfer n j)) (rights i) ≡ o.read s (rights i) - of_nat n)
+        × (o.read (o.update s i (transfer n j)) (rights j) ≡ o.read s (rights j) + of_nat n)
+  transfer_moves_rights = transfer_reads P K
+
+  pub same_updates_same_reads : (r : Run (replica_lts P.same o)) (i j : Proc) (n : ℕ)
+      → SameUpdates o (r.0.state n) i j
+      → (o.read ((r.0.state n).replica i).state value
+          ≡ o.read ((r.0.state n).replica j).state value)
+        × ((p : Proc)
+            → o.read ((r.0.state n).replica i).state (rights p)
+              ≡ o.read ((r.0.state n).replica j).state (rights p))
+  same_updates_same_reads r i j n h =
+      let agree = counter_strong_convergence P K r i j n h in (agree value, λ p. agree (rights p))
+
+  pub with_delivery : (r : Run (replica_lts P.same o))
+      → EventualDelivery P.same o r.0
+      → StrongEventualConsistency P.same o r.0
+  with_delivery = counter_strong_eventual_consistency P K
+
+  pub with_fair_channels : (r : Run (replica_lts P.same o))
+      → FairChannels P.same o r.0
+      → StrongEventualConsistency P.same o r.0
+  with_fair_channels = counter_with_fair_channels P K

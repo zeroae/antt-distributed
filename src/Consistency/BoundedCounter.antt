@@ -1,0 +1,328 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Balegas et al., "Extending Eventually Consistent Cloud Databases for Enforcing Numeric
+-- Invariants" (SRDS 2015, section III, Figure 1). K belongs to the object. Only the matrix
+-- R and the vector U travel between replicas.
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from distributed.Consistency.Replicas use
+    EventualDelivery, FairChannels, MonotonicSemilattice, Object, StrongConvergence,
+    StrongEventualConsistency, delivery_gives_strong_eventual_consistency,
+    fair_channels_give_strong_eventual_consistency, replica_lts, strong_convergence
+from distributed.Transition.Temporal use Run
+from native.Decide use dec_le
+use native.Int as Z
+from native.Int use diff, ℤ
+from native.Nat use le-add_right, le-max_left, le-max_right, le_antisymm, le_refl, le_trans, max-le
+from std.HLevel use Discrete
+from std.List use List, [], ◌∷◌
+from std.Logic use if_neg, if_pos, ite
+from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub total {π} : {Proc : Type π} → List Proc → (Proc → ℕ) → ℕ
+total [] f = 0
+total (i ∷ is) f = f i + total is f
+
+-- The amount n at one index and zero everywhere else.
+abbrev pub at_index {π} : {Proc : Type π} → Discrete Proc → Proc → ℕ → Proc → ℕ
+at_index same i n j = ite (same i j) n 0
+
+-- Every process occurs exactly once in the sums, with the same comparison as in replica_lts.
+pub record Population {π} (Proc : Type π) : Type π where
+  pub same : Discrete Proc
+  pub ids : List Proc
+  pub once : (i : Proc) → total ids (at_index same i 1) ≡ 1
+
+pub record Payload {π} (Proc : Type π) : Type π where
+  pub R : Proc → Proc → ℕ
+  pub U : Proc → ℕ
+
+pub data Request {π} (Proc : Type π) : Type π where
+  increment : ℕ → Request Proc
+  decrement : ℕ → Request Proc
+  transfer : ℕ → Proc → Request Proc
+
+pub data Read {π} (Proc : Type π) : Type π where
+  value : Read Proc
+  rights : Proc → Read Proc
+
+-- The componentwise order of the matrix and vector.
+abbrev pub componentwise {π} : {Proc : Type π} → Payload Proc → Payload Proc → Type π
+componentwise {Proc} s t = ((i j : Proc) → s.R i j ≤ t.R i j) × ((i : Proc) → s.U i ≤ t.U i)
+
+mod _ {π} {Proc : Type π} where
+  total_zero : (is : List Proc) (f : Proc → ℕ) → ((i : Proc) → f i ≡ 0) → total is f ≡ 0
+  total_zero [] f h = refl
+  total_zero (i ∷ is) f h = omega (h i, total_zero is f h)
+
+  componentwise_refl : (s : Payload Proc) → componentwise s s
+  componentwise_refl s = (λ i j. le_refl _, λ i. le_refl _)
+
+  -- Antisymmetry at each entry gives a path of payloads, so every read agrees.
+  same_payload : {s t : Payload Proc} → componentwise s t → componentwise t s → s ≡ t
+  same_payload h k = λ l. record {
+    R = λ i j. le_antisymm (h.0 i j) (k.0 i j) l;
+    U = λ i. le_antisymm (h.1 i) (k.1 i) l;
+  }
+
+mod _ {π} {Proc : Type π} (P : Population Proc) where
+  -- Diagonal entries record increments. Sum transfers on the off-diagonal only.
+  abbrev pub transferred : Payload Proc → Proc → Proc → ℕ
+  transferred s i j = ite (P.same i j) 0 (s.R i j)
+
+  abbrev pub credits : Payload Proc → Proc → ℕ
+  credits s i = s.R i i + total P.ids λ j. transferred s j i
+
+  abbrev pub debits : Payload Proc → Proc → ℕ
+  debits s i = s.U i + total P.ids (transferred s i)
+
+  -- Both differences are signed, even on an arbitrary payload.
+  abbrev pub observe : ℤ → Payload Proc → Read Proc → ℤ
+  observe K s value = K Z.+ diff (total P.ids λ i. s.R i i) (total P.ids s.U)
+  observe K s (rights i) = diff (credits s i) (debits s i)
+
+  abbrev pub add_entry : Payload Proc → Proc → Proc → ℕ → Payload Proc
+  add_entry s i j n = record s { R = λ p q. s.R p q + at_index P.same i (at_index P.same j n q) p }
+
+  -- Test at the writer before changing either entry. Equality spends the last right.
+  abbrev pub if_funded : Payload Proc → Proc → ℕ → Payload Proc → Payload Proc
+  if_funded s i n t = ite (dec_le (debits s i + n) (credits s i)) t s
+
+  abbrev pub apply : Payload Proc → Proc → Request Proc → Payload Proc
+  apply s i (increment n) = add_entry s i i n
+  apply s i (decrement n) = if_funded s i n (record s { U = λ p. s.U p + at_index P.same i n p })
+  apply s i (transfer n j) = ite (P.same i j) s (if_funded s i n (add_entry s i j n))
+
+  abbrev pub bounded_counter : ℤ → Object {π, π, π, π, 0} Proc
+  bounded_counter K = record {
+    State = Payload Proc;
+    Args = Request Proc;
+    Read = Read Proc;
+    Answer = ℤ;
+    start = record { R = λ i j. 0; U = λ i. 0 };
+    read = observe K;
+    update = apply;
+    merge = λ s t. record { R = λ i j. max (s.R i j) (t.R i j); U = λ i. max (s.U i) (t.U i) };
+  }
+
+  pub start_reads : (K : ℤ)
+      → (observe K (bounded_counter K).start value ≡ K)
+        × ((i : Proc) → observe K (bounded_counter K).start (rights i) ≡ Z.of_nat 0)
+  start_reads K = (omega (Z.linear, empty), empty_rights)
+    where
+      empty : total P.ids (λ i. 0) ≡ 0
+      empty = total_zero P.ids (λ i. 0) λ i. refl
+
+      no_transfers : (i j : Proc) → transferred (bounded_counter K).start i j ≡ 0
+      no_transfers i j = go (P.same i j)
+        where
+          go : (d : Dec (i ≡ j)) → ◌≡◌ {A = ℕ} (ite d 0 0) 0
+          go (yes _) = refl
+          go (no _) = refl
+
+      empty_rights : (i : Proc) → observe K (bounded_counter K).start (rights i) ≡ Z.of_nat 0
+      empty_rights i = omega (Z.linear,
+          total_zero P.ids (λ j. transferred (bounded_counter K).start j i) λ j. no_transfers j i,
+          total_zero P.ids (transferred (bounded_counter K).start i) (no_transfers i))
+
+  -- An update grows the payload and leaves every other writer's row and consumption intact.
+  abbrev GrowsAt : Payload Proc → Proc → Payload Proc → Type π
+  GrowsAt s i t = componentwise s t × ((p : Proc) → ¬ (i ≡ p) → (t.R p ≡ s.R p) × (t.U p ≡ s.U p))
+
+  elsewhere : (i p : Proc) → ¬ (i ≡ p) → (n : ℕ) → at_index P.same i n p ≡ 0
+  elsewhere i p ne n = if_neg (P.same i p) ne n 0
+
+  entry_grows : (s : Payload Proc) (i j : Proc) (n : ℕ) → GrowsAt s i (add_entry s i j n)
+  entry_grows s i j n = ((λ p q. le-add_right _ _, λ p. le_refl _),
+      λ p ne. (fun_ext λ q. omega (elsewhere i p ne (at_index P.same j n q)), refl))
+
+  unchanged : (s : Payload Proc) (i : Proc) → GrowsAt s i s
+  unchanged s i = (componentwise_refl s, λ p ne. (refl, refl))
+
+  guarded_grows : (s : Payload Proc) (i : Proc) (n : ℕ) (t : Payload Proc)
+      → GrowsAt s i t
+      → GrowsAt s i (if_funded s i n t)
+  guarded_grows s i n t h = go (dec_le (debits s i + n) (credits s i))
+    where
+      go : (d : Dec (debits s i + n ≤ credits s i)) → GrowsAt s i (ite d t s)
+      go (yes _) = h
+      go (no _) = unchanged s i
+
+  update_grows : (s : Payload Proc) (i : Proc) (a : Request Proc) → GrowsAt s i (apply s i a)
+  update_grows s i (increment n) = entry_grows s i i n
+  update_grows s i (decrement n) =
+      guarded_grows s i n _
+        ((λ p q. le_refl _, λ p. le-add_right _ _), λ p ne. (refl, omega (elsewhere i p ne n)))
+  update_grows s i (transfer n j) = go (P.same i j)
+    where
+      go : (d : Dec (i ≡ j)) → GrowsAt s i (ite d s (if_funded s i n (add_entry s i j n)))
+      go (yes _) = unchanged s i
+      go (no _) = guarded_grows s i n _ (entry_grows s i j n)
+
+  pub other_writer_unchanged : (s : Payload Proc) (i : Proc) (a : Request Proc) (p : Proc)
+      → ¬ (i ≡ p)
+      → ((apply s i a).R p ≡ s.R p) × ((apply s i a).U p ≡ s.U p)
+  other_writer_unchanged s i a = (update_grows s i a).1
+
+  -- The addition vanishes at every other matrix entry.
+  other_entry : (i j p q : Proc) (n : ℕ)
+      → (i ≡ p → j ≡ q → ⊥)
+      → at_index P.same i (at_index P.same j n q) p ≡ 0
+  other_entry i j p q n ne = go (P.same i p) (P.same j q)
+    where
+      go : (d : Dec (i ≡ p)) (e : Dec (j ≡ q)) → ite d (ite e n 0) 0 ≡ 0
+      go (yes h) (yes k) = absurd (ne h k)
+      go (yes _) (no _) = refl
+      go (no _) _ = refl
+
+  pub transfer_preserves_value : (K : ℤ) (s : Payload Proc) (i j : Proc) (n : ℕ)
+      → observe K (apply s i (transfer n j)) value ≡ observe K s value
+  transfer_preserves_value K s i j n = go (P.same i j) (dec_le (debits s i + n) (credits s i))
+    where
+      go : (d : Dec (i ≡ j)) (e : Dec (debits s i + n ≤ credits s i))
+          → observe K (ite d s (ite e (add_entry s i j n) s)) value ≡ observe K s value
+      go (yes _) _ = refl
+      go (no _) (no _) = refl
+      go (no ne) (yes _) =
+          ap (λ f. K Z.+ diff (total P.ids f) (total P.ids s.U))
+            (fun_ext λ p. omega (other_entry i j p p n λ h k. ne (h ∙ sym k)))
+
+  -- Raising one entry of a vector raises the sum once, wherever the writer is listed.
+  total_added : (i : Proc) (n : ℕ) (f g : Proc → ℕ)
+      → ((p : Proc) → g p ≡ f p + at_index P.same i n p)
+      → total P.ids g ≡ total P.ids f + n
+  total_added i n f g h = rw (go P.ids, P.once i) omega
+    where
+      scale : (p : Proc) (d : Dec (i ≡ p)) → ite d n 0 ≡ ite d 1 0 * n
+      scale p (yes _) = omega
+      scale p (no _) = omega
+
+      go : (is : List Proc) → total is g ≡ total is f + total is (at_index P.same i 1) * n
+      go [] = omega
+      go (p ∷ is) = omega (h p, scale p (P.same i p), go is)
+
+  at_writer : (i : Proc) (n : ℕ) → at_index P.same i n i ≡ n
+  at_writer i n = if_pos (P.same i i) refl n 0
+
+  pub increment_reads : (K : ℤ) (s : Payload Proc) (i : Proc) (n : ℕ)
+      → (observe K (apply s i (increment n)) value ≡ observe K s value Z.+ Z.of_nat n)
+        × (observe K (apply s i (increment n)) (rights i) ≡ observe K s (rights i) Z.+ Z.of_nat n)
+  increment_reads K s i n =
+      (omega (Z.linear, total_added i n (λ p. s.R p p) (λ p. (add_entry s i i n).R p p) diagonal),
+        omega (Z.linear, at_writer i (at_index P.same i n i), at_writer i n,
+          ap (λ f. total P.ids λ j. f j i) same_transfers,
+          ap (λ f. total P.ids (f i)) same_transfers))
+    where
+      diagonal : (p : Proc) → (add_entry s i i n).R p p ≡ s.R p p + at_index P.same i n p
+      diagonal p = go (P.same i p)
+        where
+          go : (d : Dec (i ≡ p)) → s.R p p + ite d (ite d n 0) 0 ≡ s.R p p + ite d n 0
+          go (yes _) = refl
+          go (no _) = refl
+
+      same_transfers : transferred (add_entry s i i n) ≡ transferred s
+      same_transfers = fun_ext λ p. fun_ext λ q. go p q (P.same p q)
+        where
+          go : (p q : Proc) (d : Dec (p ≡ q))
+              → ite d 0 ((add_entry s i i n).R p q) ≡ ite d 0 (s.R p q)
+          go p q (yes _) = refl
+          go p q (no ne) = omega (other_entry i i p q n λ h k. ne (sym h ∙ k))
+
+  pub decrement_reads : (K : ℤ) (s : Payload Proc) (i : Proc) (n : ℕ)
+      → Z.of_nat n Z.≤ observe K s (rights i)
+      → (observe K (apply s i (decrement n)) value ≡ observe K s value Z.- Z.of_nat n)
+        × (observe K (apply s i (decrement n)) (rights i) ≡ observe K s (rights i) Z.- Z.of_nat n)
+  decrement_reads K s i n h =
+      let t : Payload Proc = record s { U = λ p. s.U p + at_index P.same i n p } in
+      let enough : debits s i + n ≤ credits s i = omega Z.linear in
+      rw (if_pos (dec_le _ _) enough t s)
+        (omega (Z.linear, total_added i n s.U t.U λ p. refl), omega (Z.linear, at_writer i n))
+
+  -- This is what one payload says about the two balances. The recipient can use the
+  -- transferred amount only once the corresponding entry reaches its own replica.
+  pub transfer_reads : (K : ℤ) (s : Payload Proc) (i j : Proc) (n : ℕ)
+      → ¬ (i ≡ j)
+      → Z.of_nat n Z.≤ observe K s (rights i)
+      → (observe K (apply s i (transfer n j)) (rights i) ≡ observe K s (rights i) Z.- Z.of_nat n)
+        × (observe K (apply s i (transfer n j)) (rights j) ≡ observe K s (rights j) Z.+ Z.of_nat n)
+  transfer_reads K s i j n ne h =
+      let enough : debits s i + n ≤ credits s i = omega Z.linear in
+      rw (if_neg (P.same i j) ne s (if_funded s i n (add_entry s i j n)),
+          if_pos (dec_le _ _) enough (add_entry s i j n) s)
+        (omega (Z.linear, incoming i, outgoing i, at_writer i n, elsewhere j i (λ e. ne (sym e)) n),
+          omega (Z.linear, incoming j, outgoing j, at_writer j n, elsewhere i j ne n))
+    where
+      changed : (p q : Proc)
+          → transferred (add_entry s i j n) p q
+            ≡ transferred s p q + at_index P.same i (at_index P.same j n q) p
+      changed p q = go (P.same p q)
+        where
+          go : (d : Dec (p ≡ q))
+              → ite d 0 ((add_entry s i j n).R p q)
+                ≡ ite d 0 (s.R p q) + at_index P.same i (at_index P.same j n q) p
+          go (yes e) = omega (other_entry i j p q n λ a b. ne (a ∙ e ∙ sym b))
+          go (no _) = refl
+
+      incoming : (p : Proc) → credits (add_entry s i j n) p ≡ credits s p + at_index P.same j n p
+      incoming p = omega (other_entry i j p p n λ a b. ne (a ∙ sym b),
+          total_added i (at_index P.same j n p) (λ q. transferred s q p)
+            (λ q. transferred (add_entry s i j n) q p) λ q. changed q p)
+
+      outgoing : (p : Proc) → debits (add_entry s i j n) p ≡ debits s p + at_index P.same i n p
+      outgoing p = omega (
+          total_added j (at_index P.same i n p) (transferred s p)
+            (transferred (add_entry s i j n) p) λ q. changed p q ∙ swap q (P.same i p) (P.same j q))
+        where
+          swap : (q : Proc) (d : Dec (i ≡ p)) (e : Dec (j ≡ q))
+              → transferred s p q + ite d (ite e n 0) 0 ≡ transferred s p q + ite e (ite d n 0) 0
+          swap q (yes _) (yes _) = refl
+          swap q (yes _) (no _) = refl
+          swap q (no _) (yes _) = refl
+          swap q (no _) (no _) = refl
+
+  pub insufficient_rights : (K : ℤ) (s : Payload Proc) (i : Proc) (n : ℕ)
+      → ¬ (Z.of_nat n Z.≤ observe K s (rights i))
+      → (apply s i (decrement n) ≡ s) × ((j : Proc) → apply s i (transfer n j) ≡ s)
+  insufficient_rights K s i n short = (refused _, λ j. go j (P.same i j))
+    where
+      refused : (t : Payload Proc) → if_funded s i n t ≡ s
+      refused t = if_neg (dec_le (debits s i + n) (credits s i)) (λ h. short (omega Z.linear)) t s
+
+      go : (j : Proc) (d : Dec (i ≡ j)) → ite d s (if_funded s i n (add_entry s i j n)) ≡ s
+      go j (yes _) = refl
+      go j (no _) = refused _
+
+  -- Shapiro et al., SSS 2011, Definition 4.
+  unfoldable pub counter_semilattice : (K : ℤ) → MonotonicSemilattice (bounded_counter K)
+  unfolding componentwise_refl same_payload update_grows guarded_grows entry_grows unchanged
+      elsewhere
+  counter_semilattice K = record {
+    le = componentwise;
+    refl_le = componentwise_refl;
+    trans_le = λ h k. (λ i j. le_trans (h.0 i j) (k.0 i j), λ i. le_trans (h.1 i) (k.1 i));
+    antisym = λ h k x. ap (λ s. observe K s x) (same_payload h k);
+    merge_left = λ s t. (λ i j. le-max_left _ _, λ i. le-max_left _ _);
+    merge_right = λ s t. (λ i j. le-max_right _ _, λ i. le-max_right _ _);
+    merge_least = λ h k. (λ i j. max-le (h.0 i j) (k.0 i j), λ i. max-le (h.1 i) (k.1 i));
+    update_grows = λ s i a. (update_grows s i a).0;
+  }
+
+  -- No delivery assumption. A rights read names the same process at both replicas.
+  pub counter_strong_convergence : (K : ℤ) (r : Run (replica_lts P.same (bounded_counter K)))
+      → StrongConvergence P.same (bounded_counter K) r.0
+  counter_strong_convergence K =
+      strong_convergence P.same (bounded_counter K) (counter_semilattice K)
+
+  -- Shapiro et al., Theorem 1.
+  pub counter_strong_eventual_consistency :
+      (K : ℤ) (r : Run (replica_lts P.same (bounded_counter K)))
+      → EventualDelivery P.same (bounded_counter K) r.0
+      → StrongEventualConsistency P.same (bounded_counter K) r.0
+  counter_strong_eventual_consistency K =
+      delivery_gives_strong_eventual_consistency P.same (bounded_counter K) (counter_semilattice K)
+
+  pub counter_with_fair_channels : (K : ℤ) (r : Run (replica_lts P.same (bounded_counter K)))
+      → FairChannels P.same (bounded_counter K) r.0
+      → StrongEventualConsistency P.same (bounded_counter K) r.0
+  counter_with_fair_channels K =
+      fair_channels_give_strong_eventual_consistency P.same (bounded_counter K)
+        (counter_semilattice K)
