@@ -2,7 +2,7 @@
 
 Foundational mathematics of distributed systems in AnTT, built directly on AnTT's bundled `std` and `native` libraries. The main library, `distributed`, has **zero axioms** (`"native-extensions": ["nat"]` only). It covers transition systems and simulations, I/O automata, channels, clocks and leases, consistent cuts, linearizability, the CAP theorem, axiomatic consistency, strong eventual consistency of replicated data types, join-semilattices, PCMs, and network calculus. A second library in the same package, `distributed_classical`, holds theorems that need excluded middle. It accepts that axiom and no other: see [The classical library](#the-classical-library).
 
-Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/reals-classical`, `antt/lib/solver` in `anthropics/rattle`): one project file for each library (`antt-project.json` for `distributed`, [`distributed-classical/antt-project.json`](distributed-classical/antt-project.json) for `distributed_classical`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](negative-control/src/Lib.antt).
+Follows the library layout and conventions of AnTT's standard libraries (`antt/lib`, `antt/lib/reals`, `antt/lib/reals-classical`, `antt/lib/solver` in `anthropics/rattle`): one project file for each library (`antt-project.json` for `distributed`, [`distributed-classical/antt-project.json`](distributed-classical/antt-project.json) for `distributed_classical`), a master theorem index at [`src/Theorems.antt`](src/Theorems.antt), worked consumer examples in [`examples/`](https://github.com/zeroae/antt-distributed/blob/main/examples/src/Lib.antt), and machine-checked negative controls in [`negative-control/`](https://github.com/zeroae/antt-distributed/blob/main/negative-control/src/Lib.antt).
 
 Read [`src/Theorems.antt`](src/Theorems.antt) first for the exact statement of every headline theorem of `distributed`. The classical library has [its own index](distributed-classical/src/Theorems.antt).
 
@@ -46,7 +46,7 @@ npm install --save-dev @zeroae/antt @zeroae/antt-distributed
 }
 ```
 
-**Portable `.antt/pkg/<name>` mount (proposed, not available yet):** see [`docs/npm-packaging.md`](docs/npm-packaging.md) for what the `@zeroae/antt` launcher still lacks.
+**Portable `.antt/pkg/<name>` mount (proposed, not available yet):** see [`docs/npm-packaging.md`](https://github.com/zeroae/antt-distributed/blob/main/docs/npm-packaging.md) for what the `@zeroae/antt` launcher still lacks.
 
 ```json
 {
@@ -60,7 +60,7 @@ npm install --save-dev @zeroae/antt @zeroae/antt-distributed
 }
 ```
 
-See [`docs/npm-packaging.md`](docs/npm-packaging.md) for the full `1 + 2` `.antt/pkg` specification, staging (`npm run build:npm`), and end-to-end verification (`npm run test:npm`).
+See [`docs/npm-packaging.md`](https://github.com/zeroae/antt-distributed/blob/main/docs/npm-packaging.md) for the full `1 + 2` `.antt/pkg` specification, staging (`npm run build:npm`), and end-to-end verification (`npm run test:npm`).
 
 ### Local checkout mount
 
