@@ -1,0 +1,95 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Finite real sums indexed by native Fin, for summing over both sides
+-- of an assignment. Only the first n entries of the extension contribute.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from native.Decide use dec_lt
+from native.Fin use Fin, is_lt, mk, val_path
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use whole, 𝟘, ◌*◌, ◌+◌, ◌≤◌
+from reals.Field.FieldLaws use add-zero, mul-zero, zero-add
+from reals.Field.Sum use sum, sum-add, sum-const, sum-scale, sum_mono
+from std.Logic use ◌≢◌
+from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {n : ℕ} where
+  abbrev at : (Fin n → ℝ) → (k : ℕ) → Dec (k <ℕ n) → ℝ
+  at f k (yes h) = f (mk k h)
+  at f k (no _) = 𝟘
+
+  abbrev pub extend : (Fin n → ℝ) → ℕ → ℝ
+  extend f k = at f k (dec_lt k n)
+
+  pub at_index : (f : Fin n → ℝ) (i : Fin n) → extend f i.val ≡ f i
+  at_index f i = go (dec_lt i.val n)
+    where
+      go : (d : Dec (i.val <ℕ n)) → at f i.val d ≡ f i
+      go (yes _) = refl
+      go (no ne) = absurd (ne (is_lt i))
+
+  abbrev pub total : (Fin n → ℝ) → ℝ
+  total f = sum (extend f) n
+
+  pub total_mono : (f g : Fin n → ℝ) → ((i : Fin n) → f i ≤ g i) → total f ≤ total g
+  total_mono f g h =
+      sum_mono (extend f) (extend g) n
+        λ k l. rw (at_index f (mk k l), at_index g (mk k l)) (h (mk k l))
+
+  pub total_add : (f g : Fin n → ℝ) → total (λ i. f i + g i) ≡ total f + total g
+  total_add f g =
+      ap (λ h. sum h n) (fun_ext λ k. add k (dec_lt k n)) ∙ sum-add (extend f) (extend g) n
+    where
+      add : (k : ℕ) (d : Dec (k <ℕ n)) → at (λ i. f i + g i) k d ≡ at f k d + at g k d
+      add k (yes _) = refl
+      add k (no _) = sym (add-zero _)
+
+  pub total_const : (c : ℝ) → total (λ i. c) ≡ whole n * c
+  unfolding sum
+  total_const c = go n omega ∙ sum-const c n
+    where
+      go : (m : ℕ) → m ≤ℕ n → sum (extend λ i. c) m ≡ sum (λ k. c) m
+      go zero h = refl
+      go (suc m) h = rw (go m omega, at_index (λ i. c) (mk m h))
+
+  pub total_single : (f : Fin n → ℝ) (i : Fin n) → ((j : Fin n) → j ≢ i → f j ≡ 𝟘) → total f ≡ f i
+  unfolding sum
+  total_single f i off = go n omega (is_lt i)
+    where
+      before : (m : ℕ) → m ≤ℕ i.val → sum (extend f) m ≡ 𝟘
+      before zero h = refl
+      before (suc m) h =
+          let j = mk {n = n} m (omega (is_lt i)) in
+          rw (before m omega, at_index f j, off j λ e. omega (ap (λ x. x.val) e), zero-add)
+
+      go : (m : ℕ) → m ≤ℕ n → i.val <ℕ m → sum (extend f) m ≡ f i
+      go zero h k = absurd omega
+      go (suc m) h k = elim (dec_lt i.val m) [
+        | yes lt ↦ rw (go m omega lt, at_index f (mk m h),
+            off (mk m h) λ e. omega (ap (λ x. x.val) e), add-zero)
+        | no ge ↦ rw (before m omega, zero-add, at_index f (mk m h)) (ap f (val_path omega))
+      ]
+
+  -- Sum the first m rows before or after summing the columns.
+  pub transpose : (f : Fin n → Fin n → ℝ) → total (λ i. total (f i)) ≡ total λ j. total λ i. f i j
+  unfolding sum
+  transpose f = go n omega
+    where
+      prefix : ℕ → Fin n → ℝ
+      prefix m j = sum (extend λ i. f i j) m
+
+      go : (m : ℕ) → m ≤ℕ n → sum (extend λ i. total (f i)) m ≡ total (prefix m)
+      go zero h = sym (total_const 𝟘 ∙ mul-zero _)
+      go (suc m) h =
+          let i = mk m h in
+          rw (go m omega, at_index (λ i. total (f i)) i)
+            (sym (
+              ap total (fun_ext λ j. ap (λ w. prefix m j + w) (at_index (λ i. f i j) i))
+              ∙ total_add (prefix m) (f i)))
+
+  pub total_scale : (c : ℝ) (f : Fin n → ℝ) → total (λ i. c * f i) ≡ c * total f
+  total_scale c f = ap (λ h. sum h n) (fun_ext λ k. scale k (dec_lt k n)) ∙ sum-scale c (extend f) n
+    where
+      scale : (k : ℕ) (d : Dec (k <ℕ n)) → at (λ i. c * f i) k d ≡ c * at f k d
+      scale k (yes _) = refl
+      scale k (no _) = sym (mul-zero _)
