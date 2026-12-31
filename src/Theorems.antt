@@ -17,8 +17,8 @@ use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
-    Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
-    token_bucket_curve
+    Flow, HasArrivalCurve, HasServiceCurve, HorizontalDeviation, Nondecreasing, VerticalDeviation,
+    rate_latency_curve, token_bucket_curve
 use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
     Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
@@ -1417,6 +1417,27 @@ pub backlog_bound : (A D : Flow) (α β : ℕ → ℕ) (B : ℕ)
     → VerticalDeviation α β B
     → (t : ℕ) → A.cum t - D.cum t ≤ B
 backlog_bound = NetworkCalculus.backlog_bound
+
+-- Horizontal deviation bounds virtual delay (Le Boudec & Thiran 2001, Theorem 1.4.2).
+pub delay_bound : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → (t : ℕ) → A.cum t ≤ D.cum (t + d)
+delay_bound = NetworkCalculus.delay_bound
+
+-- The same bound read at output time u.
+pub delay_bound_at_output : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → (u : ℕ) → d ≤ u
+    → A.cum (u - d) ≤ D.cum u
+delay_bound_at_output = NetworkCalculus.delay_bound_at_output
 
 -- Rate-latency token-bucket backlog formula: `A(t) - D(t) ≤ b + r * T` (Corollary 1.4.1).
 pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)

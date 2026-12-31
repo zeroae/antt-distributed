@@ -5,6 +5,7 @@ pub mod GCounter
 pub mod BoundedCounter
 pub mod FencedDedup
 pub mod TrueTimeCert
+pub mod VirtualDelay
 pub mod RegisterCap
 pub mod Door
 pub mod Lock
