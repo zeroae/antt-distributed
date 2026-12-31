@@ -3,9 +3,9 @@
 -- Kung and Robinson (1981), §3.1. The first three pairs each admit just one alternative.
 from Prim.Native.Nat use ℕ, ◌+◌
 from distributed.Consistency.Optimistic use
-    Action, Allowed, BeforeRead, Completed, Consistent, Earlier, Ordered, OrderedWrites,
-    ParallelWrites, State, Transaction, Valid, advance, checked, initial, optimistic, publish, read,
-    read_copy, replay, stage, validate
+    Action, Allowed, BeforeRead, Completed, ConsistentEffects, Ordered, OrderedWrites,
+    ParallelWrites, State, Transaction, Valid, ValidInOrder, advance, checked, initial, optimistic,
+    publish, read, read_copy, replay, stage, validate
 from distributed.Network.Channel use InList, here, there
 from distributed.Theorems use serial_equivalence
 from distributed.Transition.LTS use Exec, nil, step
@@ -98,15 +98,16 @@ one_complete = record {
   successful = elim [ false ↦ λ m. refl | true ↦ λ m. refl ];
 }
 
-pub one_semantics : Consistent dependent one
+pub one_semantics : ConsistentEffects dependent one
 one_semantics false d inputs x = refl
 one_semantics true d inputs x = ap (λ n. n + 1) (inputs 3 tt 4 (there (there (there here))))
 
-pair_order :
-    {X V : Type 0} (tx : Bool → Transaction X V) → Earlier (tx false) (tx true) → Ordered tx order
+pair_order : {X V : Type 0} (tx : Bool → Transaction X V)
+    → ValidInOrder (tx false) (tx true)
+    → Ordered tx order
 pair_order tx h = (pair, (λ j m. elim m [ ], tt))
   where
-    pair : (j : Bool) → InList j [ true ] → Earlier (tx false) (tx j)
+    pair : (j : Bool) → InList j [ true ] → ValidInOrder (tx false) (tx j)
     pair true here = h
     pair j (there m) = elim m [ ]
 
@@ -189,7 +190,7 @@ two_complete = record {
   successful = elim [ false ↦ λ m. refl | true ↦ λ m. refl ];
 }
 
-pub two_semantics : Consistent replace two
+pub two_semantics : ConsistentEffects replace two
 two_semantics false d inputs x = refl
 two_semantics true d inputs x = refl
 
@@ -287,7 +288,7 @@ three_complete = record {
   successful = elim [ false ↦ λ m. refl | true ↦ λ m. refl ];
 }
 
-pub three_semantics : Consistent separate three
+pub three_semantics : ConsistentEffects separate three
 three_semantics false d inputs false = refl
 three_semantics false d inputs true = refl
 three_semantics true d inputs false = refl
@@ -397,7 +398,7 @@ copies_complete = record {
   successful = elim [ false ↦ λ m. refl | true ↦ λ m. refl ];
 }
 
-pub copy_semantics : Consistent (copied true) copies
+pub copy_semantics : ConsistentEffects (copied true) copies
 copy_semantics false d inputs x = ap (λ a. (1, a.1)) (inputs 0 tt (0, 0) here)
 copy_semantics true d inputs x = ap (λ a. (a.0, 1)) (inputs 1 tt (0, 0) (there here))
 
@@ -432,7 +433,7 @@ lost_update = (refl, refl, refl, conflict, missed)
 -- retained field. Test the contract on the state after the first update.
 pub unrecorded_copy : (xs : List (ℕ × Action Bool (Unit {0}) Fields))
     → ((n : ℕ) (x : Unit {0}) (v : Fields) → ¬ InList (n, read true x v) xs)
-    → ¬ Consistent (copied false) xs
+    → ¬ ConsistentEffects (copied false) xs
 unrecorded_copy xs absent sem =
     let e = sem true (λ x. (1, 0)) (λ n x v m. absurd (absent n x v m)) tt in
     omega (ap (λ a. a.0) e)
@@ -489,7 +490,7 @@ one_success = record {
     passed true here = refl
     passed i (there m) = elim m [ ]
 
-pub failure_semantics : Consistent rejected failure
+pub failure_semantics : ConsistentEffects rejected failure
 failure_semantics false d inputs x = refl
 failure_semantics true d inputs x = ap (λ n. n + 1) (inputs 1 tt 0 (there here))
 

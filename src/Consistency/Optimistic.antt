@@ -69,8 +69,8 @@ mod _ {ℓ} {Obj V : Type ℓ} where
   abbrev pub Valid : Transaction Obj V → Transaction Obj V → Type ℓ
   Valid i j = BeforeRead i j ⊎ (OrderedWrites i j ⊎ ParallelWrites i j)
 
-  abbrev pub Earlier : Transaction Obj V → Transaction Obj V → Type ℓ
-  Earlier i j = (i.number Z.< j.number) × Valid i j
+  abbrev pub ValidInOrder : Transaction Obj V → Transaction Obj V → Type ℓ
+  ValidInOrder i j = (i.number Z.< j.number) × Valid i j
 
 mod _ {ℓ} {Id Obj V : Type ℓ} where
   abbrev pub initial : (Obj → V) → State Id Obj V
@@ -119,18 +119,19 @@ mod _ {ℓ} {Id Obj V : Type ℓ} where
       × (s.approved i ≡ true)
   Allowed tx s idle = Unit
 
-  pub data Move (ids : Discrete Id) (eq : Discrete Obj) (tx : Id → Transaction Obj V)
+  pub data OptimisticTransition (ids : Discrete Id) (eq : Discrete Obj)
+      (tx : Id → Transaction Obj V)
       : State Id Obj V → ℕ × Action Id Obj V → State Id Obj V → Type ℓ where
     checked : {s : State Id Obj V} {a : Action Id Obj V}
         → Allowed tx s a
-        → Move ids eq tx s (s.clock, a) (advance ids eq s a)
+        → OptimisticTransition ids eq tx s (s.clock, a) (advance ids eq s a)
 
   abbrev pub optimistic : Discrete Id → Discrete Obj → (Id → Transaction Obj V) → LTS {ℓ, ℓ}
   optimistic ids eq tx = record {
     State = State Id Obj V;
     Action = ℕ × Action Id Obj V;
     Init = λ s. s ≡ initial s.shared;
-    Step = Move ids eq tx;
+    Step = OptimisticTransition ids eq tx;
   }
 
   -- All attempts have a decision in the trace. Successful ones have a later
@@ -156,15 +157,15 @@ mod _ {ℓ} {Id Obj V : Type ℓ} where
   -- Shared inputs include any contents copied and retained by a partial
   -- update. The hypothesis concerns every database agreeing with the actual
   -- reads. It mentions neither transaction numbers nor a serial computation.
-  abbrev pub Consistent : (Id → Transaction Obj V) → List (ℕ × Action Id Obj V) → Type ℓ
-  Consistent tx xs =
+  abbrev pub ConsistentEffects : (Id → Transaction Obj V) → List (ℕ × Action Id Obj V) → Type ℓ
+  ConsistentEffects tx xs =
       (i : Id) (d : Obj → V)
       → ((n : ℕ) (x : Obj) (v : V) → InList (n, read i x v) xs → d x ≡ v)
       → (x : Obj) → (tx i).run d x ≡ get_or ((tx i).staged x) (d x)
 
   abbrev pub Ordered : (Id → Transaction Obj V) → List Id → Type ℓ
   Ordered tx [] = Unit
-  Ordered tx (i ∷ is) = ((j : Id) → InList j is → Earlier (tx i) (tx j)) × Ordered tx is
+  Ordered tx (i ∷ is) = ((j : Id) → InList j is → ValidInOrder (tx i) (tx j)) × Ordered tx is
 
   abbrev pub replay : (Id → Transaction Obj V) → List Id → (Obj → V) → Obj → V
   replay tx [] d = d
@@ -464,7 +465,7 @@ mod _ {ℓ} {Id Obj V : Type ℓ} where
         value (some w) e = survives p cover x n v w e sample (before i p first (w, e)) future
 
     serial :
-        Consistent tx xs
+        ConsistentEffects tx xs
         → (is : List Id) (d : Obj → V) → Ordered tx is
         → ((i : Id) → InList i is → (tx i).passed ≡ true)
         → Covered is
@@ -486,7 +487,7 @@ mod _ {ℓ} {Id Obj V : Type ℓ} where
       (xs : List (ℕ × Action Id Obj V)) (t : State Id Obj V) (order : List Id)
       → Exec (optimistic ids eq tx) (initial d) xs t
       → Completed tx xs t order
-      → Consistent tx xs
+      → ConsistentEffects tx xs
       → Ordered tx order
       → t.shared ≡ replay tx order d
   serial_equivalence ids eq tx d xs t order ex done semantics valid =

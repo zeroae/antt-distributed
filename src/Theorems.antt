@@ -1105,12 +1105,14 @@ causal_implies_mr = Axiomatic.causal_implies_mr
 -- Kung and Robinson (1981), §3, equation (1) and §3.1. Each pair in the
 -- increasing list of successful attempts may use any of the three cases.
 -- The serial functions are evaluated on the current database at each turn.
-pub serial_equivalence {ℓ} : {Id Obj V : Type ℓ}
-    (ids : Discrete Id) (eq : Discrete Obj) (tx : Id → Optimistic.Transaction Obj V)
-    (d : Obj → V) (xs : List (ℕ × Optimistic.Action Id Obj V)) (t : Optimistic.State Id Obj V)
-    (order : List Id)
+pub serial_equivalence {ℓ} :
+    {Id Obj V : Type ℓ} (ids : Discrete Id) (eq : Discrete Obj)
+    (tx : Id → Optimistic.Transaction Obj V) (d : Obj → V)
+    (xs : List (ℕ × Optimistic.Action Id Obj V)) (t : Optimistic.State Id Obj V) (order : List Id)
     → Exec (Optimistic.optimistic ids eq tx) (Optimistic.initial d) xs t
-    → Optimistic.Completed tx xs t order → Optimistic.Consistent tx xs → Optimistic.Ordered tx order
+    → Optimistic.Completed tx xs t order
+    → Optimistic.ConsistentEffects tx xs
+    → Optimistic.Ordered tx order
     → t.shared ≡ Optimistic.replay tx order d
 serial_equivalence = Optimistic.serial_equivalence
 
