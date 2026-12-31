@@ -416,9 +416,10 @@ mod _ {ℓ} {V : Type ℓ} (G : Graph V) where
       let result = track ex (token_at w h) (positive, present, omega (bound w)) in
       (result.0, result.1, omega result.2)
     where
-      track : {s t : V → ℕ} {xs : List (V × V)} (run : Exec (unit_lts G x) s xs t) (p : Token V)
+      track :
+          {s t : V → ℕ} {xs : List (V × V)} (execution : Exec (unit_lts G x) s xs t) (p : Token V)
           → within L s p
-          → within L t (follow_token run p)
+          → within L t (follow_token execution p)
       track nil p valid = valid
       track {s} (step (move {u = u} {v = v} ok) rest) p valid =
           track rest (advance s u v p) (advance_within L s u v ok p valid)
