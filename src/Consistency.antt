@@ -2,7 +2,7 @@
 
 -- Consistency and isolation models: histories, linearizability, linearization points and
 -- locality, axiomatic isolation, read models, the history that the clients of a network see, and
--- strong eventual consistency of replicas.
+-- strong eventual consistency of replicas, including a bounded counter.
 pub mod History
 pub mod Linearizability
 pub mod HistoryParts
@@ -11,5 +11,6 @@ pub mod Locality
 pub mod Axiomatic
 pub mod Store
 pub mod Replicas
+pub mod BoundedCounter
 pub mod NetworkHistory
 pub mod ReplicaRounds
