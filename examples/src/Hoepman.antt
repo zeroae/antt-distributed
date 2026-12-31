@@ -1,0 +1,39 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from distributed.Matching.Hoepman use Committed, Started, commit
+from std.List use [], ◌∷◌
+from distributed.Transition.LTS use Exec
+from distributed.Matching.Hoepman use protocol, initial, play, execute, start, receive
+from distributed.Matching.Hoepman use Order, tied_order, candidate, awake
+from distributed_examples.Matching use ab, single
+from reals.Dedekind use ℝ
+from reals.Dedekind.RealField use ℝ_field
+from reals.Field.CompleteField use 𝟘, ◌<◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+mod _ (w : ℝ) (pos : 𝟘 < w) where
+  abbrev order : Order (single w pos)
+  order = tied_order (single w pos) (λ e f. refl)
+
+  pub crossed_start : (candidate (single w pos) order awake 0 ≡ some ab)
+      × (candidate (single w pos) order awake 1 ≡ some ab)
+      × (candidate (single w pos) order awake 2 ≡ none)
+  unfolding std.Option.discrete std.Option.Dec-some distributed.Matching.Sequential.incident_dec native.Decide.ℕ_discrete
+  crossed_start = (refl, refl, refl)
+
+  abbrev graph : distributed.Matching.Sequential.Graph
+  graph = single w pos
+
+  pub crossed : Exec (protocol graph order) initial
+      [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ]
+      (play graph order initial [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ])
+  unfolding std.Bool.decide std.Logic.Dec.and native.Decide.dec_lt std.Option.discrete std.HLevel.×_discrete native.Decide.ℕ_discrete distributed.Matching.Sequential.incident_dec std.Option.Dec-some
+  crossed = execute graph order initial _ refl
+
+  pub crossed_agree :
+      let z = play graph order initial [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ] in
+      Committed graph z.mail 0 ab × Committed graph z.mail 1 ab × Started z.mail 2
+  unfolding std.Bool.decide std.Logic.Dec.and native.Decide.dec_lt std.Option.discrete std.HLevel.×_discrete native.Decide.ℕ_discrete distributed.Matching.Sequential.incident_dec std.Option.Dec-some
+  crossed_agree = let z = play graph order initial [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ] in
+      (commit graph order z.mail 0 ab refl refl, commit graph order z.mail 1 ab refl refl, refl)

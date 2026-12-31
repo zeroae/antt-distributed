@@ -24,3 +24,4 @@ pub mod LiptonEX1
 pub mod LiptonEX4
 pub mod Auction
 pub mod Matching
+pub mod Hoepman

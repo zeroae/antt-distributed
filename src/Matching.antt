@@ -2,3 +2,4 @@
 
 -- Weighted matching on finite undirected graphs.
 pub mod Sequential
+pub mod Hoepman
