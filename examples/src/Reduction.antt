@@ -1,0 +1,43 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Lipton (1975), §§2–3. A statement is identified by its process and position.
+from distributed.Transition.LTS use Exec, LTS, Reachable, nil, step
+from distributed.Transition.Reduction use BothMover, Exchange, Program, exchange_of_effects, program_lts
+from std.Bool use Bool, Bool-discrete, false, false≢true, true
+from std.List use ◌∷◌, []
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- Both positions in both processes run the same instruction. It branches on the value
+-- of a flag. With the flag set only the calling process goes on to the second position.
+abbrev pub branch : Program
+branch = record {
+  Process = Bool;
+  Position = Bool;
+  Value = Bool;
+  same = Bool-discrete;
+  start = λ _. false;
+  Initial = λ v. v ≡ true;
+  effect = λ f v dest w. (dest ≡ v) × (w ≡ v);
+}
+
+abbrev pub machine : LTS {0, 0}
+machine = program_lts branch
+
+pub only_caller_advances :
+    Reachable machine (λ p. p, true)
+    × ((t : machine.State) → machine.Step (λ p. p, true) (true, false) t → ⊥)
+only_caller_advances =
+    (((λ _. false, true), [ (true, false) ], (refl, refl), path),
+     λ t h. false≢true (sym h.0))
+  where
+    path : Exec machine (λ _. false, true) [ (true, false) ] (λ p. p, true)
+    path = step (refl, (refl, refl), elim [ false ↦ λ _. refl | true ↦ λ ne. absurd (ne refl) ]) nil
+
+-- Neither process changes the flag, so the two tests can trade places in either
+-- direction. Each keeps the branch it took in the original execution.
+pub branch_moves_both_ways : (f : machine.Action) → BothMover branch f
+branch_moves_both_ways f = (λ h. swap f h, λ h. swap h f)
+  where
+    swap : (a b : machine.Action) → Exchange branch a b
+    swap a b = exchange_of_effects branch a b
+      λ v w z p q x y. (v, (y.0 ∙ x.1, refl), (x.0, y.1 ∙ x.1))

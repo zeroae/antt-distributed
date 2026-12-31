@@ -1,0 +1,84 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Richard J. Lipton, "Reduction: A Method of Proving Properties of Parallel Programs"
+-- (CACM 1975), §§2–3.
+from distributed.Transition.LTS use LTS, Reachable
+from std.HLevel use Discrete
+from std.Logic use if_neg, if_pos, ite, ◌≢◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- A statement is a position in one process. Its effect relates the old valuation to
+-- the next position and the new valuation. A branch may choose its target from the
+-- values it reads, and a loop may return to a position already visited. A position
+-- with no effect, for instance the end of a process, admits no transition.
+pub record Program : Type 1 where
+  pub Process : Type 0
+  pub Position : Type 0
+  pub Value : Type 0
+  pub same : Discrete Process
+  pub start : Process → Position
+  pub Initial : Value → Type 0
+  pub effect : Process × Position → Value → Position → Value → Type 0
+
+-- Control is separate from the program variables. Only the owner acts. As in §2,
+-- a blocked statement contributes no action to an execution.
+abbrev pub program_lts : Program → LTS {0, 0}
+program_lts M = record {
+  State = (M.Process → M.Position) × M.Value;
+  Action = M.Process × M.Position;
+  Init = λ s. (s.0 ≡ M.start) × M.Initial s.1;
+  Step = λ s f t.
+    (s.0 f.0 ≡ f.1)
+    × M.effect f s.1 (t.0 f.0) t.1
+    × ((q : M.Process) → q ≢ f.0 → t.0 q ≡ s.0 q);
+}
+
+-- The mover laws (§3, p. 719) need only hold after an executable prefix. In
+-- particular they do not assume the exchanged order can execute. We return the
+-- very same endpoint u, control included, so any continuation still fits.
+mod _ (M : Program) where
+  abbrev pub Exchange : (program_lts M).Action → (program_lts M).Action → Type 0
+  Exchange f h = f.0 ≢ h.0 → (s t u : (program_lts M).State)
+      → Reachable (program_lts M) s
+      → (program_lts M).Step s f t
+      → (program_lts M).Step t h u
+      → (v : (program_lts M).State) × (program_lts M).Step s h v × (program_lts M).Step v f u
+
+  abbrev pub RightMover : (program_lts M).Action → Type 0
+  RightMover f = (h : (program_lts M).Action) → Exchange f h
+
+  abbrev pub LeftMover : (program_lts M).Action → Type 0
+  LeftMover g = (h : (program_lts M).Action) → Exchange h g
+
+  abbrev pub BothMover : (program_lts M).Action → Type 0
+  BothMover f = RightMover f × LeftMover f
+
+  -- A sufficient test using just the effects. The target of each statement stays
+  -- with that statement when they trade places. For the new intermediate control,
+  -- take the final positions except that f's process is still where it began.
+  pub exchange_of_effects : (f h : (program_lts M).Action)
+      → ((v w z : M.Value) (p q : M.Position)
+         → M.effect f v p w → M.effect h w q z
+         → (y : M.Value) × M.effect h v q y × M.effect f y p z)
+      → Exchange f h
+  exchange_of_effects f h swap ne s t u _ a b =
+      let apart : h.0 ≢ f.0 = λ e. ne (sym e) in
+      let crossed = swap s.1 t.1 u.1 (u.0 f.0) (mid h.0)
+                      (rw (b.2 f.0 ne) a.1) (rw (kept h.0 apart) b.1) in
+      ((mid, crossed.0),
+       (sym (a.2 h.0 apart) ∙ b.0, crossed.1, before),
+       (ready ∙ a.0, crossed.2, λ q d. sym (kept q d)))
+    where
+      mid : M.Process → M.Position
+      mid q = ite (M.same q f.0) (s.0 q) (u.0 q)
+
+      ready : mid f.0 ≡ s.0 f.0
+      ready = if_pos (M.same f.0 f.0) refl _ _
+
+      kept : (q : M.Process) → q ≢ f.0 → mid q ≡ u.0 q
+      kept q n = if_neg (M.same q f.0) n _ _
+
+      before : (q : M.Process) → q ≢ h.0 → mid q ≡ s.0 q
+      before q n = elim (M.same q f.0) [
+          yes e ↦ if_pos (M.same q f.0) e _ _
+        | no k ↦ kept q k ∙ b.2 q n ∙ a.2 q k ]
