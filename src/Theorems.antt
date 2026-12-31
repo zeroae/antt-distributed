@@ -29,7 +29,9 @@ use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
 use distributed.Consistency.BoundedCounter
-from distributed.Consistency.BoundedCounter use Population, bounded_counter
+from distributed.Consistency.BoundedCounter use
+    Population, account, bounded_counter, decremented, delivered_events, incremented, origins,
+    rights, value
 from distributed.Consistency.History use SeqExec, SeqSpec
 use distributed.Consistency.Linearizability
 from distributed.Consistency.Linearizability use
@@ -124,7 +126,8 @@ from distributed.Transition.Temporal use
     WeakFair, items, observe_seq, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
-from native.Int use ℤ
+use native.Int as Z
+from native.Int use diff, ℤ
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -1161,6 +1164,31 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       → FairChannels P.same (bounded_counter P K) r.0
       → StrongEventualConsistency P.same (bounded_counter P K) r.0
   counter_with_fair_channels = BoundedCounter.counter_with_fair_channels P K
+
+  -- Balegas et al. (SRDS 2015, §II and companion report, §III.B). A writer knows
+  -- its own spending and may be missing incoming transfers. The two bounds hold at
+  -- every position, even if no state ever arrives. Each update counts once, with the
+  -- decision made at its origin (origins_exact, delivered_exact and counted_once).
+  pub conservative_rights : (r : Run (replica_lts P.same (bounded_counter P K))) (n : ℕ) (i : Proc)
+      → (bounded_counter P K).read ((r.0.state n).replica i).state (rights i)
+        Z.≤ (bounded_counter P K).read (account P (origins P K r n)) (rights i)
+  conservative_rights = BoundedCounter.conservative_rights P K
+
+  pub local_safety : (r : Run (replica_lts P.same (bounded_counter P K))) (n : ℕ) (p : Proc)
+      → let seen = delivered_events P K r n p in
+        (decremented P seen ≤ incremented P seen)
+        × ((bounded_counter P K).read ((r.0.state n).replica p).state value
+            ≡ K Z.+ diff (incremented P seen) (decremented P seen))
+        × (K Z.≤ (bounded_counter P K).read ((r.0.state n).replica p).state value)
+  local_safety = BoundedCounter.local_safety P K
+
+  pub global_safety : (r : Run (replica_lts P.same (bounded_counter P K))) (n : ℕ)
+      → let all = origins P K r n in
+        (decremented P all ≤ incremented P all)
+        × ((bounded_counter P K).read (account P all) value
+            ≡ K Z.+ diff (incremented P all) (decremented P all))
+        × (K Z.≤ K Z.+ diff (incremented P all) (decremented P all))
+  global_safety = BoundedCounter.global_safety P K
 
 -- Every finite execution from an initial state goes on as a strongly eventually consistent run, whoever
 -- has crashed. The run begins with the very execution given, whose last state is at position `e`

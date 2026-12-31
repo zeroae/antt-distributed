@@ -1,22 +1,27 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The bounded counter of Balegas et al. (SRDS 2015).
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, suc, ◌≤◌ as ◌≤ℕ◌
 from distributed.Consistency.BoundedCounter use
-    Population, bounded_counter, counter_semilattice, counter_strong_convergence,
+    Descending, Population, Suffix, account, bounded_counter, componentwise, conservative_rights,
+    counted_once, counter_semilattice, counter_strong_convergence,
     counter_strong_eventual_consistency, counter_with_fair_channels, decrement, decrement_reads,
-    increment, increment_reads, insufficient_rights, other_writer_unchanged, rights, start_reads,
-    transfer, transfer_preserves_value, transfer_reads, value
+    decremented, delivered_account, delivered_events, delivered_exact, global_safety, increment,
+    increment_reads, incremented, insufficient_rights, local_safety, origins, origins_exact,
+    other_writer_unchanged, rights, start_reads, transfer, transfer_preserves_value, transfer_reads,
+    value, writer_latest
 from distributed.Consistency.Replicas use
-    EventualDelivery, FairChannels, MonotonicSemilattice, Object, ReplicaAct, Replicas, SameUpdates,
-    StrongEventualConsistency, do_merge, do_send, do_update, replica_lts
-from distributed.Network.Channel use here, there
+    Delivered, EventualDelivery, FairChannels, MonotonicSemilattice, Object, ReplicaAct, Replicas,
+    SameUpdates, StateWithCausalHistory, StrongEventualConsistency, Update, do_crash, do_merge,
+    do_read, do_recover, do_send, do_update, replica_lts
+from distributed.Network.Channel use InList, here, there
 from distributed.Transition.LTS use Exec, LTS, Trace, nil, step
 from distributed.Transition.Temporal use Run, exec_to_fragment
 from native.Decide use dec_le
-from native.Int use computes, neg_of_nat, of_nat, ℤ, ◌+◌, ◌-◌, ◌≤◌
+from native.Int use computes, diff, neg_of_nat, of_nat, ℤ, ◌+◌, ◌-◌, ◌≤◌
 from std.Bool use Bool, Bool-discrete, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use ◌↔◌
 from std.Path use refl, ◌≡◌
 
 abbrev pub pair : Population Bool
@@ -120,6 +125,45 @@ pub spent_only_once :
     × (held 10 false ≡ held 9 false)
 unfolding computes dec_le exec_to_fragment
 spent_only_once = (refl, refl, refl)
+
+-- The sender's refused decrement and the recipient's two refused decrements and
+-- refused transfer count for zero. Delivering the same message twice adds nothing.
+pub replay_totals :
+    let all = origins pair (neg_of_nat 1) replay 10 in
+    (map (λ e. e.accepted) (all false) ≡ [ false, true, false, false ])
+    × (incremented pair all ≡ 1)
+    × (decremented pair all ≡ 1)
+    × ((account pair all).R true false ≡ 1)
+    × ((account pair all).R false true ≡ 0)
+    × ((account pair all).U true ≡ 0)
+    × ((account pair all).U false ≡ 1)
+unfolding dec_le exec_to_fragment
+replay_totals = (refl, refl, refl, refl, refl, refl, refl)
+
+-- Two identical decrements by the same writer. A crash keeps its state, a read
+-- consumes a method number, and neither decrement ever reaches the other replica.
+abbrev recovery_trace : (xs : List (ReplicaAct counter)) × Trace (replica_lts pair.same counter) xs
+recovery_trace = (_, (initial counter, _, (λ i. refl, λ i. refl, λ i. refl, refl),
+    do_update {p = true} {a = increment 2} refl
+      ▷ do_update {p = true} {a = decrement 1} refl
+      ▷ do_crash {p = true} refl
+      ▷ do_recover {p = true} refl
+      ▷ do_read {p = true} refl
+      ▷ do_update {p = true} {a = decrement 1} refl
+      ▷ do_crash {p = true} refl
+      ▷ nil))
+
+abbrev pub recovery : Run (replica_lts pair.same counter)
+unfolding exec_to_fragment
+recovery = (exec_to_fragment recovery_trace.1.3, recovery_trace.1.2)
+
+pub equal_requests_count_separately :
+    let all = origins pair (neg_of_nat 1) recovery 8 in
+    (map (λ e. e.event.number) (all true) ≡ [ 4, 2, 1 ])
+    × (decremented pair all ≡ 2)
+    × (all false ≡ [])
+unfolding dec_le exec_to_fragment
+equal_requests_count_separately = (refl, refl, refl)
 
 -- SRDS Figure 2. The first site sends its two transfers and its decrement together.
 -- Each peer merges that message before decrementing, then sends its own state.
@@ -244,3 +288,60 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       → FairChannels P.same o r.0
       → StrongEventualConsistency P.same o r.0
   with_fair_channels = counter_with_fair_channels P K
+
+  -- Each writer's list accounts for exactly its delivered updates, even if the causal
+  -- history contains several copies of the same event.
+  pub all_writer_updates :
+      (r : Run (replica_lts P.same o)) (n : ℕ) (i : Proc) (u : Update Proc o.Args)
+      → ((u.by ≡ i) × Delivered o (r.0.state n) i u)
+        ↔ InList u (map (λ e. e.event) (origins P K r n i))
+  all_writer_updates = origins_exact P K
+
+  pub delivered_once :
+      (r : Run (replica_lts P.same o)) (n : ℕ) (p i : Proc) (u : Update Proc o.Args)
+      → ((u.by ≡ i) × Delivered o (r.0.state n) p u)
+        ↔ InList u (map (λ e. e.event) (delivered_events P K r n p i))
+  delivered_once = delivered_exact P K
+
+  pub no_repeated_number : (r : Run (replica_lts P.same o)) (n : ℕ) (p i : Proc)
+      → Suffix (delivered_events P K r n p i) (origins P K r n i)
+        × Descending (suc ((r.0.state n).count i)) (origins P K r n i)
+        × Descending (suc ((r.0.state n).count i)) (delivered_events P K r n p i)
+  no_repeated_number = counted_once P K
+
+  pub including_transfers : (r : Run (replica_lts P.same o)) (n : ℕ) (p : Proc)
+      → ((r.0.state n).replica p).state ≡ account P (delivered_events P K r n p)
+  including_transfers = delivered_account P K
+
+  -- Each owner's own row and consumption include all its updates. Even a message
+  -- that has been in transit since before a crash is bounded by those entries.
+  pub writers_and_copies : (r : Run (replica_lts P.same o)) (n : ℕ) (i : Proc)
+      → (((r.0.state n).replica i).state.R i ≡ (account P (origins P K r n)).R i)
+        × (((r.0.state n).replica i).state.U i ≡ (account P (origins P K r n)).U i)
+        × componentwise ((r.0.state n).replica i).state (account P (origins P K r n))
+        × ((m : StateWithCausalHistory o)
+            → InList m (r.0.state n).sent
+            → componentwise m.state (account P (origins P K r n)))
+  writers_and_copies = writer_latest P K
+
+  pub can_only_underestimate : (r : Run (replica_lts P.same o)) (n : ℕ) (i : Proc)
+      → o.read ((r.0.state n).replica i).state (rights i)
+        ≤ o.read (account P (origins P K r n)) (rights i)
+  can_only_underestimate = conservative_rights P K
+
+  -- No delivery hypothesis. The comparison of amounts takes place in ℕ.
+  pub every_read : (r : Run (replica_lts P.same o)) (n : ℕ) (p : Proc)
+      → let seen = delivered_events P K r n p in
+        (decremented P seen ≤ℕ incremented P seen)
+        × (o.read ((r.0.state n).replica p).state value
+            ≡ K + diff (incremented P seen) (decremented P seen))
+        × (K ≤ o.read ((r.0.state n).replica p).state value)
+  every_read = local_safety P K
+
+  -- Count every originating step, even if the writer crashes before sending.
+  pub all_operations : (r : Run (replica_lts P.same o)) (n : ℕ)
+      → let all = origins P K r n in
+        (decremented P all ≤ℕ incremented P all)
+        × (o.read (account P all) value ≡ K + diff (incremented P all) (decremented P all))
+        × (K ≤ K + diff (incremented P all) (decremented P all))
+  all_operations = global_safety P K

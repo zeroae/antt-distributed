@@ -2,21 +2,30 @@
 
 -- Balegas et al., "Extending Eventually Consistent Cloud Databases for Enforcing Numeric
 -- Invariants" (SRDS 2015, section III, Figure 1). K belongs to the object. Only the matrix
--- R and the vector U travel between replicas.
-from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌≤◌
+-- R and the vector U travel between replicas. The final section proves the two lower
+-- bounds of section II following the companion report, section III.B.
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Consistency.Replicas use
-    EventualDelivery, FairChannels, MonotonicSemilattice, Object, StrongConvergence,
-    StrongEventualConsistency, delivery_gives_strong_eventual_consistency,
-    fair_channels_give_strong_eventual_consistency, replica_lts, strong_convergence
-from distributed.Transition.Temporal use Run
+    Delivered, EventualDelivery, FairChannels, MonotonicSemilattice, Object, ReplicaAct,
+    ReplicaStep, Replicas, StateWithCausalHistory, StrongConvergence, StrongEventualConsistency,
+    Update, delivery_gives_strong_eventual_consistency, do_crash, do_merge, do_read, do_recover,
+    do_send, do_update, fair_channels_give_strong_eventual_consistency, merged, put, replica_lts,
+    strong_convergence, update, updated
+from distributed.Network.Channel use
+    InList, here, in_append_inv, in_append_left, in_append_right, in_cons_inv, there
+from distributed.Transition.Temporal use Run, StepOrPause
 from native.Decide use dec_le
 use native.Int as Z
 from native.Int use diff, ℤ
-from native.Nat use le-add_right, le-max_left, le-max_right, le_antisymm, le_refl, le_trans, max-le
+from native.Nat use
+    le-add_right, le-max_left, le-max_right, le_antisymm, le_refl, le_trans, max-eq_left,
+    max-eq_right, max-le
+from std.Bool use Bool, cond, false, true
 from std.HLevel use Discrete
-from std.List use List, [], ◌∷◌
-from std.Logic use if_neg, if_pos, ite
-from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use if_neg, if_pos, inl, inr, ite, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub total {π} : {Proc : Type π} → List Proc → (Proc → ℕ) → ℕ
 total [] f = 0
@@ -326,3 +335,641 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
   counter_with_fair_channels K =
       fair_channels_give_strong_eventual_consistency P.same (bounded_counter K)
         (counter_semilattice K)
+
+-- ---- Accounting for updates at their origin ----
+
+-- Proof data only. A refusal is an event too. The decision belongs to the step that made
+-- the update, even when the same request would succeed in a later state.
+pub record Entry {π} (Proc : Type π) : Type π where
+  pub event : Update Proc (Request Proc)
+  pub accepted : Bool
+
+-- Value counts only successful increments and decrements. In particular, a
+-- transfer contributes zero to both sums, whichever replica receives it.
+abbrev pub created {π} : {Proc : Type π} → Entry Proc → ℕ
+created e =
+    cond e.accepted (elim e.event.args [ increment n ↦ n | decrement _ ↦ 0 | transfer _ _ ↦ 0 ]) 0
+
+abbrev pub consumed {π} : {Proc : Type π} → Entry Proc → ℕ
+consumed e =
+    cond e.accepted (elim e.event.args [ increment _ ↦ 0 | decrement n ↦ n | transfer _ _ ↦ 0 ]) 0
+
+mod _ {π} {Proc : Type π} (P : Population Proc) where
+  abbrev pub incremented : (Proc → List (Entry Proc)) → ℕ
+  incremented L = total P.ids λ i. total (L i) created
+
+  abbrev pub decremented : (Proc → List (Entry Proc)) → ℕ
+  decremented L = total P.ids λ i. total (L i) consumed
+
+  abbrev pub accepts : Payload Proc → Proc → Request Proc → Bool
+  accepts s i (increment n) = true
+  accepts s i (decrement n) = ite (dec_le (debits P s i + n) (credits P s i)) true false
+  accepts s i (transfer n j) =
+      ite (P.same i j) false (ite (dec_le (debits P s i + n) (credits P s i)) true false)
+
+  -- The contribution of this event to column j of its writer's row.
+  abbrev pub written : Proc → Entry Proc → ℕ
+  written j e =
+      cond e.accepted
+        (elim e.event.args [
+          | increment n ↦ at_index P.same e.event.by n j
+          | decrement _ ↦ 0
+          | transfer n to ↦ at_index P.same to n j
+        ])
+        0
+
+  abbrev pub account : (Proc → List (Entry Proc)) → Payload Proc
+  account L = record { R = λ i j. total (L i) (written j); U = λ i. total (L i) consumed }
+
+-- ---- A replica sees a prefix of each writer's updates ----
+
+-- In newest-first order a prefix of the run gives a suffix of the list. Two such views
+-- of a single writer always compare, even if their last updates changed no entries.
+pub data Suffix {π} {A : Type π} (xs : List A) : List A → Type π where
+  current : Suffix xs xs
+  earlier : {e : A} {ys : List A} → Suffix xs ys → Suffix xs (e ∷ ys)
+
+compare {π} :
+    {A : Type π} {xs ys zs : List A} → Suffix xs zs → Suffix ys zs → Suffix xs ys ⊎ Suffix ys xs
+compare current b = inr b
+compare (earlier a) current = inl (earlier a)
+compare (earlier a) (earlier b) = compare a b
+
+include_event {π} : {Proc : Type π} {xs ys : List (Entry Proc)} {u : Update Proc (Request Proc)}
+    → Suffix xs ys
+    → InList u (map (λ e. e.event) xs)
+    → InList u (map (λ e. e.event) ys)
+include_event current h = h
+include_event (earlier a) h = there (include_event a h)
+
+-- The method numbers distinguish even identical requests at a writer. Reads and merges
+-- consume numbers too, so these inequalities need not be tight.
+abbrev pub Descending {π} : {Proc : Type π} → ℕ → List (Entry Proc) → Type 0
+Descending b [] = 0 ≤ b
+Descending b (e ∷ xs) = (e.event.number < b) × Descending e.event.number xs
+
+mod _ {π} {Proc : Type π} where
+  raise_bound : (xs : List (Entry Proc)) (a b : ℕ) → a ≤ b → Descending a xs → Descending b xs
+  raise_bound [] a b le h = omega
+  raise_bound (e ∷ xs) a b le h = (omega h.0, h.1)
+
+  descending_suffix :
+      {xs ys : List (Entry Proc)} (b : ℕ) → Suffix xs ys → Descending b ys → Descending b xs
+  descending_suffix b current h = h
+  descending_suffix {xs} b (earlier {e = e} a) h =
+      raise_bound xs e.event.number b (omega h.0) (descending_suffix e.event.number a h.1)
+
+mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
+  abbrev counter : Object {π, π, π, π, 0} Proc
+  counter = bounded_counter P K
+
+  abbrev pub origin : Replicas counter → Proc → Request Proc → Entry Proc
+  origin c p a = record {
+    event = record { by = p; number = suc (c.count p); args = a };
+    accepted = accepts P (c.replica p).state p a;
+  }
+
+  -- Each update contributes once, to its own writer's list. Nothing else, in particular
+  -- no merge, contributes. The lists run newest first.
+  abbrev pub advance :
+      Replicas counter
+      → Option (ReplicaAct counter)
+      → (Proc → List (Entry Proc))
+      → Proc
+      → List (Entry Proc)
+  advance c (some (update p a)) L = put P.same p (origin c p a ∷ L p) L
+  advance c _ L = L
+
+  abbrev pub origins : Run (replica_lts P.same counter) → ℕ → Proc → List (Entry Proc)
+  origins r zero = λ i. []
+  origins r (suc n) = advance (r.0.state n) (r.0.act n) (origins r n)
+
+  abbrev View : Type π
+  View = StateWithCausalHistory counter
+
+  abbrev Lists : Type π
+  Lists = Proc → List (Entry Proc)
+
+  total_le : (is : List Proc) (f g : Proc → ℕ) → ((i : Proc) → f i ≤ g i) → total is f ≤ total is g
+  total_le [] f g le = omega
+  total_le (i ∷ is) f g le = omega (le i, total_le is f g le)
+
+  -- If a view grows but i's own row and consumption stay put, i can only have
+  -- gained incoming transfers. This works for one replica and for the global totals.
+  rights_grow : (x y : Payload Proc) (i : Proc)
+      → componentwise x y
+      → x.R i ≡ y.R i
+      → x.U i ≡ y.U i
+      → counter.read x (rights i) Z.≤ counter.read y (rights i)
+  rights_grow x y i h row used = omega (Z.linear, h.0 i i,
+      total_le P.ids (λ j. transferred P x j i) (λ j. transferred P y j i) incoming,
+      ap (λ f. total P.ids λ j. ite (P.same i j) 0 (f j)) row)
+    where
+      incoming : (j : Proc) → transferred P x j i ≤ transferred P y j i
+      incoming j = go (P.same j i)
+        where
+          go : (d : Dec (j ≡ i)) → ite d 0 (x.R j i) ≤ ite d 0 (y.R j i)
+          go (yes _) = omega
+          go (no _) = h.0 j i
+
+  abbrev Funded : Payload Proc → Proc → Type 0
+  Funded s i = debits P s i ≤ credits P s i
+
+  lift_funding : (x y : Payload Proc) (i : Proc)
+      → componentwise x y
+      → x.R i ≡ y.R i
+      → x.U i ≡ y.U i
+      → Funded x i
+      → Funded y i
+  lift_funding x y i h row used f = omega (Z.linear, rights_grow x y i h row used)
+
+  -- At its own update the writer either gains rights, spends within its balance,
+  -- or leaves the payload unchanged.
+  funded_update :
+      (s : Payload Proc) (i : Proc) (a : Request Proc) → Funded s i → Funded (apply P s i a) i
+  funded_update s i (increment n) h = omega (Z.linear, (increment_reads P K s i n).1)
+  funded_update s i (decrement n) h = elim (dec_le (debits P s i + n) (credits P s i)) [
+    | yes ok ↦ omega (Z.linear, (decrement_reads P K s i n (omega Z.linear)).1)
+    | no ne ↦ rw (insufficient_rights P K s i n λ ok. ne (omega Z.linear)).0 h
+  ]
+  funded_update s i (transfer n j) h = elim (P.same i j) [
+    | yes e ↦ rw (if_pos (P.same i j) e s (if_funded P s i n (add_entry P s i j n))) h
+    | no distinct ↦ elim (dec_le (debits P s i + n) (credits P s i)) [
+      | yes ok ↦ omega (Z.linear, (transfer_reads P K s i j n distinct (omega Z.linear)).0)
+      | no ne ↦ rw ((insufficient_rights P K s i n λ ok. ne (omega Z.linear)).1 j) h
+    ]
+  ]
+
+  -- The amount credited to each entry is determined by the prestate. In particular,
+  -- a refused transfer or decrement contributes zero even if it is delivered later.
+  abbrev Change : Replicas counter → Proc → Request Proc → Payload Proc → Bool → Type π
+  Change c i a s ok =
+      let e = record (origin c i a) { accepted = ok } in
+      ((j : Proc) → s.R i j ≡ written P j e + (c.replica i).state.R i j)
+      × (s.U i ≡ consumed e + (c.replica i).state.U i)
+      × (s.R i i ≡ created e + (c.replica i).state.R i i)
+
+  change : (c : Replicas counter) (i : Proc) (a : Request Proc)
+      → Change c i a (apply P (c.replica i).state i a) (accepts P (c.replica i).state i a)
+  change c i (increment n) = (λ j. omega (at_writer P i (at_index P.same i n j)), omega,
+      omega (at_writer P i (at_index P.same i n i), at_writer P i n))
+  change c i (decrement n) = go (dec_le (debits P s i + n) (credits P s i))
+    where
+      s : Payload Proc
+      s = (c.replica i).state
+
+      go : (d : Dec (debits P s i + n ≤ credits P s i))
+          → Change c i
+              (decrement n)
+              (ite d (record s { U = λ p. s.U p + at_index P.same i n p }) s)
+              (ite d true false)
+      go (yes _) = (λ j. omega, omega (at_writer P i n), omega)
+      go (no _) = (λ j. omega, omega, omega)
+  change c i (transfer n j) = go (P.same i j) (dec_le (debits P s i + n) (credits P s i))
+    where
+      s : Payload Proc
+      s = (c.replica i).state
+
+      go : (d : Dec (i ≡ j)) (f : Dec (debits P s i + n ≤ credits P s i))
+          → Change c i
+              (transfer n j)
+              (ite d s (ite f (add_entry P s i j n) s))
+              (ite d false (ite f true false))
+      go (yes _) _ = (λ q. omega, omega, omega)
+      go (no _) (no _) = (λ q. omega, omega, omega)
+      go (no ne) (yes _) = (λ q. omega (at_writer P i (at_index P.same j n q)), omega,
+          omega (at_writer P i (at_index P.same j n i), elsewhere P j i (λ e. ne (sym e)) n))
+
+  grows : (f : Entry Proc → ℕ) {xs ys : List (Entry Proc)} → Suffix xs ys → total xs f ≤ total ys f
+  grows f current = omega
+  grows f (earlier a) = omega (grows f a)
+
+  -- One list explains i's whole row and consumption, and contains exactly the
+  -- updates by i in this view. Its spending is covered even in this view alone.
+  record Matches (x : View) (i : Proc) (xs : List (Entry Proc)) : Type π where
+    row : (j : Proc) → x.state.R i j ≡ total xs (written P j)
+    funded : Funded x.state i
+    diagonal : x.state.R i i ≡ total xs created
+    used : x.state.U i ≡ total xs consumed
+    history : (u : Update Proc (Request Proc))
+        → ((u.by ≡ i) × InList u x.causal_history) ↔ InList u (map (λ e. e.event) xs)
+
+  abbrev Seen : Lists → View → Type π
+  Seen L x = (i : Proc) → (xs : List (Entry Proc)) × Suffix xs (L i) × Matches x i xs
+
+  -- Each writer sees its full list. Replicas and sent states may lag behind a
+  -- different amount for each writer. No ordering between entire views is needed.
+  record Accounted (L : Lists) (c : Replicas counter) : Type π where
+    numbers : (i : Proc) → Descending (suc (c.count i)) (L i)
+    writers : (i : Proc) → Matches (c.replica i) i (L i)
+    replicas : (p : Proc) → Seen L (c.replica p)
+    sent : (m : View) → InList m c.sent → Seen L m
+
+  -- The new event is at the head of the writer's own list and causal history.
+  latest : (c : Replicas counter) (p : Proc) (a : Request Proc) (xs : List (Entry Proc))
+      → Matches (c.replica p) p xs
+      → Matches (updated counter c p a) p (origin c p a ∷ xs)
+  latest c p a xs h = record {
+    row = λ j. omega ((change c p a).0 j, h.row j);
+    funded = funded_update (c.replica p).state p a h.funded;
+    diagonal = omega ((change c p a).2, h.diagonal);
+    used = omega ((change c p a).1, h.used);
+    history = λ u. (forward u, backward u);
+  }
+    where
+      e : Entry Proc
+      e = origin c p a
+
+      forward : (u : Update Proc (Request Proc))
+          → (u.by ≡ p) × InList u (e.event ∷ (c.replica p).causal_history)
+          → InList u (e.event ∷ map (λ t. t.event) xs)
+      forward u g = elim (in_cons_inv g.1) [
+        | inl eq ↦ subst (λ v. InList v (e.event ∷ map (λ t. t.event) xs)) (sym eq) here
+        | inr old ↦ there ((h.history u).0 (g.0, old))
+      ]
+
+      backward : (u : Update Proc (Request Proc))
+          → InList u (e.event ∷ map (λ t. t.event) xs)
+          → (u.by ≡ p) × InList u (e.event ∷ (c.replica p).causal_history)
+      backward u g = elim (in_cons_inv g) [
+        | inl eq ↦ (ap (λ v. v.by) eq,
+            subst (λ v. InList v (e.event ∷ (c.replica p).causal_history)) (sym eq) here)
+        | inr old ↦ let b = (h.history u).1 old in (b.0, there b.1)
+      ]
+
+  other : (c : Replicas counter) (p : Proc) (a : Request Proc) (i : Proc)
+      → ¬ (p ≡ i)
+      → {xs : List (Entry Proc)} → Matches (c.replica p) i xs
+      → Matches (updated counter c p a) i xs
+  other c p a i ne h =
+      let same = other_writer_unchanged P (c.replica p).state p a i ne in
+      record {
+        funded =
+            lift_funding (c.replica p).state (apply P (c.replica p).state p a) i
+              (update_grows P (c.replica p).state p a).0 (sym same.0) (sym same.1) h.funded;
+        row = λ j. ap (λ f. f j) same.0 ∙ h.row j;
+        diagonal = ap (λ f. f i) same.0 ∙ h.diagonal;
+        used = same.1 ∙ h.used;
+        history = λ u.
+            (λ g. elim (in_cons_inv g.1) [
+              | inl eq ↦ absurd (ne (sym (ap (λ v. v.by) eq) ∙ g.0))
+              | inr old ↦ (h.history u).0 (g.0, old)
+            ],
+              λ g. let b = (h.history u).1 g in (b.0, there b.1));
+      }
+
+  maximum : {xs ys zs : List (Entry Proc)} (f : Entry Proc → ℕ) (a b : ℕ)
+      → a ≡ total xs f
+      → b ≡ total ys f
+      → Suffix xs zs
+      → Suffix ys zs
+      → (a ≡ total zs f) ⊎ (b ≡ total zs f)
+      → max a b ≡ total zs f
+  maximum f a b h k hx hm (inl eq) = max-eq_left (omega (grows f hm)) ∙ eq
+  maximum f a b h k hx hm (inr eq) = max-eq_right (omega (grows f hx)) ∙ eq
+
+  -- A merge takes the longer list for the entire row, including consumption.
+  -- Starting from that side, the merge can only add incoming transfers for i.
+  -- The two histories may overlap, so combine membership without adding totals.
+  joined : (x m : View) (i : Proc) {xs ys zs : List (Entry Proc)}
+      → Matches x i xs
+      → Matches m i ys
+      → Suffix xs zs
+      → Suffix ys zs
+      → Matches x i zs ⊎ Matches m i zs
+      → Matches (merged counter x m) i zs
+  joined x m i {xs} {ys} {zs} h k hx hm winner = record {
+    row = row;
+    used = used;
+    funded = elim winner [
+      | inl a ↦
+          lift_funding x.state y i (λ p q. le-max_left _ _, λ p. le-max_left _ _)
+            (fun_ext λ j. a.row j ∙ sym (row j)) (a.used ∙ sym used) a.funded
+      | inr a ↦
+          lift_funding m.state y i (λ p q. le-max_right _ _, λ p. le-max_right _ _)
+            (fun_ext λ j. a.row j ∙ sym (row j)) (a.used ∙ sym used) a.funded
+    ];
+    diagonal =
+        maximum created _ _ h.diagonal k.diagonal hx hm
+          (elim winner [ inl a ↦ inl a.diagonal | inr a ↦ inr a.diagonal ]);
+    history = λ u.
+        (λ g. elim (in_append_inv m.causal_history x.causal_history g.1) [
+          | inl b ↦ include_event hm ((k.history u).0 (g.0, b))
+          | inr b ↦ include_event hx ((h.history u).0 (g.0, b))
+        ],
+          λ g. elim winner [
+            | inl a ↦
+                let b = (a.history u).1 g in
+                (b.0, in_append_right m.causal_history x.causal_history b.1)
+            | inr a ↦
+                let b = (a.history u).1 g in
+                (b.0, in_append_left m.causal_history x.causal_history b.1)
+          ]);
+  }
+    where
+      y : Payload Proc
+      y = counter.merge x.state m.state
+
+      row : (j : Proc) → y.R i j ≡ total zs (written P j)
+      row j =
+          maximum (written P j) _ _ (h.row j) (k.row j) hx hm
+            (elim winner [ inl a ↦ inl (a.row j) | inr a ↦ inr (a.row j) ])
+
+      used : y.U i ≡ total zs consumed
+      used =
+          maximum consumed _ _ h.used k.used hx hm
+            (elim winner [ inl a ↦ inl a.used | inr a ↦ inr a.used ])
+
+  seen_merge : (L : Lists) (x m : View) → Seen L x → Seen L m → Seen L (merged counter x m)
+  seen_merge L x m h k i =
+      let a = h i in
+      let b = k i in
+      elim (compare a.1 b.1) [
+        | inl le ↦ (b.0, b.1, joined x m i a.2 b.2 le current (inr b.2))
+        | inr le ↦ (a.0, a.1, joined x m i a.2 b.2 current le (inl a.2))
+      ]
+
+  -- Look up the same process in two tables changed by the same step.
+  at_both {α β γ} :
+      {A : Type α} {B : Type β} (F : Proc → A → B → Type γ) (p : Proc) (a : A) (b : B)
+      (f : Proc → A) (g : Proc → B)
+      → F p a b
+      → ((i : Proc) → F i (f i) (g i))
+      → (i : Proc) → F i (put P.same p a f i) (put P.same p b g i)
+  at_both F p a b f g h k i = go (P.same p i)
+    where
+      go : (d : Dec (p ≡ i))
+          → F i (elim d [ yes _ ↦ a | no _ ↦ f i ]) (elim d [ yes _ ↦ b | no _ ↦ g i ])
+      go (yes e) = subst (λ j. F j a b) e h
+      go (no _) = k i
+
+  at_put {α γ} : {A : Type α} (F : Proc → A → Type γ) (p : Proc) (a : A) (f : Proc → A)
+      → F p a
+      → ((i : Proc) → ¬ (p ≡ i) → F i (f i))
+      → (i : Proc) → F i (put P.same p a f i)
+  at_put F p a f h k i = go (P.same p i)
+    where
+      go : (d : Dec (p ≡ i)) → F i (elim d [ yes _ ↦ a | no _ ↦ f i ])
+      go (yes e) = subst (λ j. F j a) e h
+      go (no ne) = k i ne
+
+  -- ---- Preservation through every replica step ----
+
+  after_update : (L : Lists) (c : Replicas counter) (p : Proc) (a : Request Proc)
+      → Accounted L c
+      → Accounted (advance c (some (update p a)) L) (record c {
+        replica = put P.same p (updated counter c p a) c.replica;
+        count = put P.same p (suc (c.count p)) c.count;
+      })
+  after_update L c p a h = record {
+    numbers =
+        at_both (λ i xs k. Descending (suc k) xs) p (e ∷ L p) (suc (c.count p)) L c.count
+          (omega, h.numbers p) h.numbers;
+    writers =
+        at_both (λ i x xs. Matches x i xs) p (updated counter c p a) (e ∷ L p) c.replica L new
+          h.writers;
+    replicas =
+        at_put (λ i x. Seen next x) p (updated counter c p a) c.replica changed
+          λ i ne. retained (c.replica i) (h.replicas i);
+    sent = λ m hm. retained m (h.sent m hm);
+  }
+    where
+      e : Entry Proc
+      e = origin c p a
+
+      next : Lists
+      next = put P.same p (e ∷ L p) L
+
+      new : Matches (updated counter c p a) p (e ∷ L p)
+      new = latest c p a (L p) (h.writers p)
+
+      changed : Seen next (updated counter c p a)
+      changed =
+          at_put
+            (λ i ys. (xs : List (Entry Proc)) × Suffix xs ys × Matches (updated counter c p a) i xs)
+            p (e ∷ L p) L (e ∷ L p, current, new)
+            λ i ne. let b = h.replicas p i in (b.0, b.1, other c p a i ne b.2)
+
+      retained : (x : View) → Seen L x → Seen next x
+      retained x g =
+          at_put (λ i ys. (xs : List (Entry Proc)) × Suffix xs ys × Matches x i xs) p (e ∷ L p) L
+            ((g p).0, earlier (g p).1, (g p).2) λ i ne. g i
+
+  sent_last : {x y : View} → InList x [ y ] → x ≡ y
+  sent_last here = refl
+  sent_last (there h) = elim h [ ]
+
+  counted_method : (L : Lists) (c : Replicas counter) (p : Proc)
+      → Accounted L c
+      → (i : Proc) → Descending (suc (put P.same p (suc (c.count p)) c.count i)) (L i)
+  counted_method L c p h =
+      at_put (λ i k. Descending (suc k) (L i)) p (suc (c.count p)) c.count
+        (raise_bound (L p) _ _ omega (h.numbers p)) λ i ne. h.numbers i
+
+  preserved : (L : Lists) (c d : Replicas counter) (a : ReplicaAct counter)
+      → Accounted L c
+      → ReplicaStep P.same counter c a d
+      → Accounted (advance c (some a) L) d
+  preserved L c _ _ h (do_read {p = p} up) = record {
+    numbers = counted_method L c p h;
+    writers = h.writers;
+    replicas = h.replicas;
+    sent = h.sent;
+  }
+  preserved L c _ _ h (do_update {p = p} {a = a} up) = after_update L c p a h
+  preserved L c _ _ h (do_send {p = p} up) = record {
+    numbers = h.numbers;
+    writers = h.writers;
+    replicas = h.replicas;
+    sent = λ m hm. elim (in_append_inv c.sent [ c.replica p ] hm) [
+      | inl old ↦ h.sent m old
+      | inr last ↦ subst (Seen L) (sym (sent_last last)) (h.replicas p)
+    ];
+  }
+  preserved L c _ _ h (do_merge {p = p} {m = m} up hm) =
+      let x = c.replica p in
+      let b = h.sent m hm in
+      let full = h.writers p in
+      record {
+        numbers = counted_method L c p h;
+        writers =
+            at_put (λ i y. Matches y i (L i)) p (merged counter x m) c.replica
+              (joined x m p full (b p).2 current (b p).1 (inl full)) λ i ne. h.writers i;
+        replicas =
+            at_put (λ i y. Seen L y) p (merged counter x m) c.replica
+              (seen_merge L x m (h.replicas p) b) λ i ne. h.replicas i;
+        sent = h.sent;
+      }
+  preserved L c _ _ h (do_crash up) = record {
+    numbers = h.numbers;
+    writers = h.writers;
+    replicas = h.replicas;
+    sent = h.sent;
+  }
+  preserved L c _ _ h (do_recover up) = record {
+    numbers = h.numbers;
+    writers = h.writers;
+    replicas = h.replicas;
+    sent = h.sent;
+  }
+
+  initial_match : (i : Proc) → Matches (record { state = counter.start; causal_history = [] }) i []
+  initial_match i = record {
+    row = λ j. refl;
+    funded = omega (Z.linear, (start_reads P K).1 i);
+    diagonal = refl;
+    used = refl;
+    history = λ u. (λ g. elim g.1 [ ], λ g. elim g [ ]);
+  }
+
+  behind : (L : Lists) (x : View) → Seen L x → componentwise x.state (account P L)
+  behind L x h = (λ i j. omega ((h i).2.row j, grows (written P j) (h i).1),
+      λ i. omega ((h i).2.used, grows consumed (h i).1))
+
+  -- ---- Local and global bounds ----
+
+  -- Sum the individual budgets. Transposition cancels the incoming and outgoing
+  -- totals of the same off-diagonal matrix, before taking any difference.
+  total_add :
+      (is : List Proc) (f g : Proc → ℕ) → total is (λ i. f i + g i) ≡ total is f + total is g
+  total_add [] f g = refl
+  total_add (i ∷ is) f g = omega (total_add is f g)
+
+  transpose : (xs ys : List Proc) (f : Proc → Proc → ℕ)
+      → total xs (λ i. total ys (f i)) ≡ total ys λ j. total xs λ i. f i j
+  transpose [] ys f = sym (total_zero ys (λ i. 0) λ i. refl)
+  transpose (x ∷ xs) ys f = omega (transpose xs ys f, total_add ys (f x) λ j. total xs λ i. f i j)
+
+  balanced :
+      (s : Payload Proc) → ((i : Proc) → Funded s i) → total P.ids s.U ≤ total P.ids λ i. s.R i i
+  balanced s h = omega (total_le P.ids (debits P s) (credits P s) h,
+      total_add P.ids s.U λ i. total P.ids (transferred P s i),
+      total_add P.ids (λ i. s.R i i) λ i. total P.ids λ j. transferred P s j i,
+      transpose P.ids P.ids (transferred P s))
+
+  -- Relate both amounts to events independently, then use the natural comparison
+  -- to bound the signed read for any integer K.
+  bound : (s : Payload Proc) (L : Lists)
+      → ((i : Proc) → Funded s i)
+      → ((i : Proc) → s.R i i ≡ total (L i) created)
+      → ((i : Proc) → s.U i ≡ total (L i) consumed)
+      → (decremented P L ≤ incremented P L)
+        × (counter.read s value ≡ K Z.+ diff (incremented P L) (decremented P L))
+        × (K Z.≤ counter.read s value)
+  bound s L h diag used =
+      let inc = ap (total P.ids) (fun_ext diag) in
+      let dec = ap (total P.ids) (fun_ext used) in
+      let le = balanced s h in (omega, omega Z.linear, omega Z.linear)
+
+  mod _ (r : Run (replica_lts P.same counter)) where
+    abbrev at : ℕ → Replicas counter
+    at = r.0.state
+
+    accounted : (n : ℕ) → Accounted (origins r n) (at n)
+    accounted zero =
+        let first : (p i : Proc) → Matches ((at 0).replica p) i [] =
+          λ p i. subst (λ x. Matches x i []) (sym (r.1.0 p)) (initial_match i) in
+        record {
+          numbers = λ i. omega;
+          writers = λ i. first i i;
+          replicas = λ p i. ([], current, first p i);
+          sent = λ m h. elim (subst (InList m) r.1.3 h) [ ];
+        }
+    accounted (suc n) = go (accounted n) (r.0.act n) (r.0.next n)
+      where
+        go :
+            Accounted (origins r n) (at n)
+            → (a : Option (ReplicaAct counter))
+            → StepOrPause (replica_lts P.same counter) (at n) a (at (suc n))
+            → Accounted (advance (at n) a (origins r n)) (at (suc n))
+        go h none eq = subst (Accounted (origins r n)) eq h
+        go h (some a) st = preserved (origins r n) (at n) (at (suc n)) a h st
+
+    -- The full list for i contains exactly i's updates, all delivered at i itself.
+    pub origins_exact : (n : ℕ) (i : Proc) (u : Update Proc (Request Proc))
+        → ((u.by ≡ i) × Delivered counter (at n) i u)
+          ↔ InList u (map (λ e. e.event) (origins r n i))
+    origins_exact n i = ((accounted n).writers i).history
+
+    -- Select the portion of i's list delivered at p. Keeping the original entries
+    -- preserves each decision, even when p sees the same update many times.
+    pub delivered_events : ℕ → Proc → Lists
+    delivered_events n p i = ((accounted n).replicas p i).0
+
+    pub delivered_exact : (n : ℕ) (p i : Proc) (u : Update Proc (Request Proc))
+        → ((u.by ≡ i) × Delivered counter (at n) p u)
+          ↔ InList u (map (λ e. e.event) (delivered_events n p i))
+    unfolding delivered_events
+    delivered_exact n p i = ((accounted n).replicas p i).2.history
+
+    pub counted_once : (n : ℕ) (p i : Proc)
+        → Suffix (delivered_events n p i) (origins r n i)
+          × Descending (suc ((at n).count i)) (origins r n i)
+          × Descending (suc ((at n).count i)) (delivered_events n p i)
+    unfolding delivered_events
+    counted_once n p i =
+        let h = accounted n in
+        let cut = (h.replicas p i).1 in
+        (cut, h.numbers i, descending_suffix (suc ((at n).count i)) cut (h.numbers i))
+
+    pub delivered_account :
+        (n : ℕ) (p : Proc) → ((at n).replica p).state ≡ account P (delivered_events n p)
+    unfolding delivered_events
+    delivered_account n p =
+        let h = (accounted n).replicas p in
+        λ l. record { R = λ i j. (h i).2.row j l; U = λ i. (h i).2.used l }
+
+    -- The writer's row and consumption equal the sums over all its updates.
+    -- Neither a peer nor a sent state can be ahead of the writer.
+    pub writer_latest : (n : ℕ) (i : Proc)
+        → (((at n).replica i).state.R i ≡ (account P (origins r n)).R i)
+          × (((at n).replica i).state.U i ≡ (account P (origins r n)).U i)
+          × componentwise ((at n).replica i).state (account P (origins r n))
+          × ((m : View) → InList m (at n).sent → componentwise m.state (account P (origins r n)))
+    writer_latest n i =
+        let h = accounted n in
+        (fun_ext (h.writers i).row, (h.writers i).used,
+          behind (origins r n) ((at n).replica i) (h.replicas i),
+          λ m hm. behind (origins r n) m (h.sent m hm))
+
+    -- Compare i's own estimate with its rights after all updates so far.
+    pub conservative_rights : (n : ℕ) (i : Proc)
+        → counter.read ((at n).replica i).state (rights i)
+          Z.≤ counter.read (account P (origins r n)) (rights i)
+    conservative_rights n i =
+        let h = writer_latest n i in
+        rights_grow ((at n).replica i).state (account P (origins r n)) i h.2 h.0 h.1
+
+    -- Balegas et al., SRDS 2015, §II. Every replica's read is the value of its
+    -- delivered updates. No delivery or fairness assumption is needed.
+    pub local_safety : (n : ℕ) (p : Proc)
+        → let seen = delivered_events n p in
+          (decremented P seen ≤ incremented P seen)
+          × (counter.read ((at n).replica p).state value
+              ≡ K Z.+ diff (incremented P seen) (decremented P seen))
+          × (K Z.≤ counter.read ((at n).replica p).state value)
+    unfolding delivered_events
+    local_safety n p =
+        let h = (accounted n).replicas p in
+        bound ((at n).replica p).state (delivered_events n p) (λ i. (h i).2.funded)
+          (λ i. (h i).2.diagonal) λ i. (h i).2.used
+
+    -- Take each row from its writer. Including transfers that the writer has yet
+    -- to see can only improve its balance.
+    pub global_safety : (n : ℕ)
+        → let all = origins r n in
+          (decremented P all ≤ incremented P all)
+          × (counter.read (account P all) value
+              ≡ K Z.+ diff (incremented P all) (decremented P all))
+          × (K Z.≤ K Z.+ diff (incremented P all) (decremented P all))
+    global_safety n =
+        let all = origins r n in
+        let h = (accounted n).writers in
+        let writers = writer_latest n in
+        let b =
+          bound (account P all) all
+            (λ i.
+              lift_funding ((at n).replica i).state (account P all) i (writers i).2 (writers i).0
+                (writers i).1 (h i).funded)
+            (λ i. sym ((h i).row i) ∙ (h i).diagonal) λ i. refl in
+        (b.0, b.1, omega (Z.linear, b.0))
