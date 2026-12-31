@@ -5,8 +5,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from distributed.Transition.LTS use LTS, Reachable, invariant_sound, nil, step
 from distributed.Transition.Reduction use
-    Block, DReduction, Final, Halts, PVProgram, Stopped, program_lts, pv_program, reduce, signal,
-    step_of_effect, unit_at, wait_on
+    Block, Boundary, DReduction, Final, Halts, LeftMover, PVProgram, Stopped, component,
+    lipton_final_values, lipton_theorem_1, program_lts, pv_program, reduce, signal, step_of_effect,
+    unit_at, wait_on
 from distributed.Transition.Temporal use Enabled
 from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌
 from std.Bool use Bool, Bool-discrete, false, not, true
@@ -223,3 +224,90 @@ whole_removes_halt halt =
       progress f.0 (
         invariant_sound {M = atomic} {P = Own}
           record { init_holds = λ s h i. rw h.0 (h.1 i); step_preserves = preserve } f.0 f.1))
+
+-- The shorter choice starts at P(b). This time only the two V's
+-- have to be executable and move left.
+abbrev tail_pc : ℕ → PC
+tail_pc j = label (suc j)
+
+abbrev offset : PC → ℕ
+offset first = 3
+offset second = 0
+offset release = 1
+offset finish = 2
+
+abbrev pub suffix : Block (pv_program ex1)
+suffix = record {
+  owner = false;
+  count = 3;
+  positive = omega;
+  pc = tail_pc;
+  index = offset;
+  numbered = numbered;
+  locate = elim [
+    | first ↦ λ n. absurd omega
+    | second ↦ λ _. refl
+    | release ↦ λ _. refl
+    | finish ↦ λ _. refl
+  ];
+  initial = inr omega;
+  exit = inr omega;
+  advance = λ j k. whole.advance (suc j) omega;
+  outside = outside;
+}
+  where
+    numbered : (j : ℕ) → j < 3 → offset (tail_pc j) ≡ j
+    numbered zero _ = refl
+    numbered (suc zero) _ = refl
+    numbered (suc (suc zero)) _ = refl
+    numbered (suc (suc (suc _))) h = absurd omega
+
+    outside : (p : PC)
+        → 3 ≤ offset p
+        → (v : (pv_program ex1).Value) (q : PC) (w : (pv_program ex1).Value)
+        → (pv_program ex1).effect (false, p) v q w
+        → Boundary 3 (offset q)
+    outside first _ _ _ _ h = rw h.0 (inl refl)
+    outside second n _ _ _ _ = absurd omega
+    outside release n _ _ _ _ = absurd omega
+    outside finish n _ _ _ _ = absurd omega
+
+pub valid : DReduction (pv_program ex1) suffix
+valid = record {
+  pivot = 0;
+  within = omega;
+  right = λ j h. absurd omega;
+  left = moves;
+  executable = λ j a b s _. enabled j a b s;
+}
+  where
+    moves :
+        (j : ℕ) → 0 < j → j < 3 → LeftMover (pv_program ex1) (component (pv_program ex1) suffix j)
+    moves zero n _ = absurd omega
+    moves (suc zero) _ _ = (lipton_theorem_1 ex1 (false, release) false finish).1 refl
+    moves (suc (suc zero)) _ _ = (lipton_theorem_1 ex1 (false, finish) true first).1 refl
+    moves (suc (suc (suc _))) _ n = absurd omega
+
+    enabled : (j : ℕ)
+        → 0 < j
+        → j < 3
+        → (s : P.State) → s.0 false ≡ tail_pc j
+        → (t : P.State) × P.Step s (false, tail_pc j) t
+    enabled zero n _ _ _ = absurd omega
+    enabled (suc zero) _ _ s e =
+        let h =
+          step_of_effect (pv_program ex1) s (false, release) finish
+            (λ b. s.1.0 b + unit_at ex1 false b, tt) e (refl, refl, λ _. refl) in
+        (h.0, h.1)
+    enabled (suc (suc zero)) _ _ s e =
+        let h =
+          step_of_effect (pv_program ex1) s (false, finish) first
+            (λ b. s.1.0 b + unit_at ex1 true b, tt) e (refl, refl, λ _. refl) in
+        (h.0, h.1)
+    enabled (suc (suc (suc _))) _ n _ _ = absurd omega
+
+pub same_halt :
+    Final (reduce (pv_program ex1) suffix) (λ _. 𝟘, tt) × Final (pv_program ex1) (λ _. 𝟘, tt)
+same_halt =
+    let eq = lipton_final_values (pv_program ex1) suffix valid (λ _. 𝟘, tt) in
+    let reduced_halt = eq.0 zero_halt in (reduced_halt, eq.1 reduced_halt)
