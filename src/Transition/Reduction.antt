@@ -3,6 +3,7 @@
 -- Richard J. Lipton, "Reduction: A Method of Proving Properties of Parallel Programs"
 -- (CACM 1975), §§2–3.
 from distributed.Transition.LTS use LTS, Reachable
+from native.Int use ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌
 from std.HLevel use Discrete
 from std.Logic use if_neg, if_pos, ite, ◌≢◌
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
@@ -82,3 +83,52 @@ mod _ (M : Program) where
       before q n = elim (M.same q f.0) [
           yes e ↦ if_pos (M.same q f.0) e _ _
         | no k ↦ kept q k ∙ b.2 q n ∙ a.2 q k ]
+
+-- ---- PV programs (Lipton, pp. 718–719) ----
+
+-- P and V name a semaphore and a continuation. Other statements may inspect
+-- and change the ordinary variables and choose their next position, but the
+-- semaphore values are absent from their input and output.
+pub data Instruction (Sem Pos X : Type 0) : Type 1 where
+  wait_on : Sem → Pos → Instruction Sem Pos X
+  signal : Sem → Pos → Instruction Sem Pos X
+  other : (X → Pos → X → Type 0) → Instruction Sem Pos X
+
+pub record PVProgram : Type 1 where
+  pub Process : Type 0
+  pub Position : Type 0
+  pub Semaphore : Type 0
+  pub Other : Type 0
+  pub same : Discrete Process
+  pub same_sem : Discrete Semaphore
+  pub start : Process → Position
+  pub Initial : (Semaphore → ℤ) × Other → Type 0
+  pub code : Process × Position → Instruction Semaphore Position Other
+
+mod _ (M : PVProgram) where
+  abbrev pub Values : Type 0
+  Values = (M.Semaphore → ℤ) × M.Other
+
+  -- A P subtracts one at a, a V adds one there. All other entries stay put.
+  abbrev pub unit_at : M.Semaphore → M.Semaphore → ℤ
+  unit_at a b = ite (M.same_sem a b) 𝟙 𝟘
+
+  abbrev pub pv_effect :
+      Instruction M.Semaphore M.Position M.Other → Values → M.Position → Values → Type 0
+  pv_effect (wait_on a k) v p w =
+      (p ≡ k) × (𝟘 < v.0 a) × (w.1 ≡ v.1)
+      × ((b : M.Semaphore) → w.0 b ≡ v.0 b - unit_at a b)
+  pv_effect (signal a k) v p w =
+      (p ≡ k) × (w.1 ≡ v.1) × ((b : M.Semaphore) → w.0 b ≡ v.0 b + unit_at a b)
+  pv_effect (other op) v p w = op v.1 p w.1 × ((b : M.Semaphore) → w.0 b ≡ v.0 b)
+
+  abbrev pub pv_program : Program
+  pv_program = record {
+    Process = M.Process;
+    Position = M.Position;
+    Value = Values;
+    same = M.same;
+    start = M.start;
+    Initial = M.Initial;
+    effect = λ f. pv_effect (M.code f);
+  }

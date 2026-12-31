@@ -2,8 +2,9 @@
 
 -- Lipton (1975), §§2–3. A statement is identified by its process and position.
 from distributed.Transition.LTS use Exec, LTS, Reachable, nil, step
-from distributed.Transition.Reduction use BothMover, Exchange, Program, exchange_of_effects, program_lts
-from std.Bool use Bool, Bool-discrete, false, false≢true, true
+from distributed.Transition.Reduction use BothMover, Exchange, PVProgram, Program, wait_on, signal, other, pv_program, exchange_of_effects, program_lts
+from native.Int use linear, ℤ, 𝟘, 𝟙
+from std.Bool use Bool, Bool-discrete, false, false≢true, not, true
 from std.List use ◌∷◌, []
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
@@ -41,3 +42,51 @@ branch_moves_both_ways f = (λ h. swap f h, λ h. swap h f)
     swap : (a b : machine.Action) → Exchange branch a b
     swap a b = exchange_of_effects branch a b
       λ v w z p q x y. (v, (y.0 ∙ x.1, refl), (x.0, y.1 ∙ x.1))
+
+-- The example at the end of §2, followed in each process by a flip of an
+-- ordinary flag and a return to the first position.
+abbrev pub pair : PVProgram
+pair = record {
+  Process = Bool;
+  Position = Bool;
+  Semaphore = Unit {0};
+  Other = Bool;
+  same = Bool-discrete;
+  same_sem = λ a b. yes refl;
+  start = λ _. false;
+  Initial = λ v. (v.0 tt ≡ 𝟘) × (v.1 ≡ false);
+  code = λ f. elim f.1 [
+      false ↦ elim f.0 [ false ↦ wait_on tt true | true ↦ signal tt true ]
+    | true ↦ other (λ x d y. (d ≡ false) × (y ≡ not x)) ];
+}
+
+abbrev pub sem : LTS {0, 0}
+sem = program_lts (pv_program pair)
+
+abbrev pub state : (Bool → Bool) → ℤ → Bool → sem.State
+state pc n flag = (pc, (λ _. n, flag))
+
+abbrev pub take : sem.Action
+take = (false, false)
+
+abbrev pub give : sem.Action
+give = (true, false)
+
+abbrev pub start : sem.State
+start = state (λ _. false) 𝟘 false
+
+-- With the semaphore at zero, only V can go first.
+pub release_enables_acquisition :
+    sem.Init start
+    × Exec sem start [ give, take ] (state (λ _. true) 𝟘 false)
+    × ((t : sem.State) → sem.Step start take t → ⊥)
+release_enables_acquisition =
+    ((refl, (refl, refl)), step release (step acquire nil), λ t h. omega (linear, h.1.1))
+  where
+    release : sem.Step start give (state (λ p. p) 𝟙 false)
+    release = (refl, (refl, refl, λ _. omega linear),
+      elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
+
+    acquire : sem.Step (state (λ p. p) 𝟙 false) take (state (λ _. true) 𝟘 false)
+    acquire = (refl, (refl, omega linear, refl, λ _. omega linear),
+      elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
