@@ -174,14 +174,15 @@ mod _ (N : ℤ) where
   two_reductions = (lipton_theorem_2 original (pair false) first_valid,
       Theorems.lipton_theorem_2 once second second_valid)
 
-  abbrev pub Q : LTS {0, 0}
-  Q = program_lts twice
+  abbrev pub twice_lts : LTS {0, 0}
+  twice_lts = program_lts twice
 
-  abbrev pub Stable : Q.State → Type 0
+  abbrev pub Stable : twice_lts.State → Type 0
   Stable s = ((i : Bool) → s.0 i ≡ false) × (s.1.0 false + s.1.0 true ≡ N)
 
   -- Either atomic step returns to P and moves exactly one unit.
-  preserve : (s t : Q.State) (f : Q.Action) → Stable s → Q.Step s f t → Stable t
+  preserve :
+      (s t : twice_lts.State) (f : twice_lts.Action) → Stable s → twice_lts.Step s f t → Stable t
   preserve s t (false, p) inv h = elim h.1 [
     | inl old ↦ absurd (beyond p old.0)
     | inr run ↦
@@ -203,7 +204,7 @@ mod _ (N : ℤ) where
 
   -- If a is not positive, b must be. Exhibit the entire enabled
   -- transfer, including the intermediate valuation inside the brackets.
-  progress : (s : Q.State) → Stable s → 𝟘 <ℤ N → Enabled Q.Step s
+  progress : (s : twice_lts.State) → Stable s → 𝟘 <ℤ N → Enabled twice_lts.Step s
   progress s inv pos = elim (≤-or-< (s.1.0 false) 𝟘) [
     | inl nonpos ↦
         let mid : original.Value = (λ i. s.1.0 i - unit_at ex4 true i, tt) in
@@ -223,8 +224,8 @@ mod _ (N : ℤ) where
         ((false, false), h.0, h.1)
   ]
 
-  pub conserved : (s : Q.State) → Reachable Q s → Stable s
-  conserved = invariant_sound {M = Q} {P = Stable} record {
+  pub conserved : (s : twice_lts.State) → Reachable twice_lts s → Stable s
+  conserved = invariant_sound {M = twice_lts} {P = Stable} record {
     init_holds = λ s h. (λ i. rw h.0 refl, omega (linear, h.1.0, h.1.1));
     step_preserves = preserve;
   }

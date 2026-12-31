@@ -6,9 +6,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 use distributed.Theorems
 from distributed.Transition.LTS use Exec, LTS, Reachable, invariant_sound, nil, step
 from distributed.Transition.Reduction use
-    Block, Boundary, DReduction, Final, Halts, LeftMover, PVProgram, Stopped, component,
-    first_owner, last_owner, lipton_final_values, lipton_lemma_1, lipton_lemma_2, lipton_theorem_1,
-    program_lts, pv_program, reduce, signal, step_of_effect, unit_at, wait_on
+    Block, Boundary, DReduction, Final, Halts, LeftMover, PVProgram, Stopped, first_owner,
+    last_owner, lipton_final_values, lipton_lemma_1, lipton_lemma_2, lipton_theorem_1, program_lts,
+    pv_program, reduce, signal, statement_at, step_of_effect, unit_at, wait_on
 from distributed.Transition.Temporal use Enabled
 from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌
 from std.Bool use Bool, Bool-discrete, false, not, true
@@ -41,8 +41,8 @@ ex1 = record {
   ];
 }
 
-abbrev pub P : LTS {0, 0}
-P = program_lts (pv_program ex1)
+abbrev pub ex1_lts : LTS {0, 0}
+ex1_lts = program_lts (pv_program ex1)
 
 abbrev label : ℕ → PC
 label zero = first
@@ -115,32 +115,32 @@ no_partial_step s t blocked h = elim h.1 [
       let take_b = waits.2 in omega (linear, ap (λ v. v.0 true) waits.1.1, take_a.3 true, take_b.1)
 ]
 
-abbrev start : P.State
+abbrev start : ex1_lts.State
 start = (λ _. first, (λ _. 𝟙, tt))
 
-abbrev taken : P.State
+abbrev taken : ex1_lts.State
 taken = (elim [ false ↦ second | true ↦ first ], (elim [ false ↦ 𝟘 | true ↦ 𝟙 ], tt))
 
-abbrev pub stuck : P.State
+abbrev pub stuck : ex1_lts.State
 stuck = (λ _. second, (λ _. 𝟘, tt))
 
-pub both_take : Reachable P stuck
+pub both_take : Reachable ex1_lts stuck
 both_take = (start, [ (false, first), (true, first) ], (refl, λ _. refl), step a (step b nil))
   where
-    a : P.Step start (false, first) taken
+    a : ex1_lts.Step start (false, first) taken
     a = (refl, (refl, omega linear, refl, elim [ false ↦ omega linear | true ↦ omega linear ]),
         elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
 
-    b : P.Step taken (true, first) stuck
+    b : ex1_lts.Step taken (true, first) stuck
     b = (refl, (refl, omega linear, refl, elim [ false ↦ omega linear | true ↦ omega linear ]),
         elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
 
 blocked : Stopped (pv_program ex1) stuck
 blocked h = impossible h.0.0 h.0.1 h.1 h.2
   where
-    impossible : (i : Bool) (p : PC) (t : P.State) → P.Step stuck (i, p) t → ⊥
+    impossible : (i : Bool) (p : PC) (t : ex1_lts.State) → ex1_lts.Step stuck (i, p) t → ⊥
     impossible i p t step_here =
-        let waiting : P.Step stuck (i, second) t = rw (← step_here.0) at step_here in
+        let waiting : ex1_lts.Step stuck (i, second) t = rw (← step_here.0) at step_here in
         omega (linear, waiting.1.1)
 
 pub zero_halt : Final (pv_program ex1) (λ _. 𝟘, tt)
@@ -289,8 +289,10 @@ valid = record {
   executable = λ j a b s _. enabled j a b s;
 }
   where
-    moves :
-        (j : ℕ) → 0 < j → j < 3 → LeftMover (pv_program ex1) (component (pv_program ex1) suffix j)
+    moves : (j : ℕ)
+        → 0 < j
+        → j < 3
+        → LeftMover (pv_program ex1) (statement_at (pv_program ex1) suffix j)
     moves zero n _ = absurd omega
     moves (suc zero) _ _ = (lipton_theorem_1 ex1 (false, release) false finish).1 refl
     moves (suc (suc zero)) _ _ = (lipton_theorem_1 ex1 (false, finish) true first).1 refl
@@ -299,8 +301,8 @@ valid = record {
     enabled : (j : ℕ)
         → 0 < j
         → j < 3
-        → (s : P.State) → s.0 false ≡ tail_pc j
-        → (t : P.State) × P.Step s (false, tail_pc j) t
+        → (s : ex1_lts.State) → s.0 false ≡ tail_pc j
+        → (t : ex1_lts.State) × ex1_lts.Step s (false, tail_pc j) t
     enabled zero n _ _ _ = absurd omega
     enabled (suc zero) _ _ s e =
         let h =
@@ -329,10 +331,10 @@ before_block = lipton_lemma_1 (pv_program ex1) whole 0 omega stuck both_take ref
 
 -- In a halting continuation after P(b) in the valid suffix, the
 -- next action of this process must be V(a), through any interleaving.
-pub release_follows_wait : (s t : P.State)
-    → Reachable P s
+pub release_follows_wait : (s t : ex1_lts.State)
+    → Reachable ex1_lts s
     → s.0 false ≡ release
-    → (xs : List P.Action) → Exec P s xs t
+    → (xs : List ex1_lts.Action) → Exec ex1_lts s xs t
     → Stopped (pv_program ex1) t
     → first_owner (pv_program ex1) suffix xs ≡ some (false, release)
 release_follows_wait s t reach ready xs path stop =

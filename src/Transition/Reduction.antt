@@ -246,8 +246,8 @@ abbrev pub Boundary : ℕ → ℕ → Type 0
 Boundary k j = (j ≡ 0) ⊎ (k ≤ℕ j)
 
 -- pc count is the single exit. It can be pc 0 again. The effect of each
--- component records its completed execution, including any internal jumps.
--- Only the links between components are fixed. Other statements may branch
+-- statement records its completed execution, including any internal jumps.
+-- Only the links between statements are fixed. Other statements may branch
 -- or loop provided they do not enter the middle of the sequence.
 pub record Block (M : Program) : Type 0 where
   pub owner : M.Process
@@ -269,14 +269,14 @@ pub record Block (M : Program) : Type 0 where
       → Boundary count (index q)
 
 mod _ (M : Program) (B : Block M) where
-  abbrev pub component : ℕ → (program_lts M).Action
-  component j = (B.owner, B.pc j)
+  abbrev pub statement_at : ℕ → (program_lts M).Action
+  statement_at j = (B.owner, B.pc j)
 
   -- Relational composition of the first n effects. The intermediate
   -- valuations are private to the step. No partial effect is observable.
   abbrev pub Effects : ℕ → M.Value → M.Value → Type 0
   Effects zero v w = v ≡ w
-  Effects (suc j) v w = (u : M.Value) × Effects j v u × M.effect (component j) u (B.pc (suc j)) w
+  Effects (suc j) v w = (u : M.Value) × Effects j v u × M.effect (statement_at j) u (B.pc (suc j)) w
 
   -- Keep the original label at the entry. The owner has no transition
   -- at an interior label in the reduced program. All other labels keep
@@ -295,14 +295,14 @@ mod _ (M : Program) (B : Block M) where
 pub record DReduction (M : Program) (B : Block M) : Type 0 where
   pub pivot : ℕ
   pub within : pivot <ℕ B.count
-  pub right : (j : ℕ) → j <ℕ pivot → RightMover M (component M B j)
-  pub left : (j : ℕ) → pivot <ℕ j → j <ℕ B.count → LeftMover M (component M B j)
+  pub right : (j : ℕ) → j <ℕ pivot → RightMover M (statement_at M B j)
+  pub left : (j : ℕ) → pivot <ℕ j → j <ℕ B.count → LeftMover M (statement_at M B j)
   pub executable : (j : ℕ)
       → 0 <ℕ j
       → j <ℕ B.count
       → (s : (program_lts M).State) → Reachable (program_lts M) s
       → s.0 B.owner ≡ B.pc j
-      → (t : (program_lts M).State) × (program_lts M).Step s (component M B j) t
+      → (t : (program_lts M).State) × (program_lts M).Step s (statement_at M B j) t
 
 -- A final valuation retains every variable, forgetting only the control.
 abbrev pub Final : (M : Program) → M.Value → Type 0
@@ -312,38 +312,51 @@ abbrev pub Halts : Program → Type 0
 Halts M = (v : M.Value) × Final M v
 
 mod _ (M : Program) (B : Block M) where
-  abbrev P : LTS {0, 0}
-  P = program_lts M
+  abbrev source : LTS {0, 0}
+  source = program_lts M
 
-  abbrev R : LTS {0, 0}
-  R = program_lts (reduce M B)
+  abbrev reduced : LTS {0, 0}
+  reduced = program_lts (reduce M B)
 
-  abbrev action : ℕ → P.Action
-  action = component M B
+  abbrev action : ℕ → source.Action
+  action = statement_at M B
 
-  abbrev At : P.State → ℕ → Type 0
+  abbrev At : source.State → ℕ → Type 0
   At s j = s.0 B.owner ≡ B.pc j
 
-  abbrev Free : P.State → Type 0
+  abbrev Free : source.State → Type 0
   Free s = Boundary B.count (B.index (s.0 B.owner))
 
-  abbrev Frame : P.State → P.State → Type 0
+  abbrev Frame : source.State → source.State → Type 0
   Frame s t = (q : M.Process) → q ≢ B.owner → t.0 q ≡ s.0 q
 
-  next : (j : ℕ) → j <ℕ B.count → (s t : P.State) → P.Step s (action j) t → At t (suc j)
+  next : (j : ℕ) → j <ℕ B.count → (s t : source.State) → source.Step s (action j) t → At t (suc j)
   next j lt s t h = B.advance j lt s.1 (t.0 B.owner) t.1 h.1
 
-  -- A pending uninterrupted visit, with exactly its first n components.
-  data Prefix : ℕ → P.State → P.State → Type 0 where
-    begin : {s : P.State} → At s 0 → Prefix 0 s s
-    extend : {j : ℕ} {s t u : P.State} → Prefix j s t → P.Step t (action j) u → Prefix (suc j) s u
+  -- No choice of a different owner statement can intervene. The ready
+  -- position determines its label, even after a gap of other processes.
+  identify : (s t : source.State) (h : source.Action) (j : ℕ)
+      → At s j
+      → h.0 ≡ B.owner
+      → source.Step s h t
+      → h ≡ action j
+  identify s t h j pc eq edge = let same = sym edge.0 ∙ ap s.0 eq ∙ pc in λ i. (eq i, same i)
 
-  prefix_reach : {j : ℕ} {s t : P.State} → Prefix j s t → Reachable P s → Reachable P t
+  -- A pending uninterrupted visit, with exactly its first n statements.
+  data Prefix : ℕ → source.State → source.State → Type 0 where
+    begin : {s : source.State} → At s 0 → Prefix 0 s s
+    extend : {j : ℕ} {s t u : source.State}
+        → Prefix j s t
+        → source.Step t (action j) u
+        → Prefix (suc j) s u
+
+  prefix_reach :
+      {j : ℕ} {s t : source.State} → Prefix j s t → Reachable source s → Reachable source t
   prefix_reach (begin _) reach = reach
   prefix_reach (extend {j = j} {t = t} {u = u} path h) reach =
-      reachable_step {M = P} {s = t} {t = u} {a = action j} (prefix_reach path reach) h
+      reachable_step {M = source} {s = t} {t = u} {a = action j} (prefix_reach path reach) h
 
-  summary : {j : ℕ} {s t : P.State}
+  summary : {j : ℕ} {s t : source.State}
       → Prefix j s t
       → j ≤ℕ B.count
       → At s 0 × At t j × Frame s t × Effects M B j s.1 t.1
@@ -353,24 +366,24 @@ mod _ (M : Program) (B : Block M) where
       let dest = next j omega t u h in
       (prev.0, dest, λ q n. h.2 q n ∙ prev.2 q n, (t.1, prev.3, rw (← dest) h.1))
 
-  contract : (s t : P.State) → Prefix B.count s t → R.Step s (action 0) t
+  contract : (s t : source.State) → Prefix B.count s t → reduced.Step s (action 0) t
   contract s t path =
       let info = summary path omega in
       (info.0, rw (if_pos (M.same B.owner B.owner) refl _ _) (inr (refl, info.1, info.3)), info.2)
 
   -- Replay each constituent starting with the actual controls of the
   -- other processes. They are unchanged at the end of the visit.
-  realize : (n : ℕ) (s : P.State) (w : M.Value)
+  realize : (n : ℕ) (s : source.State) (w : M.Value)
       → At s 0
       → Effects M B n s.1 w
-      → (t : P.State) × Prefix n s t × At t n × (t.1 ≡ w)
+      → (t : source.State) × Prefix n s t × At t n × (t.1 ≡ w)
   realize zero s w ready eq = (s, begin ready, ready, eq)
   realize (suc j) s w ready effect =
       let prev = realize j s effect.0 ready effect.1 in
       let h = step_of_effect M prev.0 (action j) (B.pc (suc j)) w prev.2 (rw prev.3 effect.2) in
       (h.0, extend prev.1 h.1, h.2, h.3)
 
-  expand : (s t : P.State)
+  expand : (s t : source.State)
       → At s 0
       → At t B.count
       → Frame s t
@@ -385,34 +398,41 @@ mod _ (M : Program) (B : Block M) where
       ] in
       let same : run.0 ≡ t = λ i. (pc i, run.3 i) in rw (← same) run.1
 
-  foreign : (s t : P.State) (h : P.Action) → h.0 ≢ B.owner → R.Step s h t ↔ P.Step s h t
+  foreign : (s t : source.State) (h : source.Action)
+      → h.0 ≢ B.owner
+      → reduced.Step s h t ↔ source.Step s h t
   foreign s t h ne = rw (if_neg (M.same h.0 B.owner) ne _ _) (λ x. x, λ x. x)
 
-  keep : (s t : P.State) (h : P.Action) → h.0 ≢ B.owner → P.Step s h t → t.0 B.owner ≡ s.0 B.owner
+  keep : (s t : source.State) (h : source.Action)
+      → h.0 ≢ B.owner
+      → source.Step s h t
+      → t.0 B.owner ≡ s.0 B.owner
   keep s t h ne step_here = step_here.2 B.owner λ e. ne (sym e)
 
-  outside : (s t : P.State) (p : M.Position)
+  outside : (s t : source.State) (p : M.Position)
       → B.count ≤ℕ B.index p
-      → P.Step s (B.owner, p) t
-      → R.Step s (B.owner, p) t
+      → source.Step s (B.owner, p) t
+      → reduced.Step s (B.owner, p) t
   outside s t p out h = (h.0, rw (if_pos (M.same B.owner B.owner) refl _ _) (inl (out, h.1)), h.2)
 
   -- An unchanged label can be replayed even after exchanging it with
   -- another step. An entry label instead expands to one complete visit.
-  abbrev View : P.State → P.State → P.Action → Type 0
+  abbrev View : source.State → source.State → source.Action → Type 0
   View s t h =
-      (P.Step s h t × (Free s → Free t) × ((x y : P.State) → P.Step x h y → R.Step x h y))
+      (source.Step s h t
+        × (Free s → Free t)
+        × ((x y : source.State) → source.Step x h y → reduced.Step x h y))
       ⊎ ((h ≡ action 0) × Prefix B.count s t)
 
-  view : (s t : P.State) (h : P.Action) → R.Step s h t → View s t h
+  view : (s t : source.State) (h : source.Action) → reduced.Step s h t → View s t h
   view s t (q, p) step_here = elim (M.same q B.owner) [
     | no ne ↦
         let h = (foreign s t (q, p) ne).0 step_here in
         inl (h, λ free. rw (keep s t (q, p) ne h) free, λ x y. (foreign x y (q, p) ne).1)
-    | yes e ↦ rw e (owner (subst (λ i. R.Step s (i, p) t) e step_here))
+    | yes e ↦ rw e (owner (subst (λ i. reduced.Step s (i, p) t) e step_here))
   ]
     where
-      owner : R.Step s (B.owner, p) t → View s t (B.owner, p)
+      owner : reduced.Step s (B.owner, p) t → View s t (B.owner, p)
       owner h = elim (rw (if_pos (M.same B.owner B.owner) refl _ _) at h.1) [
         | inl old ↦ inl ((h.0, old.1, h.2), λ _. B.outside p old.0 s.1 (t.0 B.owner) t.1 old.1,
             λ x y. outside x y p old.0)
@@ -420,65 +440,68 @@ mod _ (M : Program) (B : Block M) where
             inr (ap (λ x. (B.owner, x)) block.0, expand s t (h.0 ∙ block.0) block.1 h.2 block.2)
       ]
 
-  initial_free : (s : P.State) → P.Init s → Free s
+  initial_free : (s : source.State) → source.Init s → Free s
   initial_free s init = rw init.0 B.initial
 
   -- Expand a reduced computation and remember that its endpoint cannot
   -- lie strictly inside a visit.
-  expansion : (s : P.State) → Reachable R s → Reachable P s × Free s
+  expansion : (s : source.State) → Reachable reduced s → Reachable source s × Free s
   expansion s reach =
-      exec_preserves {M = R} (λ t. Reachable P t × Free t) advance
-        (reachable_init {M = P} {s = reach.0} reach.2, initial_free reach.0 reach.2) reach.3
+      exec_preserves {M = reduced} (λ t. Reachable source t × Free t) advance
+        (reachable_init {M = source} {s = reach.0} reach.2, initial_free reach.0 reach.2) reach.3
     where
-      advance : (u v : P.State) (a : P.Action)
-          → Reachable P u × Free u
-          → R.Step u a v
-          → Reachable P v × Free v
+      advance : (u v : source.State) (a : source.Action)
+          → Reachable source u × Free u
+          → reduced.Step u a v
+          → Reachable source v × Free v
       advance u v a prev h = elim (view u v a h) [
-        | inl old ↦ (reachable_step {M = P} {t = v} {a = a} prev.0 old.0, old.1 prev.1)
+        | inl old ↦ (reachable_step {M = source} {t = v} {a = a} prev.0 old.0, old.1 prev.1)
         | inr atom ↦ (prefix_reach atom.1 prev.0, rw (summary atom.1 omega).1 B.exit)
       ]
 
-  started : {n : ℕ} {s t : P.State} → Prefix n s t → 0 <ℕ n → Enabled P.Step s
+  started : {n : ℕ} {s t : source.State} → Prefix n s t → 0 <ℕ n → Enabled source.Step s
   started (begin _) pos = absurd omega
   started (extend {u = u} (begin _) h) _ = (action 0, u, h)
   started (extend {j = suc j} path h) _ = started path omega
 
-  still_stopped : (s : P.State) → Stopped M s → Stopped (reduce M B) s
+  still_stopped : (s : source.State) → Stopped M s → Stopped (reduce M B) s
   still_stopped s stop en = elim (view s en.1 en.0 en.2) [
     | inl old ↦ stop (en.0, en.1, old.0)
     | inr atom ↦ stop (started atom.1 B.positive)
   ]
 
-  -- At the entry the only step of the owner is the first component.
+  -- At the entry the only step of the owner is the first statement.
   -- Anywhere else on the boundary, the original step is unchanged.
-  at_boundary :
-      (s t : P.State) (h : P.Action) → Free s → P.Step s h t → R.Step s h t ⊎ P.Step s (action 0) t
+  at_boundary : (s t : source.State) (h : source.Action)
+      → Free s
+      → source.Step s h t
+      → reduced.Step s h t ⊎ source.Step s (action 0) t
   at_boundary s t (q, p) free edge = elim (M.same q B.owner) [
     | no ne ↦ inl ((foreign s t (q, p) ne).1 edge)
     | yes e ↦
-        subst (λ i. R.Step s (i, p) t ⊎ P.Step s (action 0) t) (sym e)
-          (owner (subst (λ i. P.Step s (i, p) t) e edge))
+        subst (λ i. reduced.Step s (i, p) t ⊎ source.Step s (action 0) t) (sym e)
+          (owner (subst (λ i. source.Step s (i, p) t) e edge))
   ]
     where
-      owner : P.Step s (B.owner, p) t → R.Step s (B.owner, p) t ⊎ P.Step s (action 0) t
+      owner :
+          source.Step s (B.owner, p) t → reduced.Step s (B.owner, p) t ⊎ source.Step s (action 0) t
       owner h = elim (rw h.0 at free) [
         | inl zero_index ↦
             let ready = ap B.pc (sym zero_index) ∙ B.locate p (omega B.positive) in
-            inr (subst (λ x. P.Step s (B.owner, x) t) (sym ready) h)
+            inr (subst (λ x. source.Step s (B.owner, x) t) (sym ready) h)
         | inr out ↦ inl (outside s t p out h)
       ]
 
   -- Exchange a foreign step with a whole prefix, one adjacent swap
-  -- at a time. Either the components move right, or the foreign step
+  -- at a time. Either the statements move right, or the foreign step
   -- moves left. Each swap starts at a reachable original state.
-  postpone : {j : ℕ} {s t : P.State}
+  postpone : {j : ℕ} {s t : source.State}
       → Prefix j s t
-      → Reachable P s
-      → (h : P.Action) → h.0 ≢ B.owner
+      → Reachable source s
+      → (h : source.Action) → h.0 ≢ B.owner
       → ((i : ℕ) → i <ℕ j → Exchange M (action i) h)
-      → (u : P.State) → P.Step t h u
-      → (v : P.State) × P.Step s h v × Prefix j v u
+      → (u : source.State) → source.Step t h u
+      → (v : source.State) × source.Step s h v × Prefix j v u
   postpone (begin {s = s} ready) _ h ne _ u edge = (u, edge, begin (keep s u h ne edge ∙ ready))
   postpone (extend {j = j} {t = t} {u = w} path last) reach h ne moves u edge =
       let swap = moves j omega (λ e. ne (sym e)) t w u (prefix_reach path reach) last edge in
@@ -489,7 +512,7 @@ mod _ (M : Program) (B : Block M) where
   -- can cross even the new atomic statement. Expand it and contract it
   -- again on the other side of the mover.
   pub left_after_reduction :
-      (g : P.Action) → g.0 ≢ B.owner → LeftMover M g → LeftMover (reduce M B) g
+      (g : source.Action) → g.0 ≢ B.owner → LeftMover M g → LeftMover (reduce M B) g
   left_after_reduction g ne left h diff s t u reach first second =
       let orig = (expansion s reach).0 in
       let edge = (foreign t u g ne).0 second in
@@ -500,19 +523,19 @@ mod _ (M : Program) (B : Block M) where
         | inr atom ↦
             let moved = postpone atom.1 orig g ne (λ i _. left (action i)) u edge in
             (moved.0, (foreign s moved.0 g ne).1 moved.1,
-              subst (λ f. R.Step moved.0 f u) (sym atom.0) (contract moved.0 u moved.2))
+              subst (λ f. reduced.Step moved.0 f u) (sym atom.0) (contract moved.0 u moved.2))
       ]
 
   mod _ (D : DReduction M B) where
     -- If the first statement can start, choose the remaining enabled
-    -- statements one by one. Only the number of components left matters.
-    finish : (fuel j : ℕ) (s t : P.State)
+    -- statements one by one. Only the number of statements left matters.
+    finish : (fuel j : ℕ) (s t : source.State)
         → 0 <ℕ j
         → j ≤ℕ B.count
         → B.count ≤ℕ j +ℕ fuel
-        → Reachable P s
+        → Reachable source s
         → Prefix j s t
-        → Enabled R.Step s
+        → Enabled reduced.Step s
     finish zero j s t pos bound enough reach path =
         let eq : j ≡ B.count = omega in
         (action 0, t, contract s t (subst (λ k. Prefix k s t) eq path))
@@ -525,7 +548,7 @@ mod _ (M : Program) (B : Block M) where
           (action 0, t, contract s t (subst (λ k. Prefix k s t) (sym eq) path))
     ]
 
-    restore : (s : P.State) → Reachable R s → Stopped (reduce M B) s → Stopped M s
+    restore : (s : source.State) → Reachable reduced s → Stopped (reduce M B) s → Stopped M s
     restore s reach stop en =
         let original = expansion s reach in
         elim (at_boundary s en.1 en.0 original.1 en.2) [
@@ -537,32 +560,36 @@ mod _ (M : Program) (B : Block M) where
 
     -- After crossing the pivot we save foreign steps for replay after
     -- the atomic step. Each new left mover crosses just those steps.
-    data Gap : P.State → P.State → Type 0 where
-      empty : {s : P.State} → Gap s s
-      append : {s t u : P.State} → Gap s t → (h : P.Action) → h.0 ≢ B.owner → P.Step t h u → Gap s u
+    data Gap : source.State → source.State → Type 0 where
+      empty : {s : source.State} → Gap s s
+      append : {s t u : source.State}
+          → Gap s t
+          → (h : source.Action) → h.0 ≢ B.owner
+          → source.Step t h u
+          → Gap s u
 
-    gap_reach : {s t : P.State} → Gap s t → Reachable P s → Reachable P t
+    gap_reach : {s t : source.State} → Gap s t → Reachable source s → Reachable source t
     gap_reach empty reach = reach
     gap_reach (append {t = t} {u = u} gap h _ edge) reach =
-        reachable_step {M = P} {s = t} {t = u} {a = h} (gap_reach gap reach) edge
+        reachable_step {M = source} {s = t} {t = u} {a = h} (gap_reach gap reach) edge
 
-    replay : {s t : P.State} → Gap s t → Reachable R s → Reachable R t
+    replay : {s t : source.State} → Gap s t → Reachable reduced s → Reachable reduced t
     replay empty reach = reach
     replay (append {t = t} {u = u} gap h ne edge) reach =
-        reachable_step {M = R} {s = t} {t = u} {a = h} (replay gap reach)
+        reachable_step {M = reduced} {s = t} {t = u} {a = h} (replay gap reach)
           ((foreign t u h ne).1 edge)
 
-    gap_control : {s t : P.State} → Gap s t → t.0 B.owner ≡ s.0 B.owner
+    gap_control : {s t : source.State} → Gap s t → t.0 B.owner ≡ s.0 B.owner
     gap_control empty = refl
     gap_control (append {t = t} {u = u} gap h ne edge) = keep t u h ne edge ∙ gap_control gap
 
-    bring_forward : {s t : P.State}
+    bring_forward : {s t : source.State}
         → Gap s t
-        → Reachable P s
+        → Reachable source s
         → (j : ℕ) → D.pivot <ℕ j
         → j <ℕ B.count
-        → (u : P.State) → P.Step t (action j) u
-        → (v : P.State) × P.Step s (action j) v × Gap v u
+        → (u : source.State) → source.Step t (action j) u
+        → (v : source.State) × source.Step s (action j) v × Gap v u
     bring_forward empty _ j _ _ u edge = (u, edge, empty)
     bring_forward (append {t = t} {u = w} gap h ne last) reach j after lt u edge =
         let swap = D.left j after lt h ne t w u (gap_reach gap reach) last edge in
@@ -573,22 +600,26 @@ mod _ (M : Program) (B : Block M) where
     -- right movers remain after the reduced execution. After the pivot,
     -- a gap can follow the pending visit. On exit, contract the visit
     -- and replay that gap, restoring the boundary for the next visit.
-    data Grouped : P.State → Type 0 where
-      boundary : {t : P.State} → Reachable R t → Grouped t
-      before :
-          {s t : P.State} (j : ℕ) → 0 <ℕ j → j ≤ℕ D.pivot → Reachable R s → Prefix j s t → Grouped t
-      after : {s t u : P.State} (j : ℕ)
+    data Grouped : source.State → Type 0 where
+      boundary : {t : source.State} → Reachable reduced t → Grouped t
+      before : {s t : source.State} (j : ℕ)
+          → 0 <ℕ j
+          → j ≤ℕ D.pivot
+          → Reachable reduced s
+          → Prefix j s t
+          → Grouped t
+      after : {s t u : source.State} (j : ℕ)
           → D.pivot <ℕ j
           → j <ℕ B.count
-          → Reachable R s
+          → Reachable reduced s
           → Prefix j s t
           → Gap t u
           → Grouped u
 
-    crossed : (s t u : P.State) (j : ℕ)
+    crossed : (s t u : source.State) (j : ℕ)
         → D.pivot <ℕ j
         → j ≤ℕ B.count
-        → Reachable R s
+        → Reachable reduced s
         → Prefix j s t
         → Gap t u
         → Grouped u
@@ -597,39 +628,35 @@ mod _ (M : Program) (B : Block M) where
       | no ge ↦
           let eq : j ≡ B.count = omega in
           let atom = contract s t (subst (λ k. Prefix k s t) eq path) in
-          boundary (replay gap (reachable_step {M = R} {t = t} {a = action 0} reach atom))
+          boundary (replay gap (reachable_step {M = reduced} {t = t} {a = action 0} reach atom))
     ]
 
-    pending :
-        (s t : P.State) (j : ℕ) → 0 <ℕ j → j ≤ℕ B.count → Reachable R s → Prefix j s t → Grouped t
+    pending : (s t : source.State) (j : ℕ)
+        → 0 <ℕ j
+        → j ≤ℕ B.count
+        → Reachable reduced s
+        → Prefix j s t
+        → Grouped t
     pending s t j pos bound reach path = elim (dec_lt D.pivot j) [
       | yes past ↦ crossed s t t j past bound reach path empty
       | no early ↦ before j pos omega reach path
     ]
 
-    -- No choice of a different owner statement can intervene. The ready
-    -- position determines its label, even after a gap of other processes.
-    identify : (s t : P.State) (h : P.Action) (j : ℕ)
-        → At s j
-        → h.0 ≡ B.owner
-        → P.Step s h t
-        → h ≡ action j
-    identify s t h j pc eq edge = let same = sym edge.0 ∙ ap s.0 eq ∙ pc in λ i. (eq i, same i)
-
-    group_step : (s t : P.State) (h : P.Action) → Grouped s → P.Step s h t → Grouped t
+    group_step :
+        (s t : source.State) (h : source.Action) → Grouped s → source.Step s h t → Grouped t
     group_step s t h (boundary reach) edge = elim (at_boundary s t h (expansion s reach).1 edge) [
-      | inl old ↦ boundary (reachable_step {M = R} {t = t} {a = h} reach old)
+      | inl old ↦ boundary (reachable_step {M = reduced} {t = t} {a = h} reach old)
       | inr first ↦ pending s t 1 omega B.positive reach (extend (begin first.0) first)
     ]
     group_step s t h (before {s = a} j pos early reach path) edge = elim (M.same h.0 B.owner) [
       | yes eq ↦
           let label = identify s t h j (summary path (omega D.within)).1 eq edge in
           pending a t (suc j) omega (omega D.within) reach
-            (extend path (subst (λ f. P.Step s f t) label edge))
+            (extend path (subst (λ f. source.Step s f t) label edge))
       | no ne ↦
           let swap = postpone path (expansion a reach).0 h ne (λ i lt. D.right i omega h) t edge in
           let moved = (foreign a swap.0 h ne).1 swap.1 in
-          before j pos early (reachable_step {M = R} {t = swap.0} {a = h} reach moved) swap.2
+          before j pos early (reachable_step {M = reduced} {t = swap.0} {a = h} reach moved) swap.2
     ]
     group_step s t h (after {s = a} {t = b} j past lt reach path gap) edge =
         elim (M.same h.0 B.owner) [
@@ -638,16 +665,21 @@ mod _ (M : Program) (B : Block M) where
               let label = identify s t h j (gap_control gap ∙ (summary path omega).1) eq edge in
               let swap =
                 bring_forward gap (prefix_reach path (expansion a reach).0) j past lt t
-                  (subst (λ f. P.Step s f t) label edge) in
+                  (subst (λ f. source.Step s f t) label edge) in
               crossed a swap.0 t (suc j) omega omega reach (extend path swap.1) swap.2
         ]
 
-    interior_enabled :
-        (s : P.State) → Reachable P s → (j : ℕ) → 0 <ℕ j → j <ℕ B.count → At s j → Enabled P.Step s
+    interior_enabled : (s : source.State)
+        → Reachable source s
+        → (j : ℕ) → 0 <ℕ j
+        → j <ℕ B.count
+        → At s j
+        → Enabled source.Step s
     interior_enabled s reach j pos lt pc =
         let h = D.executable j pos lt s reach pc in (action j, h.0, h.1)
 
-    completed : (s : P.State) → Reachable P s → Stopped M s → Grouped s → Reachable R s
+    completed :
+        (s : source.State) → Reachable source s → Stopped M s → Grouped s → Reachable reduced s
     completed s reach stop (boundary r) = r
     completed s reach stop (before j pos early _ path) = absurd (stop
           (interior_enabled s reach j pos (omega D.within) (summary path (omega D.within)).1))
@@ -661,8 +693,8 @@ mod _ (M : Program) (B : Block M) where
         forward : Final M v → Final (reduce M B) v
         forward f =
             let r = f.1 in
-            let init = boundary (reachable_init {M = R} {s = r.0} r.2) in
-            let grouped = exec_preserves {M = P} Grouped group_step init r.3 in
+            let init = boundary (reachable_init {M = reduced} {s = r.0} r.2) in
+            let grouped = exec_preserves {M = source} Grouped group_step init r.3 in
             (f.0, completed f.0 r f.2 grouped, still_stopped f.0 f.2, f.3)
 
         reverse : Final (reduce M B) v → Final M v
@@ -675,30 +707,32 @@ mod _ (M : Program) (B : Block M) where
 
   -- Lipton's two control lemmas, on the input trace itself. Scan for
   -- the last owner label of a prefix or the first one of a suffix.
-  abbrev pub last_owner : Option P.Action → List P.Action → Option P.Action
+  abbrev pub last_owner : Option source.Action → List source.Action → Option source.Action
   last_owner prev [] = prev
   last_owner prev (h ∷ xs) = last_owner (ite (M.same h.0 B.owner) (some h) prev) xs
 
-  abbrev pub first_owner : List P.Action → Option P.Action
+  abbrev pub first_owner : List source.Action → Option source.Action
   first_owner [] = none
   first_owner (h ∷ xs) = ite (M.same h.0 B.owner) (some h) (first_owner xs)
 
-  abbrev Previous : P.State → Option P.Action → Type 0
+  abbrev Previous : source.State → Option source.Action → Type 0
   Previous s prev = (j : ℕ) → suc j <ℕ B.count → At s (suc j) → prev ≡ some (action j)
 
-  free_previous : (s : P.State) (prev : Option P.Action) → Free s → Previous s prev
+  free_previous : (s : source.State) (prev : Option source.Action) → Free s → Previous s prev
   free_previous s prev free j lt pc =
       let n = ap B.index pc ∙ B.numbered (suc j) lt in
       elim free [ inl z ↦ absurd omega | inr out ↦ absurd omega ]
 
-  -- Only component j can leave the owner ready for component j+1.
-  previous_step :
-      (s t : P.State) (p : M.Position) → P.Step s (B.owner, p) t → Previous t (some (B.owner, p))
+  -- Only statement j can leave the owner ready for statement j+1.
+  previous_step : (s t : source.State) (p : M.Position)
+      → source.Step s (B.owner, p) t
+      → Previous t (some (B.owner, p))
   previous_step s t p h j lt pc = elim (dec_lt (B.index p) B.count) [
     | no out ↦ free_previous t _ (B.outside p omega s.1 (t.0 B.owner) t.1 h.1) j lt pc
     | yes inside ↦
         let src = B.locate p inside in
-        let dest = next (B.index p) inside s t (subst (λ x. P.Step s (B.owner, x) t) (sym src) h) in
+        let dest =
+          next (B.index p) inside s t (subst (λ x. source.Step s (B.owner, x) t) (sym src) h) in
         elim (dec_lt (suc (B.index p)) B.count) [
           | no last ↦
               let end : suc (B.index p) ≡ B.count = omega in
@@ -711,9 +745,9 @@ mod _ (M : Program) (B : Block M) where
         ]
   ]
 
-  scan : {s t : P.State} {xs : List P.Action}
-      → Exec P s xs t
-      → (prev : Option P.Action) → Previous s prev
+  scan : {s t : source.State} {xs : List source.Action}
+      → Exec source s xs t
+      → (prev : Option source.Action) → Previous s prev
       → Previous t (last_owner prev xs)
   scan nil prev seen = seen
   scan (step {s = s} {t = t} {a = h} edge rest) prev seen =
@@ -723,12 +757,12 @@ mod _ (M : Program) (B : Block M) where
               λ j lt pc. seen j lt (sym (keep s t h ne edge) ∙ pc)
         | yes eq ↦ rw (if_pos (M.same h.0 B.owner) eq _ _) (
             subst (λ q. Previous t (some (q, h.1))) (sym eq)
-              (previous_step s t h.1 (subst (λ q. P.Step s (q, h.1) t) eq edge)))
+              (previous_step s t h.1 (subst (λ q. source.Step s (q, h.1) t) eq edge)))
       ])
 
   pub lipton_lemma_1 : (j : ℕ)
       → suc j <ℕ B.count
-      → (s : P.State) (r : Reachable P s) → At s (suc j)
+      → (s : source.State) (r : Reachable source s) → At s (suc j)
       → last_owner none r.1 ≡ some (action j)
   lipton_lemma_1 j lt s r pc = scan r.3 none (free_previous r.0 none (initial_free r.0 r.2)) j lt pc
 
@@ -736,18 +770,18 @@ mod _ (M : Program) (B : Block M) where
   -- interior position at the purported halt.
   pub lipton_lemma_2 : (D : DReduction M B) (j : ℕ)
       → suc j <ℕ B.count
-      → (s t : P.State) (xs : List P.Action) → Reachable P s
+      → (s t : source.State) (xs : List source.Action) → Reachable source s
       → At s (suc j)
-      → Exec P s xs t
+      → Exec source s xs t
       → Stopped M t
       → first_owner xs ≡ some (action (suc j))
   lipton_lemma_2 D j lt s t [] reach pc nil stop =
       absurd (stop (interior_enabled D s reach (suc j) omega lt pc))
   lipton_lemma_2 D j lt s t (h ∷ xs) reach pc (step {t = u} edge rest) stop =
       elim (M.same h.0 B.owner) [
-        | yes e ↦ if_pos (M.same h.0 B.owner) e _ _ ∙ ap some (identify D s u h (suc j) pc e edge)
+        | yes e ↦ if_pos (M.same h.0 B.owner) e _ _ ∙ ap some (identify s u h (suc j) pc e edge)
         | no ne ↦
             if_neg (M.same h.0 B.owner) ne _ _
-            ∙ lipton_lemma_2 D j lt u t xs (reachable_step {M = P} {t = u} {a = h} reach edge)
+            ∙ lipton_lemma_2 D j lt u t xs (reachable_step {M = source} {t = u} {a = h} reach edge)
                 (keep s u h ne edge ∙ pc) rest stop
       ]
