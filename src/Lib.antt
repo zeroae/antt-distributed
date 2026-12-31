@@ -9,3 +9,4 @@ pub mod Consistency
 pub mod Algebra
 pub mod Impossibility
 pub mod Auction
+pub mod Matching
