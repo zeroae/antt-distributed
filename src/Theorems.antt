@@ -74,6 +74,7 @@ from distributed.Impossibility.Query use
 use distributed.Impossibility.SingleValue
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
+use distributed.Matching.Hoepman
 use distributed.Matching.Sequential
 from distributed.Matching.Sequential use
     Edge, GloballyHeaviest, IsMatching, LocallyHeaviest, weight
@@ -1985,3 +1986,17 @@ pub greedy_half : (G : Sequential.Graph) (m : List Edge)
     → Sequential.Complete G (GloballyHeaviest G) m
     → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ℝ weight G m +ℝ weight G m)
 greedy_half = Sequential.greedy_half
+
+-- Hoepman (2004), Protocol 2.2, Propositions 2.5–2.6 and Theorem 2.7.
+-- Fair starts and arbitrary-order delivery. Outcome includes agreement,
+-- exhaustion and the bound in the direction of Lemma 2.1.
+pub hoepman_terminates : (G : Sequential.Graph) (cmp : Hoepman.Order G) (r : Run (Hoepman.protocol G cmp))
+    → Hoepman.Reliable G cmp r.0
+    → (n : ℕ) × ((x : ℕ) → x < G.size → Hoepman.Finished G (r.0.state n) x)
+hoepman_terminates = Hoepman.terminates
+
+pub hoepman_half : (G : Sequential.Graph) (cmp : Hoepman.Order G) (r : Run (Hoepman.protocol G cmp))
+    → Hoepman.Reliable G cmp r.0
+    → (n : ℕ) × Hoepman.Outcome G (r.0.state n)
+        (Hoepman.events G cmp (r.0.state 0) (items r.0.act n))
+hoepman_half = Hoepman.hoepman_half

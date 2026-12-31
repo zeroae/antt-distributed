@@ -1,0 +1,176 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The log of first commitments refines Protocol 2.1. The residual graph is
+-- a proof parameter only. No node reads it or the global order of events.
+from Prim.Native.Nat use ℕ, ◌<◌
+from distributed.Matching.Hoepman.Choice use Committed, Heard, Message, Order, reject, request, unique
+from distributed.Matching.Hoepman.Events use
+    Change, Joined, New, agrees, both_choose, events, exclusive, first_commit, log, persists, split
+from distributed.Matching.Hoepman.Progress use Quiet, Reliable, quiescent
+from distributed.Matching.Hoepman.Protocol use
+    Ready, Safe, Sent, State, Task, advance, initial, initial_safe, opposite, origin, peer, preserve, protocol, safety
+from distributed.Matching.Hoepman.Termination use Finished, at_endpoint, delivered, finished
+from distributed.Matching.Sequential use
+    Complete, Edge, Edges, Exhausted, Graph, Incident, IsMatching, LocallyHeaviest, Original,
+    Remaining, Residual, Selection, Touch, locally_heaviest_half, weight
+from distributed.Network.Channel use InList, here, in_cons_inv, there
+from distributed.Transition.LTS use Exec, invariant_sound, nil, step
+from distributed.Transition.Temporal use Run, items, run_invariant, run_prefix
+from reals.Dedekind.RealField use ℝ_field
+from reals.Field.CompleteField use ◌+◌, ◌≤◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ⊎_elim, ◌↔◌, ◌⊎◌
+from std.Option use none-ne-some
+from std.Path use refl, subst, sym, ◌≡◌
+
+abbrev Tracks : Graph → State → Edges → Type 0
+Tracks G s S = (f : Edge) → S f ↔
+    (Original G f × ((e : Edge) → Joined G s e → ¬ Touch e f))
+
+abbrev Result : Graph → State → State → Edges → List Edge → Type 0
+Result G s z S xs = Selection (LocallyHeaviest G) S xs × Exhausted (Residual S xs)
+    × ((f : Edge) → Joined G z f ↔ (Joined G s f ⊎ InList f xs))
+
+-- Even a drop just now being delivered disqualifies its edge *before*
+-- the step. It was sent by a node that had already committed elsewhere.
+mod _ (G : Graph) (cmp : Order G) (s : State) (h : Safe G s) (S : Edges) (inv : Tracks G s S) where
+  clear : (f : Edge) → S f → (x : ℕ) → Incident x f → ¬ Sent s (peer x f) f reject
+  clear f p x i d =
+      let ok = (inv f).0 p in
+      let j = (opposite x f i (G.bounds f ok.0).0).0 in
+      let o = (h.0 (peer x f) f ok.0 j).3 d in
+      ok.1 o.0 (peer x f, o.1) (at_endpoint (λ y. Incident y f) (peer x f) o.0 o.1.0.1.1 j)
+
+  exhausted : Quiet G s → Exhausted S
+  exhausted q f p =
+      let ok = (inv f).0 p in
+      let b = G.bounds f ok.0 in
+      let done = finished G s h q cmp f.0 (omega (b.0, b.1)) in
+      elim done.1 [
+        | inl (e, c) ↦ ok.1 e (f.0, c)
+            (at_endpoint (λ x. Incident x f) f.0 e c.0.1.1 (inl refl))
+        | inr empty ↦ empty f ok.0 (done.0, inl refl,
+            λ d. clear f p f.0 (inl refl) (h.1 f.0 f ok.0 (inl refl) reject d))
+      ]
+
+  mod _ (a : Task) (r : Ready G s a) where
+    abbrev t : State
+    t = advance G cmp s a
+
+    -- Both endpoints choose e after the step. Each still sees every
+    -- incident edge of S, including when this was a re-selection on drop.
+    choice : (e : Edge) → New G s a t e → S e × LocallyHeaviest G S e
+    choice e p =
+        let j : Joined G t e = (a.0, p.0) in
+        let k = preserve G cmp s a r h in
+        let available = (inv e).1 (p.0.0.0, λ f old touch.
+            p.1 (subst (Joined G s) (exclusive G t k f e (persists G cmp s a r f old) j touch) old)) in
+        let local : (x : ℕ) → Incident x e → (f : Edge) → S f → Incident x f → G.cost f ≤ G.cost e =
+          λ x ix f sf i.
+            let c = both_choose G t k e j x ix in
+            let orig = ((inv f).0 sf).0 in
+            (c.2 f orig (c.1.0, i,
+              λ d. clear f sf x i (origin G cmp s a r h.1 x f orig i reject d))).0 in
+        (available, λ f sf. ⊎_elim (local e.0 (inl refl) f sf) (local e.1 (inr refl) f sf))
+
+    same : ((e : Edge) → ¬ New G s a t e) → (e : Edge) → Joined G t e → Joined G s e
+    same n e j = elim (split G cmp s a r e j) [ inl old ↦ old | inr p ↦ absurd (n e p) ]
+
+    unchanged : ((e : Edge) → ¬ New G s a t e) → Tracks G t S
+    unchanged n f = (λ sf. let p = (inv f).0 sf in (p.0, λ e j. p.1 e (same n e j)),
+        λ p. (inv f).1 (p.0, λ e j. p.1 e (persists G cmp s a r e j)))
+
+    removed : (e : Edge) → New G s a t e → Tracks G t (Remaining S e)
+    removed e p f = (λ sf.
+        let b = (inv f).0 sf.0 in
+        (b.0, λ g j touch. elim (split G cmp s a r g j) [
+          | inl old ↦ b.1 g old touch
+          | inr n ↦ ⊎_elim sf.1 sf.2
+              (subst (λ v. Touch v f) (unique G t.mail a.0 g e n.0.0 p.0.0) touch)
+        ]),
+        λ b. ((inv f).1 (b.0, λ g j. b.1 g (persists G cmp s a r g j)),
+          λ i. b.1 e (a.0, p.0) (inl i), λ i. b.1 e (a.0, p.0) (inr i)))
+
+    prepend : (z : State) (xs : List Edge) (c : Change G cmp s a t)
+        → ((U : Edges) → Tracks G t U → Result G t z U xs)
+        → Result G s z S (log G cmp s a t c xs)
+    prepend z xs (inr n) tail =
+        let rest = tail S (unchanged n) in
+        (rest.0, rest.1, λ f.
+          (λ j. elim ((rest.2 f).0 j) [ inl k ↦ inl (same n f k) | inr i ↦ inr i ],
+            λ p. (rest.2 f).1 (elim p [ inl k ↦ inl (persists G cmp s a r f k) | inr i ↦ inr i ])))
+    prepend z xs (inl (e, p)) tail =
+        let pick = choice e p in
+        let rest = tail (Remaining S e) (removed e p) in
+        ((pick.0, pick.1, rest.0), rest.1, λ f.
+          (λ j. elim ((rest.2 f).0 j) [
+            | inr i ↦ inr (there i)
+            | inl k ↦ elim (split G cmp s a r f k) [
+              | inl old ↦ inl old
+              | inr n ↦ inr (rw (unique G t.mail a.0 f e n.0.0 p.0.0) here)
+            ]
+          ], λ v. (rest.2 f).1 (elim v [
+            | inl old ↦ inl (persists G cmp s a r f old)
+            | inr i ↦ elim (in_cons_inv i) [
+              | inl eq ↦ inl (subst (Joined G t) (sym eq) (a.0, p.0))
+              | inr m ↦ inr m
+            ]
+          ])))
+
+mod _ (G : Graph) (cmp : Order G) (z : State) (q : Quiet G z) where
+  replay : (xs : List Task) (s : State) → Safe G s → Exec (protocol G cmp) s xs z →
+      (S : Edges) → Tracks G s S → Result G s z S (events G cmp s xs)
+  replay [] s h nil S inv = (tt, exhausted G cmp s h S inv q, λ f.
+      (inl, λ p. elim p [ inl j ↦ j | inr i ↦ elim i [ ] ]))
+  replay (a ∷ xs) s h (step st rest) S inv =
+      let t = advance G cmp s a in
+      prepend G cmp s h S inv a st.0 z (events G cmp t xs) (first_commit G cmp s a t)
+        (replay xs t (preserve G cmp s a st.0 h)
+          (subst (λ u. Exec (protocol G cmp) u xs z) st.1 rest))
+
+-- The log is both the sequential selection and the exact partner relation
+-- at every endpoint. This is Hoepman's Theorem 2.7 with the direction of
+-- Lemma 2.1, against any comparison matching, including a maximum.
+pub record Outcome (G : Graph) (z : State) (m : List Edge) : Type 0 where
+  pub quiet : Quiet G z
+  pub done : (x : ℕ) → x < G.size → Finished G z x
+  pub received : (x : ℕ) (e : Edge) → Original G e → Incident x e →
+      (v : Message) → Sent z (peer x e) e v → Heard z.mail x e v
+  pub agreed : (x : ℕ) (e : Edge) → Incident x e → Committed G z.mail x e ↔ InList e m
+  pub complete : Complete G (LocallyHeaviest G) m
+  pub matching : IsMatching G m
+  pub half : (n : List Edge) → IsMatching G n → weight G n ≤ weight G m + weight G m
+
+mod _ (G : Graph) (cmp : Order G) where
+  certify_safe : (s : State) → s ≡ initial → (z : State) → Safe G z → Quiet G z →
+      (xs : List Task) → Exec (protocol G cmp) s xs z → Outcome G z (events G cmp s xs)
+  certify_safe s init z h q xs ex =
+      let empty : (e : Edge) → ¬ Joined G s e =
+        λ e j. none-ne-some request (subst (λ t. Heard t.mail j.0 e request) init j.1.1) in
+      let base : Tracks G s (Original G) =
+        λ f. (λ p. (p, λ e j. absurd (empty e j)), λ p. p.0) in
+      let res = replay G cmp z q xs s (subst (Safe G) (sym init) (initial_safe G)) ex (Original G) base in
+      let bound = locally_heaviest_half G (events G cmp s xs) (res.0, res.1) in
+      record {
+        quiet = q;
+        done = finished G z h q cmp;
+        received = delivered G z h q;
+        agreed = λ x e i.
+          (λ c. elim ((res.2 e).0 (x, c)) [ inl j ↦ absurd (empty e j) | inr k ↦ k ],
+            λ k. agrees G z h q e ((res.2 e).1 (inr k)) x i);
+        complete = (res.0, res.1);
+        matching = bound.0;
+        half = bound.1;
+      }
+
+  pub certify : {z : State} {xs : List Task} →
+      Exec (protocol G cmp) initial xs z → Quiet G z → Outcome G z (events G cmp initial xs)
+  certify {z} {xs} ex q = certify_safe initial refl z
+      (invariant_sound (safety G cmp) z (initial, xs, refl, ex)) q xs ex
+
+  pub hoepman_half : (r : Run (protocol G cmp)) → Reliable G cmp r.0 →
+      (n : ℕ) × Outcome G (r.0.state n) (events G cmp (r.0.state 0) (items r.0.act n))
+  hoepman_half r fair =
+      let stop = quiescent G cmp r fair in
+      (stop.0, certify_safe (r.0.state 0) r.1 (r.0.state stop.0) (run_invariant (safety G cmp) r stop.0)
+        stop.1 (items r.0.act stop.0) (run_prefix r.0 stop.0))

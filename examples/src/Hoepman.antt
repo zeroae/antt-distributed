@@ -1,7 +1,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 
+from distributed.Matching.Hoepman use Outcome
+from distributed.Theorems use hoepman_half
+from distributed.Transition.Temporal use items
+from Prim.Native.Nat use ℕ, ◌<◌ as ◌<ℕ◌
+from distributed.Matching.Sequential use Graph
+from distributed.Matching.Hoepman use events, quiescent, Finished, terminates
+from distributed.Transition.Temporal use Run
+from distributed.Matching.Hoepman use Quiet, quiet_dec, reliable_execution, Reliable, Task
+from distributed.Transition.Temporal use exec_to_fragment
+from std.Bool use decide_iff
 from distributed.Matching.Hoepman use Committed, Started, commit
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
 from distributed.Transition.LTS use Exec
 from distributed.Matching.Hoepman use protocol, initial, play, execute, start, receive
 from distributed.Matching.Hoepman use Order, tied_order, candidate, awake
@@ -37,3 +47,31 @@ mod _ (w : ℝ) (pos : 𝟘 < w) where
   unfolding std.Bool.decide std.Logic.Dec.and native.Decide.dec_lt std.Option.discrete std.HLevel.×_discrete native.Decide.ℕ_discrete distributed.Matching.Sequential.incident_dec std.Option.Dec-some
   crossed_agree = let z = play graph order initial [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ] in
       (commit graph order z.mail 0 ab refl refl, commit graph order z.mail 1 ab refl refl, refl)
+
+  abbrev actions : List Task
+  actions = [ start 0, start 1, start 2, receive 0 ab, receive 1 ab ]
+
+  pub crossed_quiet : Quiet graph (play graph order initial actions)
+  unfolding std.Bool.decide std.Logic.Dec.and native.Decide.dec_lt std.Option.discrete std.HLevel.×_discrete native.Decide.ℕ_discrete distributed.Matching.Sequential.incident_dec std.Option.Dec-some
+  crossed_quiet = (decide_iff (quiet_dec graph (play graph order initial actions))).0 refl
+
+  pub crossed_reliable : Reliable graph order (exec_to_fragment crossed)
+  crossed_reliable = reliable_execution graph order crossed crossed_quiet
+
+pub drains : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0 → (n : ℕ) × Quiet G (r.0.state n)
+drains = quiescent
+
+pub finishes : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0 → (n : ℕ) × ((x : ℕ) → x <ℕ G.size → Finished G (r.0.state n) x)
+finishes = terminates
+
+mod _ (w : ℝ) (pos : 𝟘 < w) where
+  pub counted_once : events (single w pos) (order w pos) initial (actions w pos) ≡ [ ab ]
+  unfolding std.Bool.decide std.Logic.Dec.and native.Decide.dec_lt std.Option.discrete std.HLevel.×_discrete native.Decide.ℕ_discrete distributed.Matching.Sequential.incident_dec std.Option.Dec-some
+  counted_once = refl
+
+pub distributed_guarantee : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0 → (n : ℕ) × Outcome G (r.0.state n)
+      (events G cmp (r.0.state 0) (items r.0.act n))
+distributed_guarantee = hoepman_half

@@ -4,3 +4,12 @@ pub mod Choice
 pub from distributed.Matching.Hoepman.Choice use Committed, Started, commit, Order, tied_order, candidate, awake
 pub mod Protocol
 pub from distributed.Matching.Hoepman.Protocol use protocol, initial, play, execute, start, receive
+pub from distributed.Matching.Hoepman.Protocol use Task
+pub mod Progress
+pub from distributed.Matching.Hoepman.Progress use Quiet, quiescent, quiet_dec, Reliable, reliable_execution
+pub mod Termination
+pub from distributed.Matching.Hoepman.Termination use Finished, terminates
+pub mod Events
+pub from distributed.Matching.Hoepman.Events use events
+pub mod Refinement
+pub from distributed.Matching.Hoepman.Refinement use Outcome, hoepman_half, certify
