@@ -3,6 +3,7 @@
 -- Lipton (1975), EX1, p. 719. Process false takes a then b and
 -- releases a then b. Process true exchanges the roles of a and b.
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+use distributed.Theorems
 from distributed.Transition.LTS use Exec, LTS, Reachable, invariant_sound, nil, step
 from distributed.Transition.Reduction use
     Block, Boundary, DReduction, Final, Halts, LeftMover, PVProgram, Stopped, component,
@@ -311,7 +312,9 @@ pub same_halt :
     Final (reduce (pv_program ex1) suffix) (λ _. 𝟘, tt) × Final (pv_program ex1) (λ _. 𝟘, tt)
 same_halt =
     let eq = lipton_final_values (pv_program ex1) suffix valid (λ _. 𝟘, tt) in
-    let reduced_halt = eq.0 zero_halt in (reduced_halt, eq.1 reduced_halt)
+    let reduced_halt = eq.0 zero_halt in
+    (reduced_halt,
+      (Theorems.lipton_final_values (pv_program ex1) suffix valid (λ _. 𝟘, tt)).1 reduced_halt)
 
 -- The other process intervened between P(a) and the blocked P(b).
 -- Lemma 1 still identifies the last instruction of process false.

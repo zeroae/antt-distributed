@@ -119,7 +119,8 @@ from distributed.Transition.Progress use
     Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
 use distributed.Transition.Reduction
 from distributed.Transition.Reduction use
-    LeftMover, PVProgram, RightMover, pv_program, signal, wait_on
+    Block, DReduction, Final, Halts, LeftMover, PVProgram, Program, RightMover, pv_program, reduce,
+    signal, wait_on
 use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace, StutterRefinement, observe
 use distributed.Transition.Temporal
@@ -153,6 +154,16 @@ pub lipton_theorem_1 :
     → (M.code f ≡ wait_on a k → RightMover (pv_program M) f)
       × (M.code f ≡ signal a k → LeftMover (pv_program M) f)
 lipton_theorem_1 = Reduction.lipton_theorem_1
+
+-- Lipton (1975), (5). Every valuation at a halt is attainable at a halt
+-- after D-reduction, and conversely.
+pub lipton_final_values :
+    (M : Program) (B : Block M) → DReduction M B → (v : M.Value) → Final M v ↔ Final (reduce M B) v
+lipton_final_values = Reduction.lipton_final_values
+
+-- Lipton (1975), Theorem 2. Existence of a halting computation is preserved.
+pub lipton_theorem_2 : (M : Program) (B : Block M) → DReduction M B → Halts M ↔ Halts (reduce M B)
+lipton_theorem_2 = Reduction.lipton_theorem_2
 
 -- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995): given a simulation of `M₁`
 -- by `M₂` for the observations `obs₁` and `obs₂` of their actions, every observable trace of `M₁` is

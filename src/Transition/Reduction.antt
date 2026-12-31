@@ -395,20 +395,24 @@ mod _ (M : Program) (B : Block M) where
   outside s t p out h = (h.0, rw (if_pos (M.same B.owner B.owner) refl _ _) (inl (out, h.1)), h.2)
 
   abbrev View : P.State → P.State → P.Action → Type 0
-  View s t h = (P.Step s h t × (Free s → Free t)) ⊎ Prefix B.count s t
+  View s t h =
+      (P.Step s h t × (Free s → Free t) × ((x y : P.State) → P.Step x h y → R.Step x h y))
+      ⊎ ((h ≡ action 0) × Prefix B.count s t)
 
   view : (s t : P.State) (h : P.Action) → R.Step s h t → View s t h
   view s t (q, p) step_here = elim (M.same q B.owner) [
     | no ne ↦
         let h = (foreign s t (q, p) ne).0 step_here in
-        inl (h, λ free. rw (keep s t (q, p) ne h) free)
+        inl (h, λ free. rw (keep s t (q, p) ne h) free, λ x y. (foreign x y (q, p) ne).1)
     | yes e ↦ rw e (owner (subst (λ i. R.Step s (i, p) t) e step_here))
   ]
     where
       owner : R.Step s (B.owner, p) t → View s t (B.owner, p)
       owner h = elim (rw (if_pos (M.same B.owner B.owner) refl _ _) at h.1) [
-        | inl old ↦ inl ((h.0, old.1, h.2), λ _. B.outside p old.0 s.1 (t.0 B.owner) t.1 old.1)
-        | inr block ↦ inr (expand s t (h.0 ∙ block.0) block.1 h.2 block.2)
+        | inl old ↦ inl ((h.0, old.1, h.2), λ _. B.outside p old.0 s.1 (t.0 B.owner) t.1 old.1,
+            λ x y. outside x y p old.0)
+        | inr block ↦
+            inr (ap (λ x. (B.owner, x)) block.0, expand s t (h.0 ∙ block.0) block.1 h.2 block.2)
       ]
 
   initial_free : (s : P.State) → P.Init s → Free s
@@ -427,7 +431,7 @@ mod _ (M : Program) (B : Block M) where
           → Reachable P v × Free v
       advance u v a prev h = elim (view u v a h) [
         | inl old ↦ (reachable_step {M = P} {t = v} {a = a} prev.0 old.0, old.1 prev.1)
-        | inr path ↦ (prefix_reach path prev.0, rw (summary path omega).1 B.exit)
+        | inr atom ↦ (prefix_reach atom.1 prev.0, rw (summary atom.1 omega).1 B.exit)
       ]
 
   started : {n : ℕ} {s t : P.State} → Prefix n s t → 0 <ℕ n → Enabled P.Step s
@@ -438,7 +442,7 @@ mod _ (M : Program) (B : Block M) where
   still_stopped : (s : P.State) → Stopped M s → Stopped (reduce M B) s
   still_stopped s stop en = elim (view s en.1 en.0 en.2) [
     | inl old ↦ stop (en.0, en.1, old.0)
-    | inr path ↦ stop (started path B.positive)
+    | inr atom ↦ stop (started atom.1 B.positive)
   ]
 
   -- At the entry the only step of the owner is the first component.
@@ -458,6 +462,40 @@ mod _ (M : Program) (B : Block M) where
             let ready = ap B.pc (sym zero_index) ∙ B.locate p (omega B.positive) in
             inr (subst (λ x. P.Step s (B.owner, x) t) (sym ready) h)
         | inr out ↦ inl (outside s t p out h)
+      ]
+
+  -- Exchange a foreign step with a whole prefix, one adjacent swap
+  -- at a time. Either the components move right, or the foreign step
+  -- moves left. Each swap starts at a reachable original state.
+  postpone : {j : ℕ} {s t : P.State}
+      → Prefix j s t
+      → Reachable P s
+      → (h : P.Action) → h.0 ≢ B.owner
+      → ((i : ℕ) → i <ℕ j → Exchange M (action i) h)
+      → (u : P.State) → P.Step t h u
+      → (v : P.State) × P.Step s h v × Prefix j v u
+  postpone (begin {s = s} ready) _ h ne _ u edge = (u, edge, begin (keep s u h ne edge ∙ ready))
+  postpone (extend {j = j} {t = t} {u = w} path last) reach h ne moves u edge =
+      let swap = moves j omega (λ e. ne (sym e)) t w u (prefix_reach path reach) last edge in
+      let moved = postpone path reach h ne (λ i lt. moves i omega) swap.0 swap.1 in
+      (moved.0, moved.1, extend moved.2 swap.2)
+
+  -- For successive reductions (EX4), a left mover of another process
+  -- can cross even the new atomic statement. Expand it and contract it
+  -- again on the other side of the mover.
+  pub left_after_reduction :
+      (g : P.Action) → g.0 ≢ B.owner → LeftMover M g → LeftMover (reduce M B) g
+  left_after_reduction g ne left h diff s t u reach first second =
+      let orig = (expansion s reach).0 in
+      let edge = (foreign t u g ne).0 second in
+      elim (view s t h first) [
+        | inl old ↦
+            let moved = left h diff s t u orig old.0 edge in
+            (moved.0, (foreign s moved.0 g ne).1 moved.1, old.2 moved.0 u moved.2)
+        | inr atom ↦
+            let moved = postpone atom.1 orig g ne (λ i _. left (action i)) u edge in
+            (moved.0, (foreign s moved.0 g ne).1 moved.1,
+              subst (λ f. R.Step moved.0 f u) (sym atom.0) (contract moved.0 u moved.2))
       ]
 
   mod _ (D : DReduction M B) where
@@ -491,21 +529,6 @@ mod _ (M : Program) (B : Block M) where
               finish B.count 1 s en.1 omega B.positive omega original.0
                 (extend (begin first.0) first))
         ]
-
-    -- Push a pending right-moving prefix past the new foreign statement.
-    -- Each swap takes place at a reachable state of the original program.
-    postpone : {j : ℕ} {s t : P.State}
-        → Prefix j s t
-        → j ≤ℕ D.pivot
-        → Reachable P s
-        → (h : P.Action) → h.0 ≢ B.owner
-        → (u : P.State) → P.Step t h u
-        → (v : P.State) × P.Step s h v × Prefix j v u
-    postpone (begin {s = s} ready) _ _ h ne u edge = (u, edge, begin (keep s u h ne edge ∙ ready))
-    postpone (extend {j = j} {t = t} {u = w} path last) bound reach h ne u edge =
-        let swap = D.right j omega h (λ e. ne (sym e)) t w u (prefix_reach path reach) last edge in
-        let moved = postpone path omega reach h ne swap.0 swap.1 in
-        (moved.0, moved.1, extend moved.2 swap.2)
 
     -- After crossing the pivot we save foreign steps for replay after
     -- the atomic step. Each new left mover crosses just those steps.
@@ -597,7 +620,7 @@ mod _ (M : Program) (B : Block M) where
           pending a t (suc j) omega (omega D.within) reach
             (extend path (subst (λ f. P.Step s f t) label edge))
       | no ne ↦
-          let swap = postpone path early (expansion a reach).0 h ne t edge in
+          let swap = postpone path (expansion a reach).0 h ne (λ i lt. D.right i omega h) t edge in
           let moved = (foreign a swap.0 h ne).1 swap.1 in
           before j pos early (reachable_step {M = R} {t = swap.0} {a = h} reach moved) swap.2
     ]
@@ -637,6 +660,11 @@ mod _ (M : Program) (B : Block M) where
 
         reverse : Final (reduce M B) v → Final M v
         reverse f = (f.0, (expansion f.0 f.1).0, restore f.0 f.1 f.2, f.3)
+
+    -- Theorem 2 is the existential consequence of (5).
+    pub lipton_theorem_2 : Halts M ↔ Halts (reduce M B)
+    lipton_theorem_2 =
+        (λ h. (h.0, (lipton_final_values h.0).0 h.1), λ h. (h.0, (lipton_final_values h.0).1 h.1))
 
   -- Lipton's two control lemmas, on the input trace itself. Scan for
   -- the last owner label of a prefix or the first one of a suffix.
