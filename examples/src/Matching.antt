@@ -1,0 +1,131 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Certify a selection against any matching, without computing an optimum.
+from Prim.Native.Nat use ◌<◌ as ◌<ℕ◌
+from distributed.Matching.Sequential use
+    Complete, Edge, GloballyHeaviest, Graph, IsMatching, LocallyHeaviest, Maximum, Original,
+    Selection, Touch, weight
+from distributed.Network.Channel use InList, here, there
+from distributed.Theorems use greedy_half, locally_heaviest_half
+from native.Decide use ℕ_discrete
+from reals.Dedekind use ℝ
+from reals.Dedekind.RealField use ℝ_field
+from reals.Field.CompleteField use ½, 𝟘, 𝟙, ◌+◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use add-zero, not-≤_of_<, ≤_of_<, ≤_refl, ≤_trans
+from reals.Field.Size use ½-pos, ≤_of_≡
+from reals.Field.Solve use alike, fold-rat, reify, ring, with
+from std.Bool use decide, decide_iff
+from std.HLevel use ×_discrete
+from std.List use
+    List, Nodup, Nodup-cons, Nodup-nil, [], decidable_b_all, inst_decidable_pairwise,
+    nodup_decidable, not-mem-nil, ◌∷◌
+from std.Logic use inl, inr
+use std.Logic.Dec
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+pub local_guarantee : (G : Graph) (m : List Edge)
+    → Complete G (LocallyHeaviest G) m
+    → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ weight G m + weight G m)
+local_guarantee G m h = locally_heaviest_half G m h
+
+pub greedy_guarantee : (G : Graph) (m : List Edge)
+    → Complete G (GloballyHeaviest G) m
+    → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ weight G m + weight G m)
+greedy_guarantee G m h = greedy_half G m h
+
+-- On 0—1—2—3 all costs tie. The single middle edge attains the bound.
+abbrev pub ab : Edge
+ab = (0, 1)
+
+abbrev pub bc : Edge
+bc = (1, 2)
+
+abbrev pub cd : Edge
+cd = (2, 3)
+
+pub path_bounds : (e : Edge) → InList e [ ab, bc, cd ] → (e.0 <ℕ e.1) × (e.1 <ℕ 4)
+path_bounds e here = (omega, omega)
+path_bounds e (there here) = (omega, omega)
+path_bounds e (there (there here)) = (omega, omega)
+path_bounds e (there (there (there h))) = elim h [ ]
+
+pub path_simple : Nodup [ ab, bc, cd ]
+unfolding nodup_decidable inst_decidable_pairwise decidable_b_all Dec.not ×_discrete ℕ_discrete
+    decide
+path_simple =
+    (decide_iff (nodup_decidable (×_discrete ℕ_discrete ℕ_discrete) [ ab, bc, cd ])).0 refl
+
+abbrev pub path : Graph
+path = record {
+  size = 4;
+  edges = [ ab, bc, cd ];
+  bounds = path_bounds;
+  simple = path_simple;
+  cost = λ e. ½;
+  positive = λ e p. ½-pos ℝ;
+}
+
+middle_touches_all : (e : Edge) → InList e path.edges → Touch bc e
+middle_touches_all e here = inl (inr refl)
+middle_touches_all e (there here) = inl (inl refl)
+middle_touches_all e (there (there here)) = inr (inl refl)
+middle_touches_all e (there (there (there h))) = elim h [ ]
+
+pub middle_complete : Complete path (LocallyHeaviest path) [ bc ]
+middle_complete = ((there here, λ f p t. ≤_refl _, tt),
+    λ f p. elim (middle_touches_all f p.0) [ inl i ↦ p.1 i | inr j ↦ p.2 j ])
+
+pub middle_weight : weight path [ bc ] ≡ ½
+middle_weight = add-zero _
+
+pub outer_weight : weight path [ ab, cd ] ≡ 𝟙
+outer_weight = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- The outer edges are disjoint and attain the upper bound for every matching.
+pub outer_maximum : Maximum path [ ab, cd ]
+outer_maximum = ((here, ((there (there here), grind, grind), tt)),
+    λ n h.
+      ≤_trans _ _ _ ((local_guarantee path [ bc ] middle_complete).1 n h)
+        (≤_of_≡ _ _ (simp add-zero)))
+
+-- A single edge of any strictly positive weight defeats premature stopping.
+-- Vertex 2 is isolated.
+pub single_bounds : (e : Edge) → InList e [ ab ] → (e.0 <ℕ e.1) × (e.1 <ℕ 3)
+single_bounds e here = (omega, omega)
+single_bounds e (there h) = elim h [ ]
+
+single_left : (e : Edge) → InList e [ ab ] → ab.0 ≡ e.0
+single_left e here = refl
+single_left e (there h) = elim h [ ]
+
+mod _ (w : ℝ) (pos : 𝟘 < w) where
+  abbrev pub single : Graph
+  single = record {
+    size = 3;
+    edges = [ ab ];
+    bounds = single_bounds;
+    simple = Nodup-cons.1 (not-mem-nil, Nodup-nil);
+    cost = λ e. w;
+    positive = λ e p. pos;
+  }
+
+  pub empty_prefix : Selection (LocallyHeaviest single) (Original single) []
+  empty_prefix = tt
+
+  pub empty_incomplete : ¬ Complete single (LocallyHeaviest single) []
+  empty_incomplete h = h.1 ab here
+
+  pub empty_fails : ¬ (weight single [ ab ] ≤ weight single [] + weight single [])
+  empty_fails = rw (add-zero w, add-zero (𝟘 {R = ℝ})) (not-≤_of_< _ _ pos)
+
+  pub single_complete : Complete single (GloballyHeaviest single) [ ab ]
+  single_complete = ((here, λ f p. ≤_refl _, tt), λ f p. p.1 (inl (single_left f p.0)))
+
+  pub single_maximum : Maximum single [ ab ]
+  single_maximum = ((greedy_guarantee single [ ab ] single_complete).0, optimal)
+    where
+      optimal : (n : List Edge) → IsMatching single n → weight single n ≤ weight single [ ab ]
+      optimal [] h = rw (add-zero w) (≤_of_< _ _ pos)
+      optimal [ e ] h = ≤_refl _
+      optimal (e ∷ f ∷ n) h =
+          absurd (h.1.0.1 (inl (sym (single_left e h.0) ∙ single_left f h.1.0.0)))

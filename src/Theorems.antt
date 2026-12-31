@@ -74,6 +74,10 @@ from distributed.Impossibility.Query use
 use distributed.Impossibility.SingleValue
 from distributed.Impossibility.TransducerNetwork use
     CoordinationFree, DistributedlyComputes, Oblivious, Transducer, Uses
+use distributed.Matching.Hoepman
+use distributed.Matching.Sequential
+from distributed.Matching.Sequential use
+    Edge, GloballyHeaviest, IsMatching, LocallyHeaviest, weight
 use distributed.Network.Algorithm
 from distributed.Network.Algorithm use
     Algorithm, Available, Fair, NothingLost, PrintedFair, Quiet, ask, lose, network, own
@@ -1967,3 +1971,39 @@ pub auction_scaled_at_termination :
     → IntegerBenefits P
     → (C : Complete P) → total_benefit P C ≤ℝ total_benefit P d.assignment
 auction_scaled_at_termination = Auction.scaled_at_termination
+
+-- ---- Layer 7: Weighted Matching ----
+
+-- Preis (STACS 1999, Theorem 1), approximation guarantee, and Hoepman (2004, Lemma 2.1).
+-- Compare with any matching, in particular a maximum-weight one. The choices may tie.
+pub locally_heaviest_half : (G : Sequential.Graph) (m : List Edge)
+    → Sequential.Complete G (LocallyHeaviest G) m
+    → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ℝ weight G m +ℝ weight G m)
+locally_heaviest_half = Sequential.locally_heaviest_half
+
+-- Global greedy selection is the special case that compares with every remaining edge.
+pub greedy_half : (G : Sequential.Graph) (m : List Edge)
+    → Sequential.Complete G (GloballyHeaviest G) m
+    → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ℝ weight G m +ℝ weight G m)
+greedy_half = Sequential.greedy_half
+
+-- Hoepman (2004), Protocol 2.2, Propositions 2.5–2.6 and Theorem 2.7.
+-- Both results require Hoepman.Order G. It compares any two pairs of endpoint IDs by weight,
+-- including nonedges, and breaks ties lexicographically. Each node compares only its remaining
+-- incident edges. The search for a highest-ranked waiting edge compares only the candidates
+-- of waiting nodes. For arbitrary real weights, distributed_classical.Theorems.hoepman_half
+-- supplies the comparison through distributed_classical.Hoepman.ranked.
+-- Reliable requires weak fairness for each start and each directed receipt. Mail waits
+-- until the recipient starts. Delivery can occur in any order and includes processing.
+pub hoepman_terminates : (G : Sequential.Graph) (cmp : Hoepman.Order G) (r : Run (Hoepman.protocol G cmp))
+    → Hoepman.Reliable G cmp r.0
+    → (n : ℕ) × ((x : ℕ) → x < G.size → Hoepman.Finished G (r.0.state n) x)
+hoepman_terminates = Hoepman.terminates
+
+-- With the same Hoepman.Order G, the endpoints agree and the choices exhaust the graph.
+-- The weight bound follows the direction of Lemma 2.1.
+pub hoepman_half : (G : Sequential.Graph) (cmp : Hoepman.Order G) (r : Run (Hoepman.protocol G cmp))
+    → Hoepman.Reliable G cmp r.0
+    → (n : ℕ) × Hoepman.Outcome G (r.0.state n)
+        (Hoepman.events G cmp (r.0.state 0) (items r.0.act n))
+hoepman_half = Hoepman.hoepman_half

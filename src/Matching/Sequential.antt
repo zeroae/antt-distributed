@@ -1,0 +1,184 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Preis (STACS 1999, Theorem 1), the approximation guarantee of the locally heaviest
+-- algorithm. See also his dissertation, Definition 9, Figure 5.8 and Lemma 11, and
+-- Hoepman (2004), Protocol 2.1 and Lemma 2.1. We certify the choices in order, so
+-- nothing here needs to decide the order of two arbitrary reals.
+from Prim.Native.Nat use ℕ, ◌<◌ as ◌<ℕ◌
+from distributed.Network.Channel use InList
+from native.Decide use ℕ_discrete
+from reals.Dedekind use ℝ
+from reals.Dedekind.RealField use ℝ_field
+from reals.Field.CompleteField use 𝟘, ◌+◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use add-zero, add_assoc, add_left_comm, add_mono, ≤_of_<, ≤_refl, ≤_trans
+from reals.Field.Size use add-le-add
+from std.List use List, Nodup, [], ◌∷◌
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
+from std.Path use subst, sym, ◌≡◌
+
+-- Vertices have IDs from 0 up to (but excluding) size, including the isolated
+-- vertices. Each undirected edge occurs once, with its smaller endpoint first.
+abbrev pub Edge : Type 0
+Edge = ℕ × ℕ
+
+pub record Graph : Type 1 where
+  pub size : ℕ
+  pub edges : List Edge
+  pub bounds : (e : Edge) → InList e edges → (e.0 <ℕ e.1) × (e.1 <ℕ size)
+  pub simple : Nodup edges
+  pub cost : Edge → ℝ
+  pub positive : (e : Edge) → InList e edges → 𝟘 < cost e
+
+abbrev pub weight : Graph → List Edge → ℝ
+weight G [] = 𝟘
+weight G (e ∷ m) = G.cost e + weight G m
+
+abbrev pub Incident : ℕ → Edge → Type 0
+Incident v e = (v ≡ e.0) ⊎ (v ≡ e.1)
+
+abbrev pub Touch : Edge → Edge → Type 0
+Touch e f = Incident e.0 f ⊎ Incident e.1 f
+
+abbrev pub Edges : Type 1
+Edges = Edge → Type 0
+
+abbrev pub Original : Graph → Edges
+Original G e = InList e G.edges
+
+abbrev pub Remaining : Edges → Edge → Edges
+Remaining S e f = S f × (¬ Incident e.0 f) × (¬ Incident e.1 f)
+
+-- No later edge may use either endpoint of the head. This also excludes a repeat.
+abbrev pub MatchingIn : Edges → List Edge → Type 0
+MatchingIn S [] = Unit
+MatchingIn S (e ∷ m) = S e × MatchingIn (Remaining S e) m
+
+abbrev pub IsMatching : Graph → List Edge → Type 0
+IsMatching G = MatchingIn (Original G)
+
+abbrev pub Maximum : Graph → List Edge → Type 0
+Maximum G m = IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ weight G m)
+
+-- Selection checks membership separately. These two predicates only compare
+-- weights, so both allow a choice among ties.
+abbrev pub LocallyHeaviest : Graph → Edges → Edge → Type 0
+LocallyHeaviest G S e = (f : Edge) → S f → Touch e f → G.cost f ≤ G.cost e
+
+abbrev pub GloballyHeaviest : Graph → Edges → Edge → Type 0
+GloballyHeaviest G S e = (f : Edge) → S f → G.cost f ≤ G.cost e
+
+-- The list is in order of selection. The empty prefix leaves S unchanged.
+abbrev pub Residual : Edges → List Edge → Edges
+Residual S [] = S
+Residual S (e ∷ m) = Residual (Remaining S e) m
+
+abbrev pub Selection : (Edges → Edge → Type 0) → Edges → List Edge → Type 0
+Selection best S [] = Unit
+Selection best S (e ∷ m) = S e × best S e × Selection best (Remaining S e) m
+
+abbrev pub Exhausted : Edges → Type 0
+Exhausted S = (f : Edge) → S f → ⊥
+
+abbrev pub Complete : Graph → (Edges → Edge → Type 0) → List Edge → Type 0
+Complete G best m = Selection best (Original G) m × Exhausted (Residual (Original G) m)
+
+pub selection_matching :
+    (best : Edges → Edge → Type 0) (S : Edges) (m : List Edge) → Selection best S m → MatchingIn S m
+selection_matching best S [] h = tt
+selection_matching best S (e ∷ m) h = (h.0, selection_matching best (Remaining S e) m h.2)
+
+matching_mono :
+    (S T : Edges) → ((e : Edge) → S e → T e) → (m : List Edge) → MatchingIn S m → MatchingIn T m
+matching_mono S T sub [] h = tt
+matching_mono S T sub (e ∷ m) h =
+    (sub e h.0, matching_mono (Remaining S e) (Remaining T e) (λ f p. (sub f p.0, p.1, p.2)) m h.1)
+
+unfoldable pub incident_dec : (v : ℕ) (e : Edge) → Dec (Incident v e)
+incident_dec v e = elim (ℕ_discrete v e.0) [
+  | yes h ↦ yes (inl h)
+  | no n ↦ elim (ℕ_discrete v e.1) [ yes k ↦ yes (inr k) | no l ↦ no (⊎_elim n l) ]
+]
+
+abbrev Without : Edges → ℕ → Edges
+Without S v f = S f × (¬ Incident v f)
+
+-- If the head uses v, nothing in the tail can use v.
+misses : (e : Edge) (v : ℕ)
+    → Incident v e
+    → (f : Edge) → ¬ Incident e.0 f
+    → ¬ Incident e.1 f
+    → ¬ Incident v f
+misses e v (inl p) f a b = subst (λ x. ¬ Incident x f) (sym p) a
+misses e v (inr p) f a b = subst (λ x. ¬ Incident x f) (sym p) b
+
+-- Two successive charges, then the bound on what survives them.
+two_charges : (x y z w t : ℝ) → x ≤ w + y → y ≤ w + z → z ≤ t + t → x ≤ w + t + (w + t)
+two_charges x y z w t a b c =
+    rw (add_assoc w t (w + t), add_left_comm t w t)
+      (≤_trans _ _ _ a
+        (add-le-add _ _ _ _ (≤_refl _) (≤_trans _ _ _ b (add-le-add _ _ _ _ (≤_refl _) c))))
+
+mod _ (G : Graph) where
+  -- Charge at most one comparison edge at v. On a hit keep the entire tail,
+  -- and on a miss keep the head and continue looking for that one edge.
+  charge : (S : Edges) (v : ℕ) (w : ℝ)
+      → 𝟘 ≤ w
+      → ((f : Edge) → S f → Incident v f → G.cost f ≤ w)
+      → (m : List Edge) → MatchingIn S m
+      → (n : List Edge) × MatchingIn (Without S v) n × (weight G m ≤ w + weight G n)
+  charge S v w pos best [] h = ([], tt, rw (add-zero w) pos)
+  charge S v w pos best (e ∷ m) h = elim (incident_dec v e) [
+    | yes hit ↦ (m,
+        matching_mono (Remaining S e) (Without S v) (λ f p. (p.0, misses e v hit f p.1 p.2)) m h.1,
+        add_mono ℝ _ _ _ (best e h.0 hit))
+    | no miss ↦
+        let tail = charge (Remaining S e) v w pos (λ f p. best f p.0) m h.1 in
+        (e ∷ tail.0, ((h.0, miss),
+            matching_mono (Without (Remaining S e) v) (Remaining (Without S v) e)
+              (λ f p. ((p.0.0, p.1), p.0.1, p.0.2)) tail.0 tail.1),
+          rw (add_left_comm w (G.cost e) (weight G tail.0)) (add-le-add _ _ _ _ (≤_refl _) tail.2))
+  ]
+
+  -- Charge the left endpoint first. Only surviving edges reach the right
+  -- endpoint, so an edge meeting both is paid for once. Induct on the
+  -- remaining choices with the surviving comparison matching. Exhaustion
+  -- rules out even one unpaid edge when the choices run out.
+  bound : (S : Edges)
+      → ((e : Edge) → S e → Original G e)
+      → (m : List Edge) → Selection (LocallyHeaviest G) S m
+      → Exhausted (Residual S m)
+      → (n : List Edge) → MatchingIn S n
+      → weight G n ≤ weight G m + weight G m
+  bound S sub [] chosen done [] h = rw (add-zero (𝟘 {R = ℝ})) (≤_refl _)
+  bound S sub [] chosen done (f ∷ n) h = absurd (done f h.0)
+  bound S sub (e ∷ m) chosen done n h =
+      let pos = ≤_of_< _ _ (G.positive e (sub e chosen.0)) in
+      let left = charge S e.0 (G.cost e) pos (λ f p i. chosen.1 f p (inl i)) n h in
+      let right =
+        charge (Without S e.0) e.1 (G.cost e) pos (λ f p i. chosen.1 f p.0 (inr i)) left.0 left.1 in
+      let rest =
+        matching_mono (Without (Without S e.0) e.1) (Remaining S e) (λ f p. (p.0.0, p.0.1, p.1))
+          right.0 right.1 in
+      two_charges _ _ _ _ _ left.2 right.2
+        (bound (Remaining S e) (λ f p. sub f p.0) m chosen.2 done right.0 rest)
+
+  pub locally_heaviest_half : (m : List Edge)
+      → Complete G (LocallyHeaviest G) m
+      → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ weight G m + weight G m)
+  locally_heaviest_half m h = (selection_matching (LocallyHeaviest G) (Original G) m h.0,
+      bound (Original G) (λ e p. p) m h.0 h.1)
+
+  -- A globally heaviest edge meets every local comparison in the same residual graph.
+  pub global_is_local : (S : Edges) (e : Edge) → GloballyHeaviest G S e → LocallyHeaviest G S e
+  global_is_local S e best f p touch = best f p
+
+  greedy_local : (S : Edges) (m : List Edge)
+      → Selection (GloballyHeaviest G) S m
+      → Selection (LocallyHeaviest G) S m
+  greedy_local S [] h = tt
+  greedy_local S (e ∷ m) h = (h.0, global_is_local S e h.1, greedy_local (Remaining S e) m h.2)
+
+  pub greedy_half : (m : List Edge)
+      → Complete G (GloballyHeaviest G) m
+      → IsMatching G m × ((n : List Edge) → IsMatching G n → weight G n ≤ weight G m + weight G m)
+  greedy_half m h = locally_heaviest_half m (greedy_local (Original G) m h.0, h.1)

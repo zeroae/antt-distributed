@@ -1,0 +1,147 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Hoepman, Propositions 2.3–2.5. Quiescence alone does not explain
+-- why no node is waiting. Take a highest-ranked waiting edge.
+from Prim.Native.Nat use ℕ, ◌<◌
+from distributed.Matching.Hoepman.Choice use
+    Below, Chosen, Committed, Heard, Live, Message, Order, Started, antisymmetric, candidate,
+    cell_eq, choose, chosen_dec, drop, edge_eq, highest, request
+from distributed.Matching.Hoepman.Progress use Quiet, Reliable, quiescent
+from distributed.Matching.Hoepman.Protocol use
+    Safe, Sent, State, incoming_started, opposite, peer, protocol, receive, safety, start
+from distributed.Matching.Sequential use Edge, Graph, Incident, Original
+from distributed.Transition.Temporal use Run, run_invariant
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
+use std.Logic.Dec
+from std.Option use Option, none, none-ne-some, some, some-ne-none
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub at_endpoint : (P : ℕ → Type 0) (x : ℕ) (e : Edge) → Incident x e → P x → P e.0 ⊎ P e.1
+at_endpoint P x e (inl p) h = inl (subst P p h)
+at_endpoint P x e (inr p) h = inr (subst P p h)
+
+endpoint_bound : (G : Graph) (x : ℕ) (e : Edge) → Original G e → Incident x e → x < G.size
+endpoint_bound G x e i (inl p) = omega ((G.bounds e i).0, (G.bounds e i).1)
+endpoint_bound G x e i (inr p) = omega (G.bounds e i).1
+
+abbrev pub Finished : Graph → State → ℕ → Type 0
+Finished G s x =
+    Started s.mail x
+    × (((e : Edge) × Committed G s.mail x e) ⊎ ((e : Edge) → Original G e → ¬ Live s.mail x e))
+
+mod _ (G : Graph) (s : State) (h : Safe G s) (q : Quiet G s) where
+  pub started : (x : ℕ) → x < G.size → Started s.mail x
+  started x i = go (s.mail x none) refl
+    where
+      go : (o : Option Message) → s.mail x none ≡ o → Started s.mail x
+      go none p = absurd (q (start x) (i, p, some-ne-none request))
+      go (some request) p = p
+      go (some drop) p = absurd (h.2 x p)
+
+  -- All pending requests and drops have been processed, even at nodes
+  -- that committed before their last delivery.
+  pub delivered : (x : ℕ) (e : Edge)
+      → Original G e
+      → Incident x e
+      → (m : Message) → Sent s (peer x e) e m
+      → Heard s.mail x e m
+  delivered x e i j m p = go (s.mail x (some e)) refl
+    where
+      go : (o : Option Message) → s.mail x (some e) ≡ o → Heard s.mail x e m
+      go none free =
+          let active = started x (endpoint_bound G x e i j) in
+          absurd (
+            q (receive x e) ((i, j), free,
+              λ empty. none-ne-some m (sym empty ∙ incoming_started s x e j active ∙ p)))
+      go (some k) got = got ∙ sym (h.1 x e i j k got) ∙ p
+
+  pub arrived : (x : ℕ) (e : Edge)
+      → Original G e
+      → Incident x e
+      → (m : Message) → Sent s x e m
+      → Heard s.mail (peer x e) e m
+  arrived x e i j m p =
+      let v = opposite x e j (G.bounds e i).0 in delivered (peer x e) e i v.0 m (rw v.1 p)
+
+  mod _ (cmp : Order G) where
+    abbrev Wait : ℕ → Edge → Type 0
+    Wait x e = Chosen G s.mail x e × (¬ Heard s.mail x e request)
+
+    abbrev Waiting : Edge → Type 0
+    Waiting e = Wait e.0 e ⊎ Wait e.1 e
+
+    test : (e : Edge) → Dec (Waiting e)
+    test e = elim (waiting e.0) [
+      | yes p ↦ yes (inl p)
+      | no n ↦ elim (waiting e.1) [ yes p ↦ yes (inr p) | no m ↦ no (⊎_elim n m) ]
+    ]
+      where
+        waiting : (x : ℕ) → Dec (Wait x e)
+        waiting x =
+            Dec.and (chosen_dec G cmp s.mail x e)
+              (Dec.not (cell_eq (s.mail x (some e)) (some request)))
+
+    -- If y requests e, x has heard it. If y paired elsewhere, x has
+    -- heard a drop. Otherwise y waits on a strictly higher edge.
+    impossible : (e : Edge)
+        → Original G e
+        → ((f : Edge) → Original G f → Waiting f → Below G f e)
+        → (x : ℕ) → ¬ Wait x e
+    impossible e i best x w =
+        let j = w.0.1.1 in
+        let y = peer x e in
+        let iy = (opposite x e j (G.bounds e i).0).0 in
+        let req = arrived x e i j request ((h.0 x e i j).0 w.0) in
+        let ny : ¬ Heard s.mail y e drop = λ d. cc (req, d) in
+        let live : Live s.mail y e = (started y (endpoint_bound G y e i iy), iy, ny) in
+        let k = h.0 y e i iy in
+        elim (choose G cmp s.mail y) [
+          | inr empty ↦ empty e i live
+          | inl (f, c) ↦ elim (edge_eq f e) [
+            | yes eq ↦ w.1 (delivered x e i j request (k.0 (subst (Chosen G s.mail y) eq c)))
+            | no n ↦
+                let absent : ¬ Heard s.mail y f request =
+                  λ r. w.0.1.2 (delivered x e i j drop (k.2 (f, (c, r), n) ny)) in
+                let waits = at_endpoint (λ z. Wait z f) y f c.1.1 (c, absent) in
+                n (antisymmetric G f e (best f c.0 waits) (c.2 e i live))
+          ]
+        ]
+
+    nobody_waits : (e : Edge) → Original G e → ¬ Waiting e
+    nobody_waits = elim (highest G cmp Waiting test G.edges) [
+      | inr empty ↦ empty
+      | inl (e, b) ↦ absurd (⊎_elim (impossible e b.0 b.2 e.0) (impossible e b.0 b.2 e.1) b.1)
+    ]
+
+    pub finished : (x : ℕ) → x < G.size → Finished G s x
+    finished x i = (started x i,
+        elim (choose G cmp s.mail x) [
+          | inr empty ↦ inr empty
+          | inl (e, c) ↦ elim (cell_eq (s.mail x (some e)) (some request)) [
+            | yes req ↦ inl (e, (c, req))
+            | no n ↦ absurd (nobody_waits e c.0 (at_endpoint (λ y. Wait y e) x e c.1.1 (c, n)))
+          ]
+        ])
+
+pub terminates : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0
+    → (n : ℕ) × ((x : ℕ) → x < G.size → Finished G (r.0.state n) x)
+terminates G cmp r fair =
+    let stop = quiescent G cmp r fair in
+    (stop.0, finished G (r.0.state stop.0) (run_invariant (safety G cmp) r stop.0) stop.1 cmp)
+
+abbrev pub Unmatched : Graph → State → ℕ → Type 0
+Unmatched G s x = Started s.mail x × ((e : Edge) → Original G e → ¬ Live s.mail x e)
+
+pub unmatched : (G : Graph) (cmp : Order G) (s : State) (x : ℕ)
+    → Started s.mail x
+    → candidate G cmp s.mail x ≡ none
+    → Unmatched G s x
+unmatched G cmp s x a p = (a, go (choose G cmp s.mail x) p)
+  where
+    go : (c : ((f : Edge) × Chosen G s.mail x f) ⊎ ((f : Edge) → Original G f → ¬ Live s.mail x f))
+        → (elim c [ inl (f, _) ↦ some f | inr _ ↦ none ]) ≡ none
+        → (e : Edge) → Original G e
+        → ¬ Live s.mail x e
+    go (inl (f, b)) eq = absurd (some-ne-none f eq)
+    go (inr empty) eq = empty

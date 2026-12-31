@@ -1,0 +1,279 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Public applications, then concrete schedules checked on the same LTS.
+from Prim.Native.Nat use suc, ℕ, ◌<◌ as ◌<ℕ◌
+from distributed.Matching.Hoepman use
+    Committed, Finished, Heard, Order, Outcome, Quiet, Reliable, Sent, State, Task, Unmatched,
+    advance, candidate, certify, commit, drop, events, execute, initial, lex_order, play, protocol,
+    queue, quiescent, quiet_dec, quiet_ends, receive, reliable_execution, request, start,
+    tied_order, unmatched
+from distributed.Matching.Hoepman.Protocol use incoming
+from distributed.Matching.Sequential use Edge, Graph, IsMatching, Maximum, incident_dec, weight
+from distributed.Network.Channel use InList, here, there
+from distributed.Theorems use hoepman_half, hoepman_terminates
+from distributed.Transition.LTS use Exec
+from distributed.Transition.Temporal use EndsAt, Run, exec_states, exec_to_fragment, items
+from distributed_examples.Matching use ab, bc, cd, path_bounds, path_simple, single
+from native.Decide use dec_le, dec_lt, ℕ_discrete
+from reals.Dedekind use ℝ
+from reals.Dedekind.RealField use ℝ_field
+from reals.Field.CompleteField use whole, 𝟘, 𝟙, ◌+◌, ◌<◌, ◌≤◌ as ◌≤ℝ◌
+from reals.Field.FieldLaws use add-zero
+from reals.Field.Size use whole-add, whole_mono
+from reals.Field.Strict use whole-suc-pos, zero-lt-one
+from std.Bool use decide, decide_iff
+from std.HLevel use ×_discrete
+from std.List use
+    List, Nodup, [], decidable_b_all, inst_decidable_pairwise, nodup_decidable, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+use std.Logic.Dec
+use std.Option
+from std.Option use none, some
+from std.Path use refl, sym, ◌≡◌
+
+pub finishes : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0
+    → (n : ℕ) × ((x : ℕ) → x <ℕ G.size → Finished G (r.0.state n) x)
+finishes = hoepman_terminates
+
+pub distributed_guarantee : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0
+    → (n : ℕ) × Outcome G (r.0.state n) (events G cmp (r.0.state 0) (items r.0.act n))
+distributed_guarantee = hoepman_half
+
+pub against_maximum : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0
+    → (opt : List Edge) → Maximum G opt
+    → (m : List Edge) × IsMatching G m × (weight G opt ≤ℝ weight G m + weight G m)
+against_maximum G cmp r fair opt best =
+    let certified = distributed_guarantee G cmp r fair in
+    (events G cmp (r.0.state 0) (items r.0.act certified.0), certified.1.matching,
+      certified.1.half opt best.0)
+
+pub final_position : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
+    → Reliable G cmp r.0
+    → (n : ℕ) × EndsAt r.0 n
+final_position G cmp r fair =
+    let stop = quiescent G cmp r fair in (stop.0, quiet_ends G cmp r.0 stop.0 stop.1)
+
+-- Every concrete execution below starts at the protocol's empty state.
+-- After its last action it pauses forever.
+abbrev to_run : (G : Graph) (cmp : Order G) {xs : List Task} {z : State}
+    → Exec (protocol G cmp) initial xs z
+    → Run (protocol G cmp)
+to_run G cmp ex = (exec_to_fragment ex, unfold exec_to_fragment exec_states in refl)
+
+-- Crossed requests. The third vertex is isolated.
+abbrev starts : List Task
+starts = [ start 0, start 1, start 2 ]
+
+abbrev actions : List Task
+actions = starts ++ [ receive 0 ab, receive 1 ab ]
+
+mod _ (w : ℝ) (pos : 𝟘 < w) where
+  abbrev graph : Graph
+  graph = single w pos
+
+  abbrev order : Order graph
+  order = tied_order graph λ e f. refl
+
+  abbrev started : State
+  started = play graph order initial starts
+
+  abbrev z : State
+  z = play graph order initial actions
+
+  pub crossed_start :
+      (candidate graph order started.mail 0 ≡ some ab)
+      × (candidate graph order started.mail 1 ≡ some ab)
+      × (candidate graph order started.mail 2 ≡ none)
+  unfolding Option.discrete Option.Dec-some incident_dec ℕ_discrete ×_discrete Dec.and
+  crossed_start = (refl, refl, refl)
+
+  pub crossed_queues :
+      (queue started 0 ab ≡ [ request ])
+      × (queue started 1 ab ≡ [ request ])
+      × (queue started 2 ab ≡ [])
+      × (queue z 0 ab ≡ [])
+      × (queue z 1 ab ≡ [])
+      × (queue z 2 ab ≡ [])
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  crossed_queues = (refl, refl, refl, refl, refl, refl)
+
+  pub isolated_incoming :
+      (incoming started (receive 2 ab) ≡ none) × (incoming z (receive 2 ab) ≡ none)
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  isolated_incoming = (refl, refl)
+
+  pub crossed : Exec (protocol graph order) initial actions z
+  unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  crossed = execute graph order initial actions refl
+
+  pub crossed_quiet : Quiet graph z
+  unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  crossed_quiet = (decide_iff (quiet_dec graph z)).0 refl
+
+  pub crossed_reliable : Reliable graph order (to_run graph order crossed).0
+  crossed_reliable = reliable_execution graph order crossed crossed_quiet
+
+  pub crossed_agree :
+      Committed graph z.mail 0 ab × Committed graph z.mail 1 ab × Unmatched graph z 2
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  crossed_agree = (commit graph order z.mail 0 ab refl refl,
+      commit graph order z.mail 1 ab refl refl, unmatched graph order z 2 refl refl)
+
+  pub counted_once : Outcome graph z [ ab ]
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  counted_once = certify graph order crossed crossed_quiet
+
+  pub crossed_weight : weight graph (events graph order initial actions) ≡ w
+  unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+  crossed_weight = add-zero w
+
+-- All three weights tie. The larger sorted endpoint pair wins.
+abbrev ac : Edge
+ac = (0, 2)
+
+pub triangle_bounds : (e : Edge) → InList e [ ab, ac, bc ] → (e.0 <ℕ e.1) × (e.1 <ℕ 3)
+triangle_bounds e here = (omega, omega)
+triangle_bounds e (there here) = (omega, omega)
+triangle_bounds e (there (there here)) = (omega, omega)
+triangle_bounds e (there (there (there i))) = elim i [ ]
+
+pub triangle_simple : Nodup [ ab, ac, bc ]
+unfolding nodup_decidable inst_decidable_pairwise decidable_b_all Dec.not ×_discrete ℕ_discrete
+    decide
+triangle_simple =
+    (decide_iff (nodup_decidable (×_discrete ℕ_discrete ℕ_discrete) [ ab, ac, bc ])).0 refl
+
+abbrev triangle : Graph
+triangle = record {
+  size = 3;
+  edges = [ ab, ac, bc ];
+  bounds = triangle_bounds;
+  simple = triangle_simple;
+  cost = λ e. 𝟙;
+  positive = λ e p. zero-lt-one ℝ;
+}
+
+abbrev ties : Order triangle
+ties = tied_order triangle λ e f. refl
+
+abbrev triangle_actions : List Task
+triangle_actions = [ start 0, start 1, start 2, receive 2 bc, receive 1 bc, receive 0 ac,
+    receive 2 ac, receive 1 ab, receive 0 ab ]
+
+abbrev triangle_end : State
+triangle_end = play triangle ties initial triangle_actions
+
+pub triangle_run : Exec (protocol triangle ties) initial triangle_actions triangle_end
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+triangle_run = execute triangle ties initial triangle_actions refl
+
+pub triangle_quiet : Quiet triangle triangle_end
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+triangle_quiet = (decide_iff (quiet_dec triangle triangle_end)).0 refl
+
+pub triangle_reliable : Reliable triangle ties (to_run triangle ties triangle_run).0
+triangle_reliable = reliable_execution triangle ties triangle_run triangle_quiet
+
+pub triangle_result : Outcome triangle triangle_end [ bc ]
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+triangle_result = certify triangle ties triangle_run triangle_quiet
+
+pub triangle_unmatched : Unmatched triangle triangle_end 0
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+triangle_unmatched = unmatched triangle ties triangle_end 0 refl refl
+
+-- A—B—C—D with weights 1, 2, 3. Rank using the smaller endpoint.
+abbrev rising : Graph
+rising = record {
+  size = 4;
+  edges = [ ab, bc, cd ];
+  bounds = path_bounds;
+  simple = path_simple;
+  cost = λ e. whole (suc e.0);
+  positive = λ e p. whole-suc-pos ℝ e.0;
+}
+
+abbrev increasing : Order rising
+increasing e f = elim (lex_order e f) [
+  | inl p ↦ inl (whole_mono ℝ _ _ (omega p.0), λ _. p)
+  | inr p ↦ inr (whole_mono ℝ _ _ (omega p.0), λ _. p)
+]
+
+abbrev early : List Task
+early = [ start 0, start 1, start 2, start 3, receive 1 ab ]
+
+pub early_request :
+    let b = play rising increasing initial early in
+    Heard b.mail 1 ab request
+    × (candidate rising increasing b.mail 1 ≡ some bc)
+    × (b.sent 1 ab ≡ none)
+unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some dec_le
+early_request = (refl, refl, refl)
+
+abbrev pending_drop : List Task
+pending_drop = early ++ [ receive 2 cd, receive 3 cd, receive 2 bc ]
+
+abbrev before_drop : State
+before_drop = play rising increasing initial pending_drop
+
+-- B remembers A, while waiting for C. C already committed to D and
+-- B's late request has arrived at C. The drop is still in flight.
+pub remembers :
+    Heard before_drop.mail 1 ab request
+    × (candidate rising increasing before_drop.mail 1 ≡ some bc)
+    × Committed rising before_drop.mail 2 cd
+    × (queue before_drop 1 bc ≡ [ drop ])
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+remembers = (refl, refl, commit rising increasing before_drop.mail 2 cd refl refl, refl)
+
+abbrev after_drop : State
+after_drop = advance rising increasing before_drop (receive 1 bc)
+
+pub drop_commits : Committed rising after_drop.mail 1 ab × Sent after_drop 1 ab request
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+drop_commits = (commit rising increasing after_drop.mail 1 ab refl refl, refl)
+
+abbrev delayed_actions : List Task
+delayed_actions = pending_drop ++ [ receive 1 bc, receive 0 ab ]
+
+-- The event belongs to B's receipt of the drop, before A hears from B.
+pub drop_event :
+    (events rising increasing initial pending_drop ≡ [ cd ])
+    × (events rising increasing initial (pending_drop ++ [ receive 1 bc ]) ≡ [ cd, ab ])
+unfolding Dec.and Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some dec_le
+drop_event = (refl, refl)
+
+abbrev path_end : State
+path_end = play rising increasing initial delayed_actions
+
+pub delayed : Exec (protocol rising increasing) initial delayed_actions path_end
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+delayed = execute rising increasing initial delayed_actions refl
+
+pub delayed_quiet : Quiet rising path_end
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+delayed_quiet = (decide_iff (quiet_dec rising path_end)).0 refl
+
+pub delayed_reliable : Reliable rising increasing (to_run rising increasing delayed).0
+delayed_reliable = reliable_execution rising increasing delayed delayed_quiet
+
+pub delayed_result : Outcome rising path_end [ cd, ab ]
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+delayed_result = certify rising increasing delayed delayed_quiet
+
+pub delayed_weight : weight rising (events rising increasing initial delayed_actions) ≡ whole 4
+unfolding decide Dec.and dec_lt Option.discrete ×_discrete ℕ_discrete incident_dec Option.Dec-some
+    dec_le
+delayed_weight = rw (add-zero (whole {R = ℝ} 1)) (sym (whole-add 3 1))

@@ -1,0 +1,384 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Protocol 2.2. One task per start and per directed link. The scheduler
+-- chooses any enabled task. Receipt includes the entire local reaction.
+from Prim.Native.Nat use ℕ, ◌<◌
+from distributed.Impossibility.FiniteSet use dec_in_list
+from distributed.Matching.Hoepman.Choice use
+    Chosen, Committed, Extends, Heard, Inbox, Message, Order, Other, Started, cell_eq, chosen_dec,
+    drop, edge_eq, keeps_other, other_dec, request, retains, unique
+from distributed.Matching.Sequential use Edge, Graph, Incident, Original, incident_dec
+from distributed.Network.Channel use
+    Remove, ReorderStep, deliver, re_deliver, re_send, rm_here, send
+from distributed.Transition.LTS use Exec, InductiveInvariant, LTS, nil, step
+from native.Decide use dec_lt, ℕ_discrete
+from std.Bool use decide, decide_iff, true
+from std.HLevel use ×_discrete
+from std.List use List, [], ◌∷◌
+from std.Logic use if_neg, if_pos, inl, inr, ite
+use std.Logic.Dec
+use std.Option
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub peer : ℕ → Edge → ℕ
+peer x e = ite (ℕ_discrete x e.0) e.1 e.0
+
+pub opposite : (x : ℕ) (e : Edge)
+    → Incident x e
+    → e.0 < e.1
+    → Incident (peer x e) e × (peer (peer x e) e ≡ x) × (¬ (peer x e ≡ x))
+opposite x e (inl p) lt =
+    rw (if_pos (ℕ_discrete x e.0) p e.1 e.0,
+        if_neg (ℕ_discrete e.1 e.0) (λ eq. absurd omega) e.1 e.0)
+      (inr refl, sym p, λ eq. absurd omega)
+opposite x e (inr p) lt =
+    rw (if_neg (ℕ_discrete x e.0) (λ eq. absurd omega) e.1 e.0,
+        if_pos (ℕ_discrete e.0 e.0) refl e.1 e.0)
+      (inl refl, sym p, λ eq. absurd omega)
+
+abbrev pub Task : Type 0
+Task = ℕ × Option Edge
+
+abbrev pub start : ℕ → Task
+start x = (x, none)
+
+abbrev pub receive : ℕ → Edge → Task
+receive x e = (x, some e)
+
+abbrev pub task_eq : Discrete Task
+task_eq = ×_discrete ℕ_discrete (Option.discrete edge_eq)
+
+abbrev pub Valid : Graph → Task → Type 0
+Valid G (x, none) = x < G.size
+Valid G (x, some e) = Original G e × Incident x e
+
+abbrev pub valid_dec : (G : Graph) (a : Task) → Dec (Valid G a)
+valid_dec G (x, none) = dec_lt x G.size
+valid_dec G (x, some e) = Dec.and (dec_in_list edge_eq e G.edges) (incident_dec x e)
+
+pub record State : Type 0 where
+  pub mail : Inbox
+  pub sent : ℕ → Edge → Option Message
+
+abbrev pub initial : State
+initial = record { mail = λ x k. none; sent = λ x e. none }
+
+abbrev pub Sent : State → ℕ → Edge → Message → Type 0
+Sent s x e m = s.sent x e ≡ some m
+
+-- Only endpoints have a peer on this edge.
+abbrev from_peer : State → ℕ → Edge → Option Message
+from_peer s x e = ite (incident_dec x e) (s.sent (peer x e) e) none
+
+peer_log : (s : State) (x : ℕ) (e : Edge) → Incident x e → from_peer s x e ≡ s.sent (peer x e) e
+peer_log s x e j = if_pos (incident_dec x e) j _ _
+
+-- Mail waits in the queue until x starts. Delivery includes processing.
+abbrev pub queue : State → ℕ → Edge → List Message
+queue s x e = elim (s.mail x (some e)) [
+  | some _ ↦ []
+  | none ↦ elim (from_peer s x e) [ none ↦ [] | some m ↦ [ m ] ]
+]
+
+abbrev pub incoming : State → Task → Option Message
+incoming s (x, none) = some request
+incoming s (x, some e) = ite (cell_eq (s.mail x none) (some request)) (from_peer s x e) none
+
+pub incoming_started : (s : State) (x : ℕ) (e : Edge)
+    → Incident x e
+    → Started s.mail x
+    → incoming s (receive x e) ≡ s.sent (peer x e) e
+incoming_started s x e j h =
+    if_pos (cell_eq (s.mail x none) (some request)) h _ _ ∙ peer_log s x e j
+
+abbrev pub Vacant : State → Task → Type 0
+Vacant s a = s.mail a.0 a.1 ≡ none
+
+abbrev pub TaskEnabled : Graph → State → Task → Type 0
+TaskEnabled G s a = Valid G a × Vacant s a × (¬ (incoming s a ≡ none))
+
+abbrev pub task_enabled_dec : (G : Graph) (s : State) (a : Task) → Dec (TaskEnabled G s a)
+task_enabled_dec G s a = elim (valid_dec G a) [
+  | no n ↦ no λ p. n p.0
+  | yes v ↦ elim (cell_eq (s.mail a.0 a.1) none) [
+    | no n ↦ no λ p. n p.1
+    | yes free ↦ elim (cell_eq (incoming s a) none) [
+      | yes empty ↦ no λ p. p.2 empty
+      | no n ↦ yes (v, free, n)
+    ]
+  ]
+]
+
+pub pending : (s : State) (x : ℕ) (e : Edge) (m : Message)
+    → Incident x e
+    → Vacant s (receive x e)
+    → Sent s (peer x e) e m
+    → Remove m (queue s x e) []
+pending s x e m j free sent = rw (free, peer_log s x e j, sent) rm_here
+
+abbrev pub write : State → Task → Inbox
+write s a x k = ite (task_eq (x, k) a) (incoming s a) (s.mail x k)
+
+pub written : (s : State) (a : Task) → write s a a.0 a.1 ≡ incoming s a
+written s a = if_pos (task_eq a a) refl _ _
+
+pub elsewhere : (s : State) (a b : Task) → ¬ (b ≡ a) → write s a b.0 b.1 ≡ s.mail b.0 b.1
+elsewhere s a b n = if_neg (task_eq b a) n _ _
+
+pub grows : (s : State) (a : Task) → Vacant s a → Extends s.mail (write s a)
+grows s a free x k m h = elim (task_eq (x, k) a) [
+  | no n ↦ elsewhere s a (x, k) n ∙ h
+  | yes p ↦ absurd (Option.none-ne-some m (sym free ∙ subst (λ b. s.mail b.0 b.1 ≡ some m) p h))
+]
+
+-- Only the actor writes its send log. A log entry going from none to
+-- some is a send. Recomputing the same entry is silent. A received drop
+-- freezes that entry. Below we prove no entry ever changes once occupied.
+mod _ (G : Graph) (cmp : Order G) where
+  abbrev pub offer : Inbox → ℕ → Edge → Option Message
+  offer u x e =
+      ite (chosen_dec G cmp u x e) (some request) (ite (other_dec G cmp u x e) (some drop) none)
+
+  abbrev pub respond : State → Task → ℕ → Edge → Option Message
+  respond s a x e =
+      ite (Dec.and (ℕ_discrete x a.0) (valid_dec G (receive x e)))
+        (ite (cell_eq (write s a x (some e)) (some drop)) (s.sent x e) (offer (write s a) x e))
+        (s.sent x e)
+
+  abbrev pub advance : State → Task → State
+  advance s a = record { mail = write s a; sent = respond s a }
+
+  abbrev pub protocol : LTS {0, 0}
+  protocol = record {
+    State = State;
+    Action = Task;
+    Init = λ s. s ≡ initial;
+    Step = λ s a t. TaskEnabled G s a × (t ≡ advance s a);
+  }
+
+  -- Evaluate a proposed finite schedule. A certificate checks every guard.
+  abbrev pub play : State → List Task → State
+  play s [] = s
+  play s (a ∷ xs) = play (advance s a) xs
+
+  abbrev pub Legal : State → List Task → Type 0
+  Legal s [] = Unit
+  Legal s (a ∷ xs) = TaskEnabled G s a × Legal (advance s a) xs
+
+  abbrev pub legal_dec : (s : State) (xs : List Task) → Dec (Legal s xs)
+  legal_dec s [] = yes tt
+  legal_dec s (a ∷ xs) = Dec.and (task_enabled_dec G s a) (legal_dec (advance s a) xs)
+
+  pub follow : (s : State) (xs : List Task) → Legal s xs → Exec protocol s xs (play s xs)
+  follow s [] h = nil
+  follow s (a ∷ xs) h = step (h.0, refl) (follow (advance s a) xs h.1)
+
+  pub execute :
+      (s : State) (xs : List Task) → decide (legal_dec s xs) ≡ true → Exec protocol s xs (play s xs)
+  execute s xs h = follow s xs ((decide_iff (legal_dec s xs)).0 h)
+
+-- These facts about a directed link also apply while its owner is
+-- asleep. A drop always has a permanent witness, even after a reverse drop.
+abbrev pub Link : Graph → State → ℕ → Edge → Type 0
+Link G s x e =
+    (Chosen G s.mail x e → Sent s x e request)
+    × (Sent s x e request → ¬ Heard s.mail x e drop → Chosen G s.mail x e)
+    × (Other G s.mail x e → ¬ Heard s.mail x e drop → Sent s x e drop)
+    × (Sent s x e drop → Other G s.mail x e)
+
+abbrev pub Sound : Graph → State → Type 0
+Sound G s = (x : ℕ) (e : Edge) → Original G e → Incident x e → Link G s x e
+
+abbrev pub Authentic : Graph → State → Type 0
+Authentic G s =
+    (x : ℕ) (e : Edge)
+    → Original G e
+    → Incident x e
+    → (m : Message) → Heard s.mail x e m
+    → Sent s (peer x e) e m
+
+abbrev pub Safe : Graph → State → Type 0
+Safe G s = Sound G s × Authentic G s × ((x : ℕ) → ¬ (s.mail x none ≡ some drop))
+
+mod _ (G : Graph) (cmp : Order G) (s : State) (a : Task) (r : TaskEnabled G s a) where
+  abbrev t : State
+  t = advance G cmp s a
+
+  pub unaffected : (x : ℕ) → ¬ (x ≡ a.0) → (e : Edge) → Chosen G t.mail x e → Chosen G s.mail x e
+  unaffected x n e c =
+      let eq : (k : Option Edge) → t.mail x k ≡ s.mail x k =
+        λ k. elsewhere s a (x, k) λ p. n (ap (λ b. b.0) p) in
+      (c.0, (sym (eq none) ∙ c.1.0, c.1.1, λ d. c.1.2 (eq (some e) ∙ d)),
+        λ f i l. c.2 f i (eq none ∙ l.0, l.1, λ d. l.2 (sym (eq (some f)) ∙ d)))
+
+  pub old_commit :
+      (x : ℕ) → ¬ (x ≡ a.0) → (e : Edge) → Committed G t.mail x e → Committed G s.mail x e
+  old_commit x n e c =
+      (unaffected x n e c.0, sym (elsewhere s a (receive x e) λ p. n (ap (λ b. b.0) p)) ∙ c.1)
+
+  link_next : (x : ℕ) (e : Edge) → Original G e → Incident x e → Link G s x e → Link G t x e
+  link_next x e i j h = elim (ℕ_discrete x a.0) [
+    | no n ↦
+        let unchanged : t.sent x e ≡ s.sent x e =
+          if_neg (Dec.and (ℕ_discrete x a.0) (valid_dec G (receive x e))) (λ z. n z.0) _ _ in
+        let live : ¬ Heard t.mail x e drop → ¬ Heard s.mail x e drop =
+          λ l d. l (grows s a r.1 x (some e) drop d) in
+        (λ c. unchanged ∙ h.0 (unaffected x n e c),
+          λ p l. retains G s.mail t.mail (grows s a r.1) x e (h.1 (sym unchanged ∙ p) (live l)) l,
+          λ o l. unchanged ∙ h.2 (o.0, old_commit x n o.0 o.1, o.2) (live l),
+          λ p. keeps_other G s.mail t.mail (grows s a r.1) x e (h.3 (sym unchanged ∙ p)))
+    | yes same ↦
+        let active : t.sent x e
+            ≡ ite (cell_eq (t.mail x (some e)) (some drop)) (s.sent x e) (offer G cmp t.mail x e) =
+          if_pos (Dec.and (ℕ_discrete x a.0) (valid_dec G (receive x e))) (same, (i, j)) _ _ in
+        elim (cell_eq (t.mail x (some e)) (some drop)) [
+          | yes d ↦
+              let eq = active ∙ if_pos (cell_eq (t.mail x (some e)) (some drop)) d _ _ in
+              (λ c. absurd (c.1.2 d), λ _ l. absurd (l d), λ _ l. absurd (l d),
+                λ p. keeps_other G s.mail t.mail (grows s a r.1) x e (h.3 (sym eq ∙ p)))
+          | no l ↦
+              let eq = active ∙ if_neg (cell_eq (t.mail x (some e)) (some drop)) l _ _ in
+              elim (chosen_dec G cmp t.mail x e) [
+                | yes c ↦
+                    let req : Sent t x e request =
+                      eq ∙ if_pos (chosen_dec G cmp t.mail x e) c _ _ in
+                    (λ _. req, λ _ _. c, λ o _. absurd (o.2 (unique G t.mail x o.0 e o.1.0 c)),
+                      λ d. absurd (cc (req, d)))
+                | no k ↦
+                    let rest = eq ∙ if_neg (chosen_dec G cmp t.mail x e) k _ _ in
+                    elim (other_dec G cmp t.mail x e) [
+                      | yes o ↦
+                          let d : Sent t x e drop =
+                            rest ∙ if_pos (other_dec G cmp t.mail x e) o _ _ in
+                          (λ c. absurd (k c), λ p _. absurd (cc (p, d)), λ _ _. d, λ _. o)
+                      | no b ↦
+                          let free : t.sent x e ≡ none =
+                            rest ∙ if_neg (other_dec G cmp t.mail x e) b _ _ in
+                          (λ c. absurd (k c), λ p _. absurd (cc (p, free)), λ o _. absurd (b o),
+                            λ p. absurd (cc (p, free)))
+                    ]
+              ]
+        ]
+  ]
+
+  -- Proposition 2.2. Any already occupied send slot keeps exactly that
+  -- message. Even an immediate commitment on a drop sends the new request.
+  pub one_send :
+      Sound G s
+      → (x : ℕ) (e : Edge) → Original G e
+      → Incident x e
+      → (m : Message) → Sent s x e m
+      → Sent t x e m
+  one_send h x e i j m p = elim (cell_eq (t.mail x (some e)) (some drop)) [
+    | yes d ↦
+        let frozen =
+          if_pos (cell_eq (t.mail x (some e)) (some drop)) d (s.sent x e)
+            (offer G cmp t.mail x e) in
+        elim (Dec.and (ℕ_discrete x a.0) (valid_dec G (receive x e))) [
+          | yes y ↦
+              if_pos (Dec.and (ℕ_discrete x a.0) (valid_dec G (receive x e))) y _ _ ∙ frozen ∙ p
+          | no n ↦ if_neg (Dec.and (ℕ_discrete x a.0) (valid_dec G (receive x e))) n _ _ ∙ p
+        ]
+    | no l ↦ preserve l (link_next x e i j (h x e i j)) m p
+  ]
+    where
+      preserve :
+          ¬ Heard t.mail x e drop → Link G t x e → (v : Message) → Sent s x e v → Sent t x e v
+      preserve l k request q = k.0 (
+          retains G s.mail t.mail (grows s a r.1) x e
+            ((h x e i j).1 q λ d. l (grows s a r.1 x (some e) drop d)) l)
+      preserve l k drop q =
+          k.2 (keeps_other G s.mail t.mail (grows s a r.1) x e ((h x e i j).3 q)) l
+
+  -- A receive chooses the one pending message. The two equalities also
+  -- identify its origin *before* this step, needed for the residual proof.
+  pub receipt : (x : ℕ) (e : Edge) (m : Message)
+      → receive x e ≡ a
+      → Heard t.mail x e m
+      → Sent s (peer x e) e m
+        × (s.mail x (some e) ≡ none)
+        × ReorderStep (queue s x e) (deliver m) []
+  receipt x e m eq h =
+      let j = (subst (Valid G) (sym eq) r.0).1 in
+      let free = subst (Vacant s) (sym eq) r.1 in
+      let got : incoming s (receive x e) ≡ some m =
+        subst (λ b. incoming s b ≡ some m) (sym eq)
+          (sym (written s a) ∙ subst (λ b. t.mail b.0 b.1 ≡ some m) eq h) in
+      let sent : Sent s (peer x e) e m = elim (cell_eq (s.mail x none) (some request)) [
+        | yes y ↦ sym (incoming_started s x e j y) ∙ got
+        | no n ↦ absurd (
+            Option.none-ne-some m
+              (sym (if_neg (cell_eq (s.mail x none) (some request)) n _ _) ∙ got))
+      ] in
+      (sent, free, re_deliver (pending s x e m j free sent))
+
+  pub origin :
+      Authentic G s
+      → (x : ℕ) (e : Edge) → Original G e
+      → Incident x e
+      → (m : Message) → Heard t.mail x e m
+      → Sent s (peer x e) e m
+  origin h x e i j m got = elim (task_eq (receive x e) a) [
+    | yes eq ↦ (receipt x e m eq got).0
+    | no n ↦ h x e i j m (sym (elsewhere s a (receive x e) n) ∙ got)
+  ]
+
+  pub send_step :
+      Authentic G s
+      → (x : ℕ) (e : Edge) → Original G e
+      → Incident x e
+      → (m : Message) → s.sent (peer x e) e ≡ none
+      → Sent t (peer x e) e m
+      → ReorderStep (queue s x e) (send m) (queue t x e)
+  send_step h x e i j m free p =
+      let before : s.mail x (some e) ≡ none = empty (s.mail x (some e)) (h x e i j) in
+      let after : t.mail x (some e) ≡ none = empty (t.mail x (some e)) (origin h x e i j) in
+      rw (after, peer_log t x e j, p, before, peer_log s x e j, free) re_send
+    where
+      empty : (o : Option Message) → ((v : Message) → o ≡ some v → Sent s (peer x e) e v) → o ≡ none
+      empty none f = refl
+      empty (some v) f = absurd (Option.none-ne-some v (sym free ∙ f v refl))
+
+  pub preserve : Safe G s → Safe G t
+  preserve h = (λ x e i j. link_next x e i j (h.0 x e i j),
+      λ x e i j m p.
+        one_send h.0 (peer x e) e i (opposite x e j (G.bounds e i).0).0 m (origin h.1 x e i j m p),
+      λ x p. elim (task_eq (start x) a) [
+        | no n ↦ h.2 x (sym (elsewhere s a (start x) n) ∙ p)
+        | yes eq ↦
+            let bad : incoming s (start x) ≡ some drop =
+              subst (λ b. incoming s b ≡ some drop) (sym eq)
+                (sym (written s a) ∙ subst (λ b. t.mail b.0 b.1 ≡ some drop) eq p) in
+            cc bad
+      ])
+
+pub initial_safe : (G : Graph) → Safe G initial
+initial_safe G =
+    (λ x e i j. (λ c. absurd (Option.none-ne-some request c.1.0),
+        λ p. absurd (Option.none-ne-some request p),
+        λ o. absurd (Option.none-ne-some request o.1.0.1.0),
+        λ p. absurd (Option.none-ne-some drop p)),
+      λ x e i j m p. absurd (Option.none-ne-some m p), λ x. Option.none-ne-some drop)
+
+pub safety : (G : Graph) (cmp : Order G) → InductiveInvariant (protocol G cmp) (Safe G)
+safety G cmp = record {
+  init_holds = λ s eq. subst (Safe G) (sym eq) (initial_safe G);
+  step_preserves = λ s t a h st. subst (Safe G) (sym st.1) (preserve G cmp s a st.0 h);
+}
+
+-- The executable guard suffices to recover the message and the channel
+-- transition between the actual pre- and post-state queues.
+pub receive_step : (G : Graph) (cmp : Order G) (s t : State) (x : ℕ) (e : Edge)
+    → (protocol G cmp).Step s (receive x e) t
+    → (v : Message) × Heard t.mail x e v × ReorderStep (queue s x e) (deliver v) (queue t x e)
+receive_step G cmp s t x e st = inspect (incoming s (receive x e)) refl
+  where
+    inspect : (o : Option Message)
+        → incoming s (receive x e) ≡ o
+        → (v : Message) × Heard t.mail x e v × ReorderStep (queue s x e) (deliver v) (queue t x e)
+    inspect none p = absurd (st.0.2 p)
+    inspect (some v) p =
+        let got = written s (receive x e) ∙ p in
+        let heard : Heard t.mail x e v = subst (λ u. Heard u.mail x e v) (sym st.1) got in
+        (v, heard, rw heard (receipt G cmp s (receive x e) st.0 x e v refl got).2)

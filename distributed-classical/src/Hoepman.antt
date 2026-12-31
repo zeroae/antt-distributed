@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The lexicographic winner needs only a non-strict weight comparison.
+-- If it loses that comparison there cannot be a weight tie.
+from Prim.Axiom use lem
+from distributed.Matching.Hoepman.Choice use Order, lex_order
+from distributed.Matching.Sequential use Graph
+from reals.Dedekind.RealField use ℝ_field
+from reals.Field.CompleteField use ◌≤◌
+from reals.Field.FieldLaws use ≤_of_not-≤, ≤_prop
+from std.Logic use inl, inr
+
+pub ranked : (G : Graph) → Order G
+ranked G e f = elim (lex_order e f) [
+  | inl p ↦ elim (lem (G.cost e ≤ G.cost f) (≤_prop _ _)) [
+    | yes le ↦ inl (le, λ _. p)
+    | no n ↦ inr (≤_of_not-≤ _ _ n, λ le. absurd (n le))
+  ]
+  | inr p ↦ elim (lem (G.cost f ≤ G.cost e) (≤_prop _ _)) [
+    | yes le ↦ inr (le, λ _. p)
+    | no n ↦ inl (≤_of_not-≤ _ _ n, λ le. absurd (n le))
+  ]
+]
