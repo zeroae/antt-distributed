@@ -17,7 +17,7 @@ use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
-    Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
+    Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, convolution, rate_latency_curve,
     token_bucket_curve
 use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
@@ -1425,6 +1425,21 @@ pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
     → HasServiceCurve A D (rate_latency_curve R T)
     → (t : ℕ) → A.cum t - D.cum t ≤ b + r * T
 rate_latency_backlog = NetworkCalculus.rate_latency_backlog
+
+-- Concatenation of two systems (Le Boudec & Thiran, Theorem 1.4.6).
+-- The service inequality composes through the shared flow M. For nondecreasing curves,
+-- NetworkCalculus.convolution_monotone and service_curve_zero give the other curve conditions.
+pub service_curve_concatenation : (A M D : Flow) (f g : ℕ → ℕ)
+    → HasServiceCurve A M f
+    → HasServiceCurve M D g
+    → HasServiceCurve A D (convolution f g)
+service_curve_concatenation = NetworkCalculus.service_curve_concatenation
+
+-- The bottleneck rate and the sum of the latencies (Le Boudec & Thiran, §1.4.3).
+pub rate_latency_convolution : (R₁ T₁ R₂ T₂ t : ℕ)
+    → convolution (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂) t
+      ≡ rate_latency_curve (min R₁ R₂) (T₁ + T₂) t
+rate_latency_convolution = NetworkCalculus.rate_latency_convolution
 
 -- ---- Layer 6: Impossibility and Separation Results ----
 

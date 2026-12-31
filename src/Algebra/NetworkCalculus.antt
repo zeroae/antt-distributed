@@ -3,10 +3,12 @@
 -- Discrete deterministic network calculus: arrival curves, service curves, worst-case backlog bounds,
 -- rate-latency token-bucket envelopes, and discrete leaky-bucket capacity invariants.
 -- Follows Le Boudec & Thiran (2001), "Network Calculus: A Theory of Deterministic Queuing Systems".
-from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from native.Bool use leb
+from native.Decide use dec_le
+from native.Nat use min-le_left, min-le_right, mul-add, mul-le-mul_left, mul-le-mul_right
 from std.Bool use cond
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 -- A cumulative flow `F : ℕ → ℕ` is non-decreasing with `F 0 ≡ 0`.
 pub record Flow : Type 0 where
@@ -76,6 +78,106 @@ pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
 rate_latency_backlog A D r b R T le arr srv =
     backlog_bound A D (token_bucket_curve r b) (rate_latency_curve R T) (b + r * T) arr srv
       (token_bucket_rate_latency_deviation r b R T le)
+
+-- ---- Concatenation of two systems ----
+
+-- The minimum over the inclusive range from 0 through n.
+minimum_through : (ℕ → ℕ) → ℕ → ℕ
+minimum_through f zero = f 0
+minimum_through f (suc n) = min (minimum_through f n) (f (suc n))
+
+-- Discrete min-plus convolution (Le Boudec & Thiran, Definition 3.1.10).
+-- The second system gets s slots, the first gets the remaining t - s.
+unfoldable pub convolution : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ
+unfolding minimum_through
+convolution f g t = minimum_through (λ s. f (t - s) + g s) t
+
+minimum_attained : (f : ℕ → ℕ) (n : ℕ) → (s : ℕ) × (s ≤ n) × (minimum_through f n ≡ f s)
+unfolding minimum_through
+minimum_attained f zero = (0, omega, refl)
+minimum_attained f (suc n) = elim (dec_le (minimum_through f n) (f (suc n))) [
+  | yes le ↦ let w = minimum_attained f n in (w.0, omega w.1, grind (le, w.2))
+  | no lt ↦ (suc n, omega, grind lt)
+]
+
+pub convolution_attained :
+    (f g : ℕ → ℕ) (t : ℕ) → (s : ℕ) × (s ≤ t) × (convolution f g t ≡ f (t - s) + g s)
+unfolding convolution
+convolution_attained f g t = minimum_attained (λ s. f (t - s) + g s) t
+
+minimum_le : (f : ℕ → ℕ) (n s : ℕ) → s ≤ n → minimum_through f n ≤ f s
+unfolding minimum_through
+minimum_le f zero s h = grind
+minimum_le f (suc n) s h = elim (dec_le s n) [
+  | yes le ↦ grind (minimum_le f n s le)
+  | no lt ↦ grind lt
+]
+
+pub convolution_le : (f g : ℕ → ℕ) (t s : ℕ) → s ≤ t → convolution f g t ≤ f (t - s) + g s
+unfolding convolution
+convolution_le f g t = minimum_le (λ s. f (t - s) + g s) t
+
+-- The service witness at time zero forces β(0) = 0 (Definition 1.3.1).
+pub service_curve_zero : (A D : Flow) (β : ℕ → ℕ) → HasServiceCurve A D β → β 0 ≡ 0
+service_curve_zero A D β srv = grind ((srv 0).2, D.zero_start)
+
+pub convolution_zero : (f g : ℕ → ℕ) → f 0 ≡ 0 → g 0 ≡ 0 → convolution f g 0 ≡ 0
+convolution_zero f g f0 g0 = omega (convolution_le f g 0 0 omega)
+
+-- Shorten a minimizing split for t to fit u by capping the second part at u.
+-- Neither part gets longer, so its cost bounds the minimum for u from above.
+pub convolution_monotone : (f g : ℕ → ℕ)
+    → ((s t : ℕ) → s ≤ t → f s ≤ f t)
+    → ((s t : ℕ) → s ≤ t → g s ≤ g t)
+    → (u t : ℕ) → u ≤ t
+    → convolution f g u ≤ convolution f g t
+convolution_monotone f g mf mg u t le =
+    let w = convolution_attained f g t in
+    let s = min u w.0 in
+    omega (convolution_le f g u s omega, mf (u - s) (t - w.0) omega, mg s w.0 omega, w.2)
+
+pub rate_latency_monotone :
+    (R T s t : ℕ) → s ≤ t → rate_latency_curve R T s ≤ rate_latency_curve R T t
+rate_latency_monotone R T s t le = grind
+
+-- Concatenation (Le Boudec & Thiran, Theorem 1.4.6). Apply the first guarantee at
+-- the time named by the second. This divides the interval into the two service times.
+-- The service inequality itself needs no monotonicity or arrival hypothesis.
+pub service_curve_concatenation : (A M D : Flow) (f g : ℕ → ℕ)
+    → HasServiceCurve A M f
+    → HasServiceCurve M D g
+    → HasServiceCurve A D (convolution f g)
+service_curve_concatenation A M D f g first second t =
+    let m = second t in
+    let a = first m.0 in
+    let bound = convolution_le f g (t - a.0) (t - m.0) (omega a.1) in
+    (a.0, omega (a.1, m.1), grind (a.1, m.1, a.2, m.2, bound))
+
+-- Every split pays at least the smaller rate on the slots left after both latencies.
+rate_latency_lower : (R₁ T₁ R₂ T₂ t s : ℕ)
+    → s ≤ t
+    → rate_latency_curve (min R₁ R₂) (T₁ + T₂) t
+      ≤ rate_latency_curve R₁ T₁ (t - s) + rate_latency_curve R₂ T₂ s
+rate_latency_lower R₁ T₁ R₂ T₂ t s le =
+    let R = min R₁ R₂ in
+    let x = t - s - T₁ in
+    let y = s - T₂ in
+    let slots : t - (T₁ + T₂) ≤ x + y = omega in
+    omega (mul-le-mul_left R slots, mul-add R x y, mul-le-mul_right x (min-le_left R₁ R₂),
+      mul-le-mul_right y (min-le_right R₁ R₂))
+
+-- Le Boudec & Thiran, §1.4.3. Give the faster server only its latency and
+-- leave all extra slots to the slower server.
+pub rate_latency_convolution : (R₁ T₁ R₂ T₂ t : ℕ)
+    → convolution (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂) t
+      ≡ rate_latency_curve (min R₁ R₂) (T₁ + T₂) t
+rate_latency_convolution R₁ T₁ R₂ T₂ t =
+    let f = rate_latency_curve R₁ T₁ in
+    let g = rate_latency_curve R₂ T₂ in
+    let w = convolution_attained f g t in
+    let lower = rate_latency_lower R₁ T₁ R₂ T₂ t w.0 w.1 in
+    let left = convolution_le f g t (min t T₂) omega in
+    let right = convolution_le f g t (t - T₁) omega in grind (lower, w.2, left, right)
 
 -- ---- Discrete Token-Bucket Limiter State Machine ----
 -- State: current available tokens `avail ≤ cap`, cumulative refill `refilled`, cumulative debits `spent`.
