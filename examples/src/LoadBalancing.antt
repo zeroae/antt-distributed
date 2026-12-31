@@ -1,0 +1,97 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Two neighbors, with all the load initially at the first.
+from Prim.Native.Nat use ℕ, ◌+◌
+from distributed.Algebra.LoadBalancing use
+    Eligible, Graph, centered_numerator, dec_eligible, quadratic, total_load, transfer,
+    vertex_listed
+from distributed.Algebra.PCM use sum_list
+from distributed.Network.Channel use InList
+from distributed.Theorems use
+    transfer_centered_drop, transfer_conserves, transfer_drop, transfer_loads
+from std.Bool use Bool, Bool-discrete, beq, cond, decide, decide_iff, false, false≢true, not, true
+from std.List use [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+
+unfoldable pub pair : Graph Bool
+unfolding sum_list
+pair = record {
+  same = Bool-discrete;
+  vertices = [ true, false ];
+  once = elim [ true ↦ refl | false ↦ refl ];
+  adjacent = λ u v. not (beq u v);
+  symmetric = elim [
+    | true ↦ elim [ true ↦ refl | false ↦ refl ]
+    | false ↦ elim [ true ↦ refl | false ↦ refl ]
+  ];
+}
+
+abbrev pub pile : ℕ → Bool → ℕ
+pile n v = cond v n 0
+
+pub two_at_threshold : Eligible pair (pile 4) true false 2
+unfolding pair
+two_at_threshold = (refl, (omega, omega))
+
+pub only_one_from_three :
+    (¬ Eligible pair (pile 3) true false 2) × Eligible pair (pile 3) true false 1
+unfolding pair dec_eligible decide
+only_one_from_three = (λ h. false≢true ((decide_iff (dec_eligible pair (pile 3) true false 2)).1 h),
+    (decide_iff (dec_eligible pair (pile 3) true false 1)).0 refl)
+
+pub zero_is_ineligible : ¬ Eligible pair (pile 4) true false 0
+zero_is_ineligible h = omega h.1.0
+
+abbrev pub isolated : Graph Bool
+isolated = record pair { adjacent = λ u v. false; symmetric = λ u v. refl }
+
+pub no_transfer_between_components : ¬ Eligible isolated (pile 4) true false 1
+no_transfer_between_components h = false≢true h.0
+
+pub isolated_vertices_listed : (u : Bool) → InList u isolated.vertices
+isolated_vertices_listed = vertex_listed isolated
+
+abbrev pub balanced : Bool → ℕ
+balanced = transfer pair (pile 4) true false 2 two_at_threshold
+
+pub loads_after_transfer : (balanced true ≡ 2) × (balanced false ≡ 2)
+unfolding pair transfer
+loads_after_transfer = (refl, refl)
+
+-- A third vertex can carry any load, even more than the sender.
+pub unit_with_bystander {ℓ} :
+    {V : Type ℓ} (G : Graph V) (x : V → ℕ) (u v w : V) (h : Eligible G x u v 1)
+    → x u ≡ 3
+    → x v ≡ 0
+    → x w ≡ 9
+    → u ≢ w
+    → v ≢ w
+    → let y = transfer G x u v 1 h in (y u ≡ 2) × (y v ≡ 1) × (y w ≡ 9)
+unit_with_bystander G x u v w h a b c uw vw =
+    let change = transfer_loads G x u v 1 h in
+    (omega change.0, omega change.1, omega (change.2 w uw vw))
+
+pub four_conserved : total_load pair balanced ≡ 4
+unfolding pair sum_list
+four_conserved = transfer_conserves pair (pile 4) true false 2 two_at_threshold
+
+pub drop_eight : quadratic pair (pile 4) ≡ quadratic pair balanced + 8
+drop_eight = (transfer_drop pair (pile 4) true false 2 two_at_threshold).0
+
+-- The mean is 3/2 throughout. Multiplying the centered potential by 2²
+-- gives 18 before the move and 2 afterwards.
+abbrev pub after_one : Bool → ℕ
+after_one = transfer pair (pile 3) true false 1 only_one_from_three.1
+
+pub fractional_mean :
+    (centered_numerator pair (pile 3) ≡ 18) × (centered_numerator pair after_one ≡ 2)
+unfolding pair sum_list transfer
+fractional_mean = (refl, refl)
+
+pub same_drop_at_fractional_mean :
+    (quadratic pair (pile 3) ≡ quadratic pair after_one + 4)
+    × (centered_numerator pair (pile 3) ≡ centered_numerator pair after_one + 16)
+unfolding pair
+same_drop_at_fractional_mean = ((transfer_drop pair (pile 3) true false 1 only_one_from_three.1).0,
+    (transfer_centered_drop pair (pile 3) true false 1 only_one_from_three.1).1)

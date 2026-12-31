@@ -1,0 +1,148 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Dinitz, Dolev & Kumar (arXiv:2010.02486), §2.1 Lemma 1, with integer loads as in §2.2.
+-- Fairness bounds the amount in one transfer. It makes no assumption about scheduling.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from distributed.Algebra.PCM use sum_list
+from distributed.Network.Channel use InList, here, there
+from native.Decide use dec_le, dec_lt
+from native.List use length
+from native.Nat use mul-le-mul_left
+from std.Bool use Bool, Bool-discrete, true
+from std.HLevel use Discrete
+from std.List use List, [], map, ◌∷◌
+from std.Logic use if_neg, if_pos, ite, ◌≢◌
+from std.Logic.Dec use and
+from std.Path use ap, refl, subst, ◌≡◌
+
+abbrev pub sum_over {ℓ} : {V : Type ℓ} → List V → (V → ℕ) → ℕ
+sum_over vs f = sum_list (map f vs)
+
+-- Every vertex occurs exactly once, including isolated vertices.
+pub record Graph {ℓ} (V : Type ℓ) : Type ℓ where
+  pub same : Discrete V
+  pub vertices : List V
+  pub once : (u : V) → sum_over vertices (λ w. ite (same u w) 1 0) ≡ 1
+  pub adjacent : V → V → Bool
+  pub symmetric : (u v : V) → adjacent u v ≡ adjacent v u
+
+mod _ {ℓ} {V : Type ℓ} (G : Graph V) where
+  abbrev pub Eligible : (V → ℕ) → V → V → ℕ → Type 0
+  Eligible x u v k = (G.adjacent u v ≡ true) × ((0 < k) × (x v + 2 * k ≤ x u))
+
+  unfoldable pub dec_eligible : (x : V → ℕ) (u v : V) (k : ℕ) → Dec (Eligible x u v k)
+  unfolding and dec_lt dec_le
+  dec_eligible x u v k =
+      and (Bool-discrete (G.adjacent u v) true) (and (dec_lt 0 k) (dec_le (x v + 2 * k) (x u)))
+
+  pub vertex_listed : (u : V) → InList u G.vertices
+  unfolding sum_list
+  vertex_listed u = find G.vertices (G.once u)
+    where
+      find : (vs : List V) → sum_over vs (λ w. ite (G.same u w) 1 0) ≡ 1 → InList u vs
+      find [] h = absurd omega
+      find (w ∷ vs) h = elim (G.same u w) [
+        | yes e ↦ subst (λ i. InList u (i ∷ vs)) e here
+        | no n ↦ there (find vs (omega (if_neg {C = ℕ} (G.same u w) n 1 0)))
+      ]
+
+  unfoldable pub transfer : (x : V → ℕ) (u v : V) (k : ℕ) → Eligible x u v k → V → ℕ
+  transfer x u v k _ w = ite (G.same u w) (x u - k) (ite (G.same v w) (x v + k) (x w))
+
+  -- Even if the graph has loops, a positive fair transfer has distinct endpoints.
+  pub eligible_distinct : (x : V → ℕ) (u v : V) (k : ℕ) → Eligible x u v k → u ≢ v
+  eligible_distinct x u v k h e = omega (h.1.0, h.1.1, ap x e)
+
+  pub transfer_loads : (x : V → ℕ) (u v : V) (k : ℕ) (h : Eligible x u v k)
+      → let y = transfer x u v k h in
+        (y u + k ≡ x u) × (y v ≡ x v + k) × ((w : V) → u ≢ w → v ≢ w → y w ≡ x w)
+  unfolding transfer
+  transfer_loads x u v k h = (rw (if_pos (G.same u u) refl) (omega h.1.1),
+      rw (if_neg (G.same u v) (eligible_distinct x u v k h), if_pos (G.same v v) refl) refl,
+      λ w uw vw. rw (if_neg (G.same u w) uw, if_neg (G.same v w) vw) refl)
+
+  abbrev pub total_load : (V → ℕ) → ℕ
+  total_load x = sum_over G.vertices x
+
+  -- Count only the two changed contributions. The functions are indexed by vertices,
+  -- so we sum their values with PCM.sum_list without assigning list positions to vertices.
+  sum_change : (f g : V → ℕ) (u v : V)
+      → u ≢ v
+      → ((w : V) → u ≢ w → v ≢ w → g w ≡ f w)
+      → total_load f + g u + g v ≡ total_load g + f u + f v
+  unfolding sum_list
+  sum_change f g u v uv same = grind (each G.vertices, G.once u, G.once v)
+    where
+      mark : V → V → ℕ
+      mark i w = ite (G.same i w) 1 0
+
+      point :
+          (w : V) → f w + mark u w * g u + mark v w * g v ≡ g w + mark u w * f u + mark v w * f v
+      point w = grind (same w)
+
+      each : (vs : List V)
+          → sum_over vs f + sum_over vs (mark u) * g u + sum_over vs (mark v) * g v
+            ≡ sum_over vs g + sum_over vs (mark u) * f u + sum_over vs (mark v) * f v
+      each [] = omega
+      each (w ∷ vs) = omega (point w, each vs)
+
+  pub transfer_conserves : (x : V → ℕ) (u v : V) (k : ℕ) (h : Eligible x u v k)
+      → total_load (transfer x u v k h) ≡ total_load x
+  transfer_conserves x u v k h =
+      let change = transfer_loads x u v k h in
+      omega (change.0, change.1,
+        sum_change x (transfer x u v k h) u v (eligible_distinct x u v k h) change.2)
+
+  abbrev pub quadratic : (V → ℕ) → ℕ
+  quadratic x = total_load λ w. x w * x w
+
+  -- The additive equality gives the direction of the change even on natural numbers.
+  pub transfer_drop : (x : V → ℕ) (u v : V) (k : ℕ) (h : Eligible x u v k)
+      → let d = 2 * k * (x u - x v - k) in
+        (quadratic x ≡ quadratic (transfer x u v k h) + d) × (2 * k * k ≤ d)
+  transfer_drop x u v k h =
+      let y = transfer x u v k h in
+      let change = transfer_loads x u v k h in
+      let squares =
+        sum_change (λ w. x w * x w) (λ w. y w * y w) u v (eligible_distinct x u v k h)
+          λ w uw vw. ap (λ a. a * a) (change.2 w uw vw) in
+      let gap : k ≤ x u - x v - k = omega h.1.1 in
+      (grind (squares, change.0, change.1, h.1.1), mul-le-mul_left (2 * k) gap)
+
+  -- With n vertices and total T, each deviation from the mean is (n*x(w) - T)/n.
+  -- Square its absolute numerator so loads on either side of the mean count.
+  abbrev pub centered_numerator : (V → ℕ) → ℕ
+  centered_numerator x =
+      let n = length G.vertices in
+      let t = total_load x in total_load λ w. let a = n * x w in let d = (a - t) + (t - a) in d * d
+
+  -- Summing the expanded squares gives n²P + nT² = n²Q, with no rounding.
+  pub centered_identity : (x : V → ℕ)
+      → let n = length G.vertices in
+        let t = total_load x in centered_numerator x + n * t * t ≡ n * n * quadratic x
+  unfolding sum_list
+  centered_identity x = omega (expand (length G.vertices) (total_load x) G.vertices)
+    where
+      square : (a t : ℕ) → let d = (a - t) + (t - a) in d * d + 2 * a * t ≡ a * a + t * t
+      square a t = elim (dec_le a t) [ yes h ↦ grind h | no n ↦ grind n ]
+
+      expand : (n t : ℕ) (vs : List V)
+          → sum_over vs (λ w. let a = n * x w in let d = (a - t) + (t - a) in d * d)
+              + 2 * n * t * sum_over vs x
+            ≡ n * n * sum_over vs (λ w. x w * x w) + length vs * t * t
+      expand n t [] = omega
+      expand n t (w ∷ vs) = omega (square (n * x w) t, expand n t vs)
+
+  -- Both potentials fall by 2k(x(u) - x(v) - k). The denominator n² is positive
+  -- whenever a transfer is possible, and conservation cancels the two nT² terms.
+  pub transfer_centered_drop : (x : V → ℕ) (u v : V) (k : ℕ) (h : Eligible x u v k)
+      → let n = length G.vertices in
+        let d = 2 * k * (x u - x v - k) in
+        (0 < n) × (centered_numerator x ≡ centered_numerator (transfer x u v k h) + n * n * d)
+  transfer_centered_drop x u v k h = (positive G.vertices (vertex_listed u),
+      grind (centered_identity x, centered_identity (transfer x u v k h),
+        transfer_conserves x u v k h, (transfer_drop x u v k h).0))
+    where
+      positive : (vs : List V) → InList u vs → 0 < length vs
+      positive [] m = elim m [ ]
+      positive (w ∷ vs) _ = omega
