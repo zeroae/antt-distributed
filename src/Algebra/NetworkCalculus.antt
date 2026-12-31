@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- Discrete deterministic network calculus: arrival curves, service curves, worst-case backlog bounds,
+-- Discrete deterministic network calculus: arrival curves, service curves, backlog and delay bounds,
 -- rate-latency token-bucket envelopes, and discrete leaky-bucket capacity invariants.
 -- Follows Le Boudec & Thiran (2001), "Network Calculus: A Theory of Deterministic Queuing Systems".
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
@@ -8,6 +8,7 @@ from native.Bool use leb
 from native.Decide use dec_le
 from native.Nat use min-le_left, min-le_right, mul-add, mul-le-mul_left, mul-le-mul_right
 from std.Bool use cond
+from std.Logic use ◌↔◌
 from std.Path use refl, ◌≡◌
 
 -- A cumulative flow `F : ℕ → ℕ` is non-decreasing with `F 0 ≡ 0`.
@@ -48,6 +49,68 @@ backlog_bound A D α β B arr srv vdev t =
     let h_arr : A.cum t - A.cum w.0 ≤ α (t - w.0) = arr w.0 t w.1 in
     let h_dev : α (t - w.0) ≤ β (t - w.0) + B = vdev (t - w.0) in
     let h_mon : A.cum w.0 ≤ A.cum t = A.monotone w.0 t w.1 in omega (h_arr, h_dev, h_mon, w.2)
+
+abbrev pub Nondecreasing : (ℕ → ℕ) → Type 0
+Nondecreasing f = (s t : ℕ) → s ≤ t → f s ≤ f t
+
+-- Le Boudec & Thiran, Eq. (3.21). This says h(α, β) ≤ d. It neither selects a least
+-- shift nor assumes that any finite shift works.
+abbrev pub HorizontalDeviation : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → Type 0
+HorizontalDeviation α β d = (s : ℕ) → α s ≤ β (s + d)
+
+shift_iff : (x : ℕ) (f : ℕ → ℕ) (s d : ℕ)
+    → Nondecreasing f
+    → (x ≤ f (s + d)) ↔ ((k : ℕ) × (k ≤ d) × (x ≤ f (s + k)))
+shift_iff x f s d mono = (λ h. (d, omega, h), λ w. omega (w.2, mono (s + w.0) (s + d) (omega w.1)))
+
+pub horizontal_deviation_iff : (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing β
+    → HorizontalDeviation α β d ↔ ((s : ℕ) → (k : ℕ) × (k ≤ d) × (α s ≤ β (s + k)))
+horizontal_deviation_iff α β d mono =
+    (λ h s. (shift_iff (α s) β s d mono).0 (h s), λ h s. (shift_iff (α s) β s d mono).1 (h s))
+
+-- Definition 1.1.1. In whole slots, virtual delay at t is at most d exactly when
+-- the cumulative output at t + d covers the cumulative input at t.
+pub virtual_delay_iff : (A D : Flow) (t d : ℕ)
+    → (A.cum t ≤ D.cum (t + d)) ↔ ((k : ℕ) × (k ≤ d) × (A.cum t ≤ D.cum (t + k)))
+virtual_delay_iff A D t d = shift_iff (A.cum t) D.cum t d D.monotone
+
+-- Theorem 1.4.2, for a lossless system. Only cumulative counts enter, so no FIFO
+-- hypothesis is needed. Service at time zero already forces β(0) = 0.
+pub delay_bound : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → (t : ℕ) → A.cum t ≤ D.cum (t + d)
+delay_bound A D α β d _ arr mono srv h t =
+    let w = srv (t + d) in
+    elim (dec_le w.0 t) [
+      -- The interval from the service split to t has length t - w.0 (s₀ - d
+      -- in the book's proof, where s₀ is the duration of service).
+      | yes le ↦
+          let service = mono (t - w.0 + d) (t + d - w.0) omega in
+          omega (arr w.0 t le, h (t - w.0), service, w.2)
+      | no later ↦ omega (A.monotone t w.0 (omega later), w.2)
+    ]
+
+-- Reindex the uniform guarantee by output time u = t + d.
+pub delay_reindex : (A D : Flow) (d : ℕ)
+    → ((t : ℕ) → A.cum t ≤ D.cum (t + d)) ↔ ((u : ℕ) → d ≤ u → A.cum (u - d) ≤ D.cum u)
+delay_reindex A D d =
+    (λ forward u le. grind (le, forward (u - d)), λ backward t. grind (backward (t + d) omega))
+
+pub delay_bound_at_output : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → (u : ℕ) → d ≤ u
+    → A.cum (u - d) ≤ D.cum u
+delay_bound_at_output A D α β d ma arr mb srv h =
+    (delay_reindex A D d).0 (delay_bound A D α β d ma arr mb srv h)
 
 -- Token-bucket (leaky-bucket) arrival curve `α(dt) = b + r * dt` (burst `b`, rate `r`).
 abbrev pub token_bucket_curve : ℕ → ℕ → ℕ → ℕ
@@ -126,18 +189,14 @@ convolution_zero f g f0 g0 = omega (convolution_le f g 0 0 omega)
 
 -- Shorten a minimizing split for t to fit u by capping the second part at u.
 -- Neither part gets longer, so its cost bounds the minimum for u from above.
-pub convolution_monotone : (f g : ℕ → ℕ)
-    → ((s t : ℕ) → s ≤ t → f s ≤ f t)
-    → ((s t : ℕ) → s ≤ t → g s ≤ g t)
-    → (u t : ℕ) → u ≤ t
-    → convolution f g u ≤ convolution f g t
+pub convolution_monotone :
+    (f g : ℕ → ℕ) → Nondecreasing f → Nondecreasing g → Nondecreasing (convolution f g)
 convolution_monotone f g mf mg u t le =
     let w = convolution_attained f g t in
     let s = min u w.0 in
     omega (convolution_le f g u s omega, mf (u - s) (t - w.0) omega, mg s w.0 omega, w.2)
 
-pub rate_latency_monotone :
-    (R T s t : ℕ) → s ≤ t → rate_latency_curve R T s ≤ rate_latency_curve R T t
+pub rate_latency_monotone : (R T : ℕ) → Nondecreasing (rate_latency_curve R T)
 rate_latency_monotone R T s t le = grind
 
 -- Concatenation (Le Boudec & Thiran, Theorem 1.4.6). Apply the first guarantee at
