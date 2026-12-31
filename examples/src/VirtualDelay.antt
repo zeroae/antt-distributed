@@ -1,0 +1,71 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Virtual delay in whole slots (Le Boudec & Thiran, Theorem 1.4.2).
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from distributed.Algebra.NetworkCalculus use
+    Flow, HasArrivalCurve, HasServiceCurve, HorizontalDeviation, Nondecreasing, delay_reindex,
+    horizontal_deviation_iff, virtual_delay_iff
+from distributed.Theorems use delay_bound, delay_bound_at_output
+from std.Logic use ◌↔◌
+
+-- A separate shift for each interval length suffices if they all fit in d slots.
+pub common_shift : (α β : ℕ → ℕ) (d : ℕ)
+    → ((s t : ℕ) → s ≤ t → β s ≤ β t)
+    → ((s : ℕ) → α s ≤ β (s + d)) ↔ ((s : ℕ) → (k : ℕ) × (k ≤ d) × (α s ≤ β (s + k)))
+common_shift = horizontal_deviation_iff
+
+-- Doubling the input rate gives a shift k = s for each s, but no uniform bound.
+pub no_common_shift : (d : ℕ) → HorizontalDeviation (λ s. s + s) (λ s. s) d → ⊥
+no_common_shift d h = omega (h (d + 1))
+
+-- The output may already cover the arrivals before the deadline.
+pub covered_early :
+    (A D : Flow) (t k d : ℕ) → k ≤ d → A.cum t ≤ D.cum (t + k) → A.cum t ≤ D.cum (t + d)
+covered_early A D t k d le covered = (virtual_delay_iff A D t d).1 (k, le, covered)
+
+-- The per-interval shifts bound delay for every input time.
+pub departures_by_deadline : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → ((s : ℕ) → (k : ℕ) × (k ≤ d) × (α s ≤ β (s + k)))
+    → (t : ℕ) → A.cum t ≤ D.cum (t + d)
+departures_by_deadline A D α β d ma arr mb srv shifts =
+    delay_bound A D α β d ma arr mb srv ((common_shift α β d mb).1 shifts)
+
+-- Output observations alone recover the original deadlines.
+pub recover_deadlines : (A D : Flow) (d : ℕ)
+    → ((u : ℕ) → d ≤ u → A.cum (u - d) ≤ D.cum u)
+    → (t : ℕ) → A.cum t ≤ D.cum (t + d)
+recover_deadlines A D d = (delay_reindex A D d).1
+
+-- Read the guarantee at any output time u from the first deadline onward.
+pub arrivals_by_observation : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → ((s : ℕ) → α s ≤ β (s + d))
+    → (u : ℕ) → d ≤ u
+    → A.cum (u - d) ≤ D.cum u
+arrivals_by_observation = delay_bound_at_output
+
+-- At u = d the covered input time is exactly zero.
+pub first_deadline : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → A.cum 0 ≤ D.cum d
+first_deadline A D α β d ma arr mb srv h =
+    grind (arrivals_by_observation A D α β d ma arr mb srv h d omega)
+
+-- With unit-rate arrivals and immediate unit-rate service, d = 0 works at every t.
+pub zero_delay : (A D : Flow)
+    → HasArrivalCurve A (λ s. s)
+    → HasServiceCurve A D (λ s. s)
+    → (t : ℕ) → A.cum t ≤ D.cum t
+zero_delay A D arr srv t =
+    grind (delay_bound A D (λ s. s) (λ s. s) 0 (λ s u le. le) arr (λ s u le. le) srv (λ s. omega) t)

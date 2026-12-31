@@ -21,8 +21,8 @@ from distributed.Algebra.LoadBalancing use
     net_flow, quadratic, token_at, total_load, transfer, unit_lts
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
-    Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
-    token_bucket_curve
+    Flow, HasArrivalCurve, HasServiceCurve, HorizontalDeviation, Nondecreasing, VerticalDeviation,
+    burst_slots, convolution, gamma_curve, rate_latency_curve, token_bucket_curve
 use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
     Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
@@ -1550,13 +1550,59 @@ pub backlog_bound : (A D : Flow) (α β : ℕ → ℕ) (B : ℕ)
     → (t : ℕ) → A.cum t - D.cum t ≤ B
 backlog_bound = NetworkCalculus.backlog_bound
 
--- Rate-latency token-bucket backlog formula: `A(t) - D(t) ≤ b + r * T` (Corollary 1.4.1).
+-- Horizontal deviation bounds virtual delay (Le Boudec & Thiran 2001, Theorem 1.4.2).
+pub delay_bound : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → (t : ℕ) → A.cum t ≤ D.cum (t + d)
+delay_bound = NetworkCalculus.delay_bound
+
+-- The same bound read at output time u.
+pub delay_bound_at_output : (A D : Flow) (α β : ℕ → ℕ) (d : ℕ)
+    → Nondecreasing α
+    → HasArrivalCurve A α
+    → Nondecreasing β
+    → HasServiceCurve A D β
+    → HorizontalDeviation α β d
+    → (u : ℕ) → d ≤ u
+    → A.cum (u - d) ≤ D.cum u
+delay_bound_at_output = NetworkCalculus.delay_bound_at_output
+
+-- Rate-latency token-bucket backlog formula: `A(t) - D(t) ≤ b + r * T` (Le Boudec & Thiran, §1.4.1, Figure 1.10).
 pub rate_latency_backlog : (A D : Flow) (r b R T : ℕ)
     → r ≤ R
     → HasArrivalCurve A (token_bucket_curve r b)
     → HasServiceCurve A D (rate_latency_curve R T)
     → (t : ℕ) → A.cum t - D.cum t ≤ b + r * T
 rate_latency_backlog = NetworkCalculus.rate_latency_backlog
+
+-- Concatenation of two systems (Le Boudec & Thiran, Theorem 1.4.6).
+-- The service inequality composes through the shared flow M. For nondecreasing curves,
+-- NetworkCalculus.convolution_monotone and service_curve_zero give the other curve conditions.
+pub service_curve_concatenation : (A M D : Flow) (f g : ℕ → ℕ)
+    → HasServiceCurve A M f
+    → HasServiceCurve M D g
+    → HasServiceCurve A D (convolution f g)
+service_curve_concatenation = NetworkCalculus.service_curve_concatenation
+
+-- The bottleneck rate and the sum of the latencies (Le Boudec & Thiran, §1.4.3).
+pub rate_latency_convolution : (R₁ T₁ R₂ T₂ t : ℕ)
+    → convolution (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂) t
+      ≡ rate_latency_curve (min R₁ R₂) (T₁ + T₂) t
+rate_latency_convolution = NetworkCalculus.rate_latency_convolution
+
+-- Pay Bursts Only Once (Le Boudec & Thiran, §1.4.3), rounded up to whole slots.
+pub tandem_delay_bound : (A M D : Flow) (r b R₁ T₁ R₂ T₂ : ℕ)
+    → r < R₁
+    → r < R₂
+    → HasArrivalCurve A (gamma_curve r b)
+    → HasServiceCurve A M (rate_latency_curve R₁ T₁)
+    → HasServiceCurve M D (rate_latency_curve R₂ T₂)
+    → (t : ℕ) → A.cum t ≤ D.cum (t + (T₁ + T₂ + burst_slots b (min R₁ R₂)))
+tandem_delay_bound = NetworkCalculus.tandem_delay_bound
 
 -- ---- Layer 6: Impossibility and Separation Results ----
 
