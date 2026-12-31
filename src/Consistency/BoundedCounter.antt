@@ -41,9 +41,11 @@ pub record Population {π} (Proc : Type π) : Type π where
   pub ids : List Proc
   pub once : (i : Proc) → total ids (at_index same i 1) ≡ 1
 
+-- In Figure 1, R is the matrix of increments (diagonal) and transfers (off-diagonal).
+-- U is the vector of rights consumed by successful decrements.
 pub record Payload {π} (Proc : Type π) : Type π where
-  pub R : Proc → Proc → ℕ
-  pub U : Proc → ℕ
+  pub matrix : Proc → Proc → ℕ
+  pub consumption : Proc → ℕ
 
 pub data Request {π} (Proc : Type π) : Type π where
   increment : ℕ → Request Proc
@@ -56,7 +58,8 @@ pub data Read {π} (Proc : Type π) : Type π where
 
 -- The componentwise order of the matrix and vector.
 abbrev pub componentwise {π} : {Proc : Type π} → Payload Proc → Payload Proc → Type π
-componentwise {Proc} s t = ((i j : Proc) → s.R i j ≤ t.R i j) × ((i : Proc) → s.U i ≤ t.U i)
+componentwise {Proc} s t =
+    ((i j : Proc) → s.matrix i j ≤ t.matrix i j) × ((i : Proc) → s.consumption i ≤ t.consumption i)
 
 mod _ {π} {Proc : Type π} where
   total_zero : (is : List Proc) (f : Proc → ℕ) → ((i : Proc) → f i ≡ 0) → total is f ≡ 0
@@ -69,36 +72,41 @@ mod _ {π} {Proc : Type π} where
   -- Antisymmetry at each entry gives a path of payloads, so every read agrees.
   same_payload : {s t : Payload Proc} → componentwise s t → componentwise t s → s ≡ t
   same_payload h k = λ l. record {
-    R = λ i j. le_antisymm (h.0 i j) (k.0 i j) l;
-    U = λ i. le_antisymm (h.1 i) (k.1 i) l;
+    matrix = λ i j. le_antisymm (h.0 i j) (k.0 i j) l;
+    consumption = λ i. le_antisymm (h.1 i) (k.1 i) l;
   }
 
 mod _ {π} {Proc : Type π} (P : Population Proc) where
   -- Diagonal entries record increments. Sum transfers on the off-diagonal only.
   abbrev pub transferred : Payload Proc → Proc → Proc → ℕ
-  transferred s i j = ite (P.same i j) 0 (s.R i j)
+  transferred s i j = ite (P.same i j) 0 (s.matrix i j)
 
   abbrev pub credits : Payload Proc → Proc → ℕ
-  credits s i = s.R i i + total P.ids λ j. transferred s j i
+  credits s i = s.matrix i i + total P.ids λ j. transferred s j i
 
   abbrev pub debits : Payload Proc → Proc → ℕ
-  debits s i = s.U i + total P.ids (transferred s i)
+  debits s i = s.consumption i + total P.ids (transferred s i)
 
   -- Both differences are signed, even on an arbitrary payload.
   abbrev pub observe : ℤ → Payload Proc → Read Proc → ℤ
-  observe K s value = K Z.+ diff (total P.ids λ i. s.R i i) (total P.ids s.U)
+  observe K s value = K Z.+ diff (total P.ids λ i. s.matrix i i) (total P.ids s.consumption)
   observe K s (rights i) = diff (credits s i) (debits s i)
 
   abbrev pub add_entry : Payload Proc → Proc → Proc → ℕ → Payload Proc
-  add_entry s i j n = record s { R = λ p q. s.R p q + at_index P.same i (at_index P.same j n q) p }
+  add_entry s i j n = record s {
+    matrix = λ p q. s.matrix p q + at_index P.same i (at_index P.same j n q) p;
+  }
 
   -- Test at the writer before changing either entry. Equality spends the last right.
   abbrev pub if_funded : Payload Proc → Proc → ℕ → Payload Proc → Payload Proc
   if_funded s i n t = ite (dec_le (debits s i + n) (credits s i)) t s
 
+  -- Figure 1 does not explicitly check that the recipient differs from the sender.
+  -- Refuse self-transfers because adding to the diagonal would count as an increment.
   abbrev pub apply : Payload Proc → Proc → Request Proc → Payload Proc
   apply s i (increment n) = add_entry s i i n
-  apply s i (decrement n) = if_funded s i n (record s { U = λ p. s.U p + at_index P.same i n p })
+  apply s i (decrement n) =
+      if_funded s i n (record s { consumption = λ p. s.consumption p + at_index P.same i n p })
   apply s i (transfer n j) = ite (P.same i j) s (if_funded s i n (add_entry s i j n))
 
   abbrev pub bounded_counter : ℤ → Object {π, π, π, π, 0} Proc
@@ -107,10 +115,13 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
     Args = Request Proc;
     Read = Read Proc;
     Answer = ℤ;
-    start = record { R = λ i j. 0; U = λ i. 0 };
+    start = record { matrix = λ i j. 0; consumption = λ i. 0 };
     read = observe K;
     update = apply;
-    merge = λ s t. record { R = λ i j. max (s.R i j) (t.R i j); U = λ i. max (s.U i) (t.U i) };
+    merge = λ s t. record {
+      matrix = λ i j. max (s.matrix i j) (t.matrix i j);
+      consumption = λ i. max (s.consumption i) (t.consumption i);
+    };
   }
 
   pub start_reads : (K : ℤ)
@@ -135,7 +146,9 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
 
   -- An update grows the payload and leaves every other writer's row and consumption intact.
   abbrev GrowsAt : Payload Proc → Proc → Payload Proc → Type π
-  GrowsAt s i t = componentwise s t × ((p : Proc) → ¬ (i ≡ p) → (t.R p ≡ s.R p) × (t.U p ≡ s.U p))
+  GrowsAt s i t =
+      componentwise s t
+      × ((p : Proc) → ¬ (i ≡ p) → (t.matrix p ≡ s.matrix p) × (t.consumption p ≡ s.consumption p))
 
   elsewhere : (i p : Proc) → ¬ (i ≡ p) → (n : ℕ) → at_index P.same i n p ≡ 0
   elsewhere i p ne n = if_neg (P.same i p) ne n 0
@@ -169,7 +182,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
 
   pub other_writer_unchanged : (s : Payload Proc) (i : Proc) (a : Request Proc) (p : Proc)
       → ¬ (i ≡ p)
-      → ((apply s i a).R p ≡ s.R p) × ((apply s i a).U p ≡ s.U p)
+      → ((apply s i a).matrix p ≡ s.matrix p) × ((apply s i a).consumption p ≡ s.consumption p)
   other_writer_unchanged s i a = (update_grows s i a).1
 
   -- The addition vanishes at every other matrix entry.
@@ -192,7 +205,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
       go (yes _) _ = refl
       go (no _) (no _) = refl
       go (no ne) (yes _) =
-          ap (λ f. K Z.+ diff (total P.ids f) (total P.ids s.U))
+          ap (λ f. K Z.+ diff (total P.ids f) (total P.ids s.consumption))
             (fun_ext λ p. omega (other_entry i j p p n λ h k. ne (h ∙ sym k)))
 
   -- Raising one entry of a vector raises the sum once, wherever the writer is listed.
@@ -216,15 +229,16 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
       → (observe K (apply s i (increment n)) value ≡ observe K s value Z.+ Z.of_nat n)
         × (observe K (apply s i (increment n)) (rights i) ≡ observe K s (rights i) Z.+ Z.of_nat n)
   increment_reads K s i n =
-      (omega (Z.linear, total_added i n (λ p. s.R p p) (λ p. (add_entry s i i n).R p p) diagonal),
+      (omega (Z.linear,
+          total_added i n (λ p. s.matrix p p) (λ p. (add_entry s i i n).matrix p p) diagonal),
         omega (Z.linear, at_writer i (at_index P.same i n i), at_writer i n,
           ap (λ f. total P.ids λ j. f j i) same_transfers,
           ap (λ f. total P.ids (f i)) same_transfers))
     where
-      diagonal : (p : Proc) → (add_entry s i i n).R p p ≡ s.R p p + at_index P.same i n p
+      diagonal : (p : Proc) → (add_entry s i i n).matrix p p ≡ s.matrix p p + at_index P.same i n p
       diagonal p = go (P.same i p)
         where
-          go : (d : Dec (i ≡ p)) → s.R p p + ite d (ite d n 0) 0 ≡ s.R p p + ite d n 0
+          go : (d : Dec (i ≡ p)) → s.matrix p p + ite d (ite d n 0) 0 ≡ s.matrix p p + ite d n 0
           go (yes _) = refl
           go (no _) = refl
 
@@ -232,7 +246,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
       same_transfers = fun_ext λ p. fun_ext λ q. go p q (P.same p q)
         where
           go : (p q : Proc) (d : Dec (p ≡ q))
-              → ite d 0 ((add_entry s i i n).R p q) ≡ ite d 0 (s.R p q)
+              → ite d 0 ((add_entry s i i n).matrix p q) ≡ ite d 0 (s.matrix p q)
           go p q (yes _) = refl
           go p q (no ne) = omega (other_entry i i p q n λ h k. ne (sym h ∙ k))
 
@@ -241,10 +255,13 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
       → (observe K (apply s i (decrement n)) value ≡ observe K s value Z.- Z.of_nat n)
         × (observe K (apply s i (decrement n)) (rights i) ≡ observe K s (rights i) Z.- Z.of_nat n)
   decrement_reads K s i n h =
-      let t : Payload Proc = record s { U = λ p. s.U p + at_index P.same i n p } in
+      let t : Payload Proc = record s {
+        consumption = λ p. s.consumption p + at_index P.same i n p;
+      } in
       let enough : debits s i + n ≤ credits s i = omega Z.linear in
       rw (if_pos (dec_le _ _) enough t s)
-        (omega (Z.linear, total_added i n s.U t.U λ p. refl), omega (Z.linear, at_writer i n))
+        (omega (Z.linear, total_added i n s.consumption t.consumption λ p. refl),
+          omega (Z.linear, at_writer i n))
 
   -- This is what one payload says about the two balances. The recipient can use the
   -- transferred amount only once the corresponding entry reaches its own replica.
@@ -266,8 +283,8 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
       changed p q = go (P.same p q)
         where
           go : (d : Dec (p ≡ q))
-              → ite d 0 ((add_entry s i j n).R p q)
-                ≡ ite d 0 (s.R p q) + at_index P.same i (at_index P.same j n q) p
+              → ite d 0 ((add_entry s i j n).matrix p q)
+                ≡ ite d 0 (s.matrix p q) + at_index P.same i (at_index P.same j n q) p
           go (yes e) = omega (other_entry i j p q n λ a b. ne (a ∙ e ∙ sym b))
           go (no _) = refl
 
@@ -379,7 +396,10 @@ mod _ {π} {Proc : Type π} (P : Population Proc) where
         0
 
   abbrev pub account : (Proc → List (Entry Proc)) → Payload Proc
-  account L = record { R = λ i j. total (L i) (written j); U = λ i. total (L i) consumed }
+  account L = record {
+    matrix = λ i j. total (L i) (written j);
+    consumption = λ i. total (L i) consumed;
+  }
 
 -- ---- A replica sees a prefix of each writer's updates ----
 
@@ -458,8 +478,8 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
   -- gained incoming transfers. This works for one replica and for the global totals.
   rights_grow : (x y : Payload Proc) (i : Proc)
       → componentwise x y
-      → x.R i ≡ y.R i
-      → x.U i ≡ y.U i
+      → x.matrix i ≡ y.matrix i
+      → x.consumption i ≡ y.consumption i
       → counter.read x (rights i) Z.≤ counter.read y (rights i)
   rights_grow x y i h row used = omega (Z.linear, h.0 i i,
       total_le P.ids (λ j. transferred P x j i) (λ j. transferred P y j i) incoming,
@@ -468,7 +488,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       incoming : (j : Proc) → transferred P x j i ≤ transferred P y j i
       incoming j = go (P.same j i)
         where
-          go : (d : Dec (j ≡ i)) → ite d 0 (x.R j i) ≤ ite d 0 (y.R j i)
+          go : (d : Dec (j ≡ i)) → ite d 0 (x.matrix j i) ≤ ite d 0 (y.matrix j i)
           go (yes _) = omega
           go (no _) = h.0 j i
 
@@ -477,8 +497,8 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
 
   lift_funding : (x y : Payload Proc) (i : Proc)
       → componentwise x y
-      → x.R i ≡ y.R i
-      → x.U i ≡ y.U i
+      → x.matrix i ≡ y.matrix i
+      → x.consumption i ≡ y.consumption i
       → Funded x i
       → Funded y i
   lift_funding x y i h row used f = omega (Z.linear, rights_grow x y i h row used)
@@ -505,9 +525,9 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
   abbrev Change : Replicas counter → Proc → Request Proc → Payload Proc → Bool → Type π
   Change c i a s ok =
       let e = record (origin c i a) { accepted = ok } in
-      ((j : Proc) → s.R i j ≡ written P j e + (c.replica i).state.R i j)
-      × (s.U i ≡ consumed e + (c.replica i).state.U i)
-      × (s.R i i ≡ created e + (c.replica i).state.R i i)
+      ((j : Proc) → s.matrix i j ≡ written P j e + (c.replica i).state.matrix i j)
+      × (s.consumption i ≡ consumed e + (c.replica i).state.consumption i)
+      × (s.matrix i i ≡ created e + (c.replica i).state.matrix i i)
 
   change : (c : Replicas counter) (i : Proc) (a : Request Proc)
       → Change c i a (apply P (c.replica i).state i a) (accepts P (c.replica i).state i a)
@@ -521,7 +541,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       go : (d : Dec (debits P s i + n ≤ credits P s i))
           → Change c i
               (decrement n)
-              (ite d (record s { U = λ p. s.U p + at_index P.same i n p }) s)
+              (ite d (record s { consumption = λ p. s.consumption p + at_index P.same i n p }) s)
               (ite d true false)
       go (yes _) = (λ j. omega, omega (at_writer P i n), omega)
       go (no _) = (λ j. omega, omega, omega)
@@ -547,11 +567,11 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
   -- One list explains i's whole row and consumption, and contains exactly the
   -- updates by i in this view. Its spending is covered even in this view alone.
   record Matches (x : View) (i : Proc) (xs : List (Entry Proc)) : Type π where
-    row : (j : Proc) → x.state.R i j ≡ total xs (written P j)
+    row : (j : Proc) → x.state.matrix i j ≡ total xs (written P j)
     funded : Funded x.state i
-    diagonal : x.state.R i i ≡ total xs created
-    used : x.state.U i ≡ total xs consumed
-    history : (u : Update Proc (Request Proc))
+    diagonal : x.state.matrix i i ≡ total xs created
+    used : x.state.consumption i ≡ total xs consumed
+    causal_history_exact : (u : Update Proc (Request Proc))
         → ((u.by ≡ i) × InList u x.causal_history) ↔ InList u (map (λ e. e.event) xs)
 
   abbrev Seen : Lists → View → Type π
@@ -574,7 +594,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     funded = funded_update (c.replica p).state p a h.funded;
     diagonal = omega ((change c p a).2, h.diagonal);
     used = omega ((change c p a).1, h.used);
-    history = λ u. (forward u, backward u);
+    causal_history_exact = λ u. (forward u, backward u);
   }
     where
       e : Entry Proc
@@ -585,7 +605,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
           → InList u (e.event ∷ map (λ t. t.event) xs)
       forward u g = elim (in_cons_inv g.1) [
         | inl eq ↦ subst (λ v. InList v (e.event ∷ map (λ t. t.event) xs)) (sym eq) here
-        | inr old ↦ there ((h.history u).0 (g.0, old))
+        | inr old ↦ there ((h.causal_history_exact u).0 (g.0, old))
       ]
 
       backward : (u : Update Proc (Request Proc))
@@ -594,7 +614,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       backward u g = elim (in_cons_inv g) [
         | inl eq ↦ (ap (λ v. v.by) eq,
             subst (λ v. InList v (e.event ∷ (c.replica p).causal_history)) (sym eq) here)
-        | inr old ↦ let b = (h.history u).1 old in (b.0, there b.1)
+        | inr old ↦ let b = (h.causal_history_exact u).1 old in (b.0, there b.1)
       ]
 
   other : (c : Replicas counter) (p : Proc) (a : Request Proc) (i : Proc)
@@ -610,12 +630,12 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
         row = λ j. ap (λ f. f j) same.0 ∙ h.row j;
         diagonal = ap (λ f. f i) same.0 ∙ h.diagonal;
         used = same.1 ∙ h.used;
-        history = λ u.
+        causal_history_exact = λ u.
             (λ g. elim (in_cons_inv g.1) [
               | inl eq ↦ absurd (ne (sym (ap (λ v. v.by) eq) ∙ g.0))
-              | inr old ↦ (h.history u).0 (g.0, old)
+              | inr old ↦ (h.causal_history_exact u).0 (g.0, old)
             ],
-              λ g. let b = (h.history u).1 g in (b.0, there b.1));
+              λ g. let b = (h.causal_history_exact u).1 g in (b.0, there b.1));
       }
 
   maximum : {xs ys zs : List (Entry Proc)} (f : Entry Proc → ℕ) (a b : ℕ)
@@ -630,7 +650,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
 
   -- A merge takes the longer list for the entire row, including consumption.
   -- Starting from that side, the merge can only add incoming transfers for i.
-  -- The two histories may overlap, so combine membership without adding totals.
+  -- The causal histories may overlap, so combine membership without adding totals.
   joined : (x m : View) (i : Proc) {xs ys zs : List (Entry Proc)}
       → Matches x i xs
       → Matches m i ys
@@ -652,17 +672,17 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     diagonal =
         maximum created _ _ h.diagonal k.diagonal hx hm
           (elim winner [ inl a ↦ inl a.diagonal | inr a ↦ inr a.diagonal ]);
-    history = λ u.
+    causal_history_exact = λ u.
         (λ g. elim (in_append_inv m.causal_history x.causal_history g.1) [
-          | inl b ↦ include_event hm ((k.history u).0 (g.0, b))
-          | inr b ↦ include_event hx ((h.history u).0 (g.0, b))
+          | inl b ↦ include_event hm ((k.causal_history_exact u).0 (g.0, b))
+          | inr b ↦ include_event hx ((h.causal_history_exact u).0 (g.0, b))
         ],
           λ g. elim winner [
             | inl a ↦
-                let b = (a.history u).1 g in
+                let b = (a.causal_history_exact u).1 g in
                 (b.0, in_append_right m.causal_history x.causal_history b.1)
             | inr a ↦
-                let b = (a.history u).1 g in
+                let b = (a.causal_history_exact u).1 g in
                 (b.0, in_append_left m.causal_history x.causal_history b.1)
           ]);
   }
@@ -670,12 +690,12 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       y : Payload Proc
       y = counter.merge x.state m.state
 
-      row : (j : Proc) → y.R i j ≡ total zs (written P j)
+      row : (j : Proc) → y.matrix i j ≡ total zs (written P j)
       row j =
           maximum (written P j) _ _ (h.row j) (k.row j) hx hm
             (elim winner [ inl a ↦ inl (a.row j) | inr a ↦ inr (a.row j) ])
 
-      used : y.U i ≡ total zs consumed
+      used : y.consumption i ≡ total zs consumed
       used =
           maximum consumed _ _ h.used k.used hx hm
             (elim winner [ inl a ↦ inl a.used | inr a ↦ inr a.used ])
@@ -819,7 +839,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     funded = omega (Z.linear, (start_reads P K).1 i);
     diagonal = refl;
     used = refl;
-    history = λ u. (λ g. elim g.1 [ ], λ g. elim g [ ]);
+    causal_history_exact = λ u. (λ g. elim g.1 [ ], λ g. elim g [ ]);
   }
 
   behind : (L : Lists) (x : View) → Seen L x → componentwise x.state (account P L)
@@ -840,19 +860,20 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
   transpose [] ys f = sym (total_zero ys (λ i. 0) λ i. refl)
   transpose (x ∷ xs) ys f = omega (transpose xs ys f, total_add ys (f x) λ j. total xs λ i. f i j)
 
-  balanced :
-      (s : Payload Proc) → ((i : Proc) → Funded s i) → total P.ids s.U ≤ total P.ids λ i. s.R i i
+  balanced : (s : Payload Proc)
+      → ((i : Proc) → Funded s i)
+      → total P.ids s.consumption ≤ total P.ids λ i. s.matrix i i
   balanced s h = omega (total_le P.ids (debits P s) (credits P s) h,
-      total_add P.ids s.U λ i. total P.ids (transferred P s i),
-      total_add P.ids (λ i. s.R i i) λ i. total P.ids λ j. transferred P s j i,
+      total_add P.ids s.consumption λ i. total P.ids (transferred P s i),
+      total_add P.ids (λ i. s.matrix i i) λ i. total P.ids λ j. transferred P s j i,
       transpose P.ids P.ids (transferred P s))
 
   -- Relate both amounts to events independently, then use the natural comparison
   -- to bound the signed read for any integer K.
   bound : (s : Payload Proc) (L : Lists)
       → ((i : Proc) → Funded s i)
-      → ((i : Proc) → s.R i i ≡ total (L i) created)
-      → ((i : Proc) → s.U i ≡ total (L i) consumed)
+      → ((i : Proc) → s.matrix i i ≡ total (L i) created)
+      → ((i : Proc) → s.consumption i ≡ total (L i) consumed)
       → (decremented P L ≤ incremented P L)
         × (counter.read s value ≡ K Z.+ diff (incremented P L) (decremented P L))
         × (K Z.≤ counter.read s value)
@@ -889,7 +910,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     pub origins_exact : (n : ℕ) (i : Proc) (u : Update Proc (Request Proc))
         → ((u.by ≡ i) × Delivered counter (at n) i u)
           ↔ InList u (map (λ e. e.event) (origins r n i))
-    origins_exact n i = ((accounted n).writers i).history
+    origins_exact n i = ((accounted n).writers i).causal_history_exact
 
     -- Select the portion of i's list delivered at p. Keeping the original entries
     -- preserves each decision, even when p sees the same update many times.
@@ -900,7 +921,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
         → ((u.by ≡ i) × Delivered counter (at n) p u)
           ↔ InList u (map (λ e. e.event) (delivered_events n p i))
     unfolding delivered_events
-    delivered_exact n p i = ((accounted n).replicas p i).2.history
+    delivered_exact n p i = ((accounted n).replicas p i).2.causal_history_exact
 
     pub counted_once : (n : ℕ) (p i : Proc)
         → Suffix (delivered_events n p i) (origins r n i)
@@ -917,13 +938,13 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     unfolding delivered_events
     delivered_account n p =
         let h = (accounted n).replicas p in
-        λ l. record { R = λ i j. (h i).2.row j l; U = λ i. (h i).2.used l }
+        λ l. record { matrix = λ i j. (h i).2.row j l; consumption = λ i. (h i).2.used l }
 
     -- The writer's row and consumption equal the sums over all its updates.
     -- Neither a peer nor a sent state can be ahead of the writer.
     pub writer_latest : (n : ℕ) (i : Proc)
-        → (((at n).replica i).state.R i ≡ (account P (origins r n)).R i)
-          × (((at n).replica i).state.U i ≡ (account P (origins r n)).U i)
+        → (((at n).replica i).state.matrix i ≡ (account P (origins r n)).matrix i)
+          × (((at n).replica i).state.consumption i ≡ (account P (origins r n)).consumption i)
           × ((p : Proc) → componentwise ((at n).replica p).state (account P (origins r n)))
           × ((m : View) → InList m (at n).sent → componentwise m.state (account P (origins r n)))
     writer_latest n i =

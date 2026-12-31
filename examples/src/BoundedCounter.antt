@@ -129,10 +129,10 @@ pub replay_totals :
     (map (λ e. e.accepted) (all false) ≡ [ false, true, false, false ])
     × (incremented pair all ≡ 1)
     × (decremented pair all ≡ 1)
-    × ((account pair all).R true false ≡ 1)
-    × ((account pair all).R false true ≡ 0)
-    × ((account pair all).U true ≡ 0)
-    × ((account pair all).U false ≡ 1)
+    × ((account pair all).matrix true false ≡ 1)
+    × ((account pair all).matrix false true ≡ 0)
+    × ((account pair all).consumption true ≡ 0)
+    × ((account pair all).consumption false ≡ 1)
 unfolding dec_le exec_to_fragment
 replay_totals = (refl, refl, refl, refl, refl, refl, refl)
 
@@ -254,7 +254,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
   pub peer_at_most_writer : (r : Run (replica_lts P.same o)) (n : ℕ) (i p j : Proc)
       → let peer = ((r.0.state n).replica p).state in
         let writer = ((r.0.state n).replica i).state in
-        (peer.R i j ≤ℕ writer.R i j) × (peer.U i ≤ℕ writer.U i)
+        (peer.matrix i j ≤ℕ writer.matrix i j) × (peer.consumption i ≤ℕ writer.consumption i)
   peer_at_most_writer r n i p j =
       let h = writer_latest P K r n i in
       let bound = h.2 p in (rw h.0 (bound.0 i j), rw h.1 (bound.1 i))
