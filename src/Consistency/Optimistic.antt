@@ -1,0 +1,494 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Kung and Robinson, "On Optimistic Methods for Concurrency Control" (1981),
+-- §§2–3.1. A database assigns a value to each object. Each attempt has its own
+-- name, even after a retry. Step numbers describe the concurrent execution.
+-- Only the serial order uses transaction numbers. The comparisons on names
+-- let a step update one private workspace or one object at a time.
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from distributed.Consistency.Replicas use put
+from distributed.Network.Channel use InList, here, there
+from distributed.Transition.LTS use Exec, LTS, nil, step
+use native.Int as Z
+from native.Int use ℤ
+from std.Bool use Bool, false, true
+from std.HLevel use Discrete
+from std.List use List, [], ◌∷◌
+from std.Logic use Lift, inl, inr, ◌⊎◌
+from std.Option use Option, get_or, none, none-ne-some, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The phase endpoints are inclusive. The decision step checks the frozen
+-- workspace against staged. A failed attempt needs no number or write times
+-- (their fields are ignored). Each object in W has its own publication step.
+pub record Transaction {ℓ} (Obj V : Type ℓ) : Type ℓ where
+  pub number : ℤ
+  pub run : (Obj → V) → Obj → V
+  pub begin_read : ℕ
+  pub end_read : ℕ
+  pub decision : ℕ
+  pub passed : Bool
+  pub begin_write : ℕ
+  pub end_write : ℕ
+  pub publish_at : Obj → ℕ
+  pub reads : Obj → Bool
+  pub staged : Obj → Option V
+
+pub record State {ℓ} (Id Obj V : Type ℓ) : Type ℓ where
+  pub clock : ℕ
+  pub shared : Obj → V
+  pub copies : Id → Obj → Option V
+  pub approved : Id → Bool
+
+pub data Action {ℓ} (Id Obj V : Type ℓ) : Type ℓ where
+  read : Id → Obj → V → Action Id Obj V
+  read_copy : Id → Obj → V → Action Id Obj V
+  stage : Id → Obj → V → Action Id Obj V
+  validate : Id → Bool → Action Id Obj V
+  publish : Id → Obj → V → Action Id Obj V
+  idle : Action Id Obj V
+
+mod _ {ℓ} {Obj V : Type ℓ} where
+  abbrev pub Writes : Transaction Obj V → Obj → Type ℓ
+  Writes i x = (v : V) × (i.staged x ≡ some v)
+
+  abbrev pub BeforeRead : Transaction Obj V → Transaction Obj V → Type 0
+  BeforeRead i j = i.end_write < j.begin_read
+
+  abbrev pub IndependentReads : Transaction Obj V → Transaction Obj V → Type ℓ
+  IndependentReads i j = (x : Obj) → Writes i x → j.reads x ≡ true → ⊥
+
+  abbrev pub OrderedWrites : Transaction Obj V → Transaction Obj V → Type ℓ
+  OrderedWrites i j = (i.end_write < j.begin_write) × IndependentReads i j
+
+  abbrev pub ParallelWrites : Transaction Obj V → Transaction Obj V → Type ℓ
+  ParallelWrites i j =
+      (i.end_read < j.end_read) × IndependentReads i j × ((x : Obj) → Writes i x → Writes j x → ⊥)
+
+  -- The three alternatives of §3.1. A different one may hold at each pair.
+  abbrev pub Valid : Transaction Obj V → Transaction Obj V → Type ℓ
+  Valid i j = BeforeRead i j ⊎ (OrderedWrites i j ⊎ ParallelWrites i j)
+
+  abbrev pub Earlier : Transaction Obj V → Transaction Obj V → Type ℓ
+  Earlier i j = (i.number Z.< j.number) × Valid i j
+
+mod _ {ℓ} {Id Obj V : Type ℓ} where
+  abbrev pub initial : (Obj → V) → State Id Obj V
+  initial d = record { clock = 0; shared = d; copies = λ i x. none; approved = λ i. false }
+
+  -- Only publication touches shared storage. A stage may overwrite an earlier
+  -- private value. A read of such an object must use read_copy.
+  abbrev pub shared_after : Discrete Obj → (Obj → V) → Action Id Obj V → Obj → V
+  shared_after eq d (publish i x v) = put eq x v d
+  shared_after eq d _ = d
+
+  abbrev pub private_after :
+      Discrete Id → Discrete Obj → (Id → Obj → Option V) → Action Id Obj V → Id → Obj → Option V
+  private_after ids eq c (stage i x v) = put ids i (put eq x (some v) (c i)) c
+  private_after ids eq c _ = c
+
+  abbrev pub approval_after : Discrete Id → (Id → Bool) → Action Id Obj V → Id → Bool
+  approval_after ids ok (validate i b) = put ids i b ok
+  approval_after ids ok _ = ok
+
+  abbrev pub advance :
+      Discrete Id → Discrete Obj → State Id Obj V → Action Id Obj V → State Id Obj V
+  advance ids eq s a = record {
+    clock = suc s.clock;
+    shared = shared_after eq s.shared a;
+    copies = private_after ids eq s.copies a;
+    approved = approval_after ids s.approved a;
+  }
+
+  abbrev pub DuringRead : Transaction Obj V → ℕ → Type 0
+  DuringRead i n = (i.begin_read ≤ n) × (n ≤ i.end_read)
+
+  abbrev pub Allowed : (Id → Transaction Obj V) → State Id Obj V → Action Id Obj V → Type ℓ
+  Allowed tx s (read i x v) =
+      DuringRead (tx i) s.clock × ((tx i).reads x ≡ true) × (s.copies i x ≡ none) × (s.shared x ≡ v)
+  Allowed tx s (read_copy i x v) = DuringRead (tx i) s.clock × (s.copies i x ≡ some v)
+  Allowed tx s (stage i x v) = Lift {0, ℓ} (DuringRead (tx i) s.clock)
+  Allowed tx s (validate i b) =
+      (s.clock ≡ (tx i).decision) × ((tx i).passed ≡ b) × (s.copies i ≡ (tx i).staged)
+  Allowed tx s (publish i x v) =
+      ((tx i).passed ≡ true)
+      × ((tx i).staged x ≡ some v)
+      × (s.clock ≡ (tx i).publish_at x)
+      × ((tx i).begin_write ≤ s.clock)
+      × (s.clock ≤ (tx i).end_write)
+      × (s.approved i ≡ true)
+  Allowed tx s idle = Unit
+
+  pub data Move (ids : Discrete Id) (eq : Discrete Obj) (tx : Id → Transaction Obj V)
+      : State Id Obj V → ℕ × Action Id Obj V → State Id Obj V → Type ℓ where
+    checked : {s : State Id Obj V} {a : Action Id Obj V}
+        → Allowed tx s a
+        → Move ids eq tx s (s.clock, a) (advance ids eq s a)
+
+  abbrev pub optimistic : Discrete Id → Discrete Obj → (Id → Transaction Obj V) → LTS {ℓ, ℓ}
+  optimistic ids eq tx = record {
+    State = State Id Obj V;
+    Action = ℕ × Action Id Obj V;
+    Init = λ s. s ≡ initial s.shared;
+    Step = Move ids eq tx;
+  }
+
+  -- All attempts have a decision in the trace. Successful ones have a later
+  -- write phase, publish every staged object and occur in the supplied order.
+  -- Ordered then gives strict increase, hence no repetition.
+  pub record Completed (tx : Id → Transaction Obj V) (xs : List (ℕ × Action Id Obj V))
+      (t : State Id Obj V) (order : List Id) : Type ℓ where
+    pub phases :
+        (i : Id) → ((tx i).begin_read ≤ (tx i).end_read) × ((tx i).end_read < (tx i).decision)
+    pub decided : (i : Id) → InList ((tx i).decision, validate i (tx i).passed) xs
+    pub finished : (i : Id)
+        → (tx i).passed ≡ true
+        → ((tx i).decision < (tx i).begin_write)
+          × ((tx i).begin_write ≤ (tx i).end_write)
+          × ((tx i).end_write < t.clock)
+    pub published : (i : Id)
+        → (tx i).passed ≡ true
+        → (x : Obj) (v : V) → (tx i).staged x ≡ some v
+        → InList ((tx i).publish_at x, publish i x v) xs
+    pub included : (i : Id) → (tx i).passed ≡ true → InList i order
+    pub successful : (i : Id) → InList i order → (tx i).passed ≡ true
+
+  -- Shared inputs include any contents copied and retained by a partial
+  -- update. The hypothesis concerns every database agreeing with the actual
+  -- reads. It mentions neither transaction numbers nor a serial computation.
+  abbrev pub Consistent : (Id → Transaction Obj V) → List (ℕ × Action Id Obj V) → Type ℓ
+  Consistent tx xs =
+      (i : Id) (d : Obj → V)
+      → ((n : ℕ) (x : Obj) (v : V) → InList (n, read i x v) xs → d x ≡ v)
+      → (x : Obj) → (tx i).run d x ≡ get_or ((tx i).staged x) (d x)
+
+  abbrev pub Ordered : (Id → Transaction Obj V) → List Id → Type ℓ
+  Ordered tx [] = Unit
+  Ordered tx (i ∷ is) = ((j : Id) → InList j is → Earlier (tx i) (tx j)) × Ordered tx is
+
+  abbrev pub replay : (Id → Transaction Obj V) → List Id → (Obj → V) → Obj → V
+  replay tx [] d = d
+  replay tx (i ∷ is) d = replay tx is ((tx i).run d)
+
+  -- A sample of shared storage is either a read at step n or the final
+  -- database. The following lemmas trace it back through the actual steps.
+  data Sample (t : State Id Obj V) (x : Obj) : List (ℕ × Action Id Obj V) → ℕ → V → Type ℓ where
+    final : {xs : List (ℕ × Action Id Obj V)} → Sample t x xs t.clock (t.shared x)
+    observed : {xs : List (ℕ × Action Id Obj V)} {n : ℕ} {v : V} (i : Id)
+        → InList (n, read i x v) xs
+        → Sample t x xs n v
+
+  mod _ {ids : Discrete Id} {eq : Discrete Obj} {tx : Id → Transaction Obj V} where
+    clocks : {s t : State Id Obj V} {xs : List (ℕ × Action Id Obj V)}
+        → Exec (optimistic ids eq tx) s xs t
+        → s.clock ≤ t.clock
+    clocks nil = omega
+    clocks (step (checked h) rest) = omega (clocks rest)
+
+    inspect : {s t : State Id Obj V} {xs : List (ℕ × Action Id Obj V)}
+        → Exec (optimistic ids eq tx) s xs t
+        → {n : ℕ} {a : Action Id Obj V} → InList (n, a) xs
+        → (u : State Id Obj V) × (s.clock ≤ n) × (u.clock ≡ n) × Allowed tx u a
+    inspect nil m = elim m [ ]
+    inspect (step (checked {s = s} h) rest) here = (s, omega, refl, h)
+    inspect (step (checked h) rest) (there m) = let u = inspect rest m in (u.0, omega u.1, u.2, u.3)
+
+    -- Quiet excludes publication of this particular object in [k,n).
+    abbrev Quiet : Obj → ℕ → ℕ → Type ℓ
+    Quiet x k n =
+        (i : Id)
+        → (tx i).passed ≡ true
+        → Writes (tx i) x
+        → k ≤ (tx i).publish_at x
+        → (tx i).publish_at x < n
+        → ⊥
+
+    unchanged : {s : State Id Obj V} {a : Action Id Obj V} {x : Obj} {k n : ℕ}
+        → Allowed tx s a
+        → Quiet x k n
+        → k ≤ s.clock
+        → s.clock < n
+        → s.shared x ≡ shared_after eq s.shared a x
+    unchanged {s} {a = publish i y v} {x} h quiet lo hi = go (eq y x)
+      where
+        go : (q : Dec (y ≡ x)) → s.shared x ≡ elim q [ yes _ ↦ v | no _ ↦ s.shared x ]
+        go (yes e) = absurd (
+            quiet i h.0 (subst (Writes (tx i)) e (v, h.1)) (omega (h.2, ap (tx i).publish_at e))
+              (omega (h.2, ap (tx i).publish_at e)))
+        go (no _) = refl
+    unchanged {a = read i x v} h quiet lo hi = refl
+    unchanged {a = read_copy i x v} h quiet lo hi = refl
+    unchanged {a = stage i x v} h quiet lo hi = refl
+    unchanged {a = validate i b} h quiet lo hi = refl
+    unchanged {a = idle} h quiet lo hi = refl
+
+    read_step :
+        {s t : State Id Obj V} {xs : List (ℕ × Action Id Obj V)} {x : Obj} {n : ℕ} {v : V} (i : Id)
+        {a : Action Id Obj V}
+        → Allowed tx s a
+        → InList (n, read i x v) ((s.clock, a) ∷ xs)
+        → (s.shared x ≡ v) ⊎ Sample t x xs n v
+    read_step i h here = inl h.3
+    read_step i h (there m) = inr (observed i m)
+
+    sample_time : {s t : State Id Obj V} {xs : List (ℕ × Action Id Obj V)}
+        → Exec (optimistic ids eq tx) s xs t
+        → {x : Obj} {n : ℕ} {v : V} → Sample t x xs n v
+        → s.clock ≤ n
+    sample_time ex final = clocks ex
+    sample_time ex (observed i m) = (inspect ex m).1
+
+    still : {s t : State Id Obj V} {xs : List (ℕ × Action Id Obj V)}
+        → Exec (optimistic ids eq tx) s xs t
+        → {x : Obj} {k n : ℕ} {v : V} → k ≤ s.clock
+        → Quiet x k n
+        → Sample t x xs n v
+        → s.shared x ≡ v
+    still nil lo quiet final = refl
+    still nil lo quiet (observed i m) = elim m [ ]
+    still (step (checked {s = s} {a = a} h) rest) lo quiet final =
+        unchanged {s = s} {a = a} h quiet lo (omega (clocks rest)) ∙ still rest omega quiet final
+    still {t = t} (step (checked {s = s} {a = a} h) rest) lo quiet (observed i m) =
+        elim (read_step {s = s} {t = t} i h m) [
+          | inl e ↦ e
+          | inr later ↦
+              unchanged {s = s} {a = a} h quiet lo (omega (sample_time rest later))
+              ∙ still rest omega quiet later
+        ]
+
+    drop_step :
+        {t : State Id Obj V} {xs : List (ℕ × Action Id Obj V)} {m n : ℕ} {a : Action Id Obj V}
+        {x : Obj} {v : V}
+        → m < n
+        → Sample t x ((m, a) ∷ xs) n v
+        → Sample t x xs n v
+    drop_step lt final = final
+    drop_step lt (observed i m) = observed i (tail_read i lt m)
+      where
+        tail_read :
+            (j : Id) {k l : ℕ} {ys : List (ℕ × Action Id Obj V)} {y : Obj} {w : V}
+            {b : Action Id Obj V}
+            → k < l
+            → InList (l, read j y w) ((k, b) ∷ ys)
+            → InList (l, read j y w) ys
+        tail_read j h here = absurd omega
+        tail_read j h (there r) = r
+
+    written : (d : Obj → V) (x : Obj) (v : V) → put eq x v d x ≡ v
+    written d x v = go (eq x x)
+      where
+        go : (q : Dec (x ≡ x)) → (elim q [ yes _ ↦ v | no _ ↦ d x ]) ≡ v
+        go (yes _) = refl
+        go (no ne) = absurd (ne refl)
+
+    publish_step :
+        {s : State Id Obj V} {i : Id} {x : Obj} {w : V} {a : Action Id Obj V} {m : ℕ}
+        {xs : List (ℕ × Action Id Obj V)}
+        → InList (m, publish i x w) ((s.clock, a) ∷ xs)
+        → ((s.clock ≡ m) × (shared_after eq s.shared a x ≡ w)) ⊎ InList (m, publish i x w) xs
+    publish_step {s} {i} {x} {w} here = inl (refl, written s.shared x w)
+    publish_step (there p) = inr p
+
+    -- Find the publication, then follow the value over the quiet interval.
+    after_write :
+        {s t : State Id Obj V} {m n : ℕ} {i : Id} {x : Obj} {w v : V}
+        {xs : List (ℕ × Action Id Obj V)}
+        → Exec (optimistic ids eq tx) s xs t
+        → InList (m, publish i x w) xs
+        → m < n
+        → Quiet x (suc m) n
+        → Sample t x xs n v
+        → w ≡ v
+    after_write nil p lt quiet sample = elim p [ ]
+    after_write (step (checked {s = s} h) rest) p lt quiet sample = elim (publish_step {s = s} p) [
+      | inl now ↦ sym now.1 ∙ still rest (omega now.0) quiet (drop_step (omega now.0) sample)
+      | inr later ↦
+          after_write rest later lt quiet (drop_step (omega (inspect rest later).1) sample)
+    ]
+
+  -- To check a read we need both directions of interference. A conflicting
+  -- earlier writer has to finish before the read phase. In every case the
+  -- later writer starts after the earlier read phase. Two writers of the
+  -- same object must write in order, even if other write phases overlap.
+  mod _ {ids : Discrete Id} {eq : Discrete Obj} {tx : Id → Transaction Obj V} {d₀ : Obj → V}
+      {xs : List (ℕ × Action Id Obj V)} {t : State Id Obj V} {order : List Id}
+      (ex : Exec (optimistic ids eq tx) (initial d₀) xs t) (done : Completed tx xs t order) where
+    write_time : (i : Id)
+        → (tx i).passed ≡ true
+        → (x : Obj) → Writes (tx i) x
+        → ((tx i).begin_write ≤ (tx i).publish_at x) × ((tx i).publish_at x ≤ (tx i).end_write)
+    write_time i p x w =
+        let u = inspect ex (done.published i p x w.0 w.1) in
+        (omega (u.2, u.3.3), omega (u.2, u.3.4))
+
+    earlier_write : {i j : Id}
+        → Valid (tx i) (tx j)
+        → {x : Obj} → Writes (tx i) x
+        → (tx j).reads x ≡ true
+        → (tx i).end_write < (tx j).begin_read
+    earlier_write (inl h) w r = h
+    earlier_write (inr (inl h)) w r = absurd (h.1 _ w r)
+    earlier_write (inr (inr h)) w r = absurd (h.1 _ w r)
+
+    later_write : (i j : Id)
+        → (tx i).passed ≡ true
+        → (tx j).passed ≡ true
+        → Valid (tx i) (tx j)
+        → (tx i).end_read < (tx j).begin_write
+    later_write i j p q (inl h) =
+        omega (done.phases i, done.phases j, done.finished i p, done.finished j q)
+    later_write i j p q (inr (inl h)) = omega (done.phases i, done.finished i p, h.0)
+    later_write i j p q (inr (inr h)) = omega (done.phases j, done.finished j q, h.0)
+
+    both_write : (i j : Id)
+        → (tx j).passed ≡ true
+        → Valid (tx i) (tx j)
+        → (x : Obj) → Writes (tx i) x
+        → Writes (tx j) x
+        → (tx i).end_write < (tx j).begin_write
+    both_write i j q (inl h) x w u = omega (done.phases j, done.finished j q)
+    both_write i j q (inr (inl h)) x w u = h.0
+    both_write i j q (inr (inr h)) x w u = absurd (h.2 x w u)
+
+    -- Every successful attempt either precedes all remaining attempts
+    -- (the list `is`) or belongs to that list.
+    abbrev Precedes : Id → List Id → Type ℓ
+    Precedes i is = (j : Id) → InList j is → Valid (tx i) (tx j)
+
+    abbrev Covered : List Id → Type ℓ
+    Covered is = (i : Id) → (tx i).passed ≡ true → Precedes i is ⊎ InList i is
+
+    shift : {i : Id} {is : List Id} → Precedes i is → Covered (i ∷ is) → Covered is
+    shift {i} {is} first cover j p = elim (cover j p) [
+      | inl before ↦ inl λ k m. before k (there m)
+      | inr member ↦ split j member
+    ]
+      where
+        split : (k : Id) → InList k (i ∷ is) → Precedes k is ⊎ InList k is
+        split k here = inl first
+        split k (there m) = inr m
+
+    -- On x, compare the current serial database with *any* sample taken
+    -- between the past and future writers of x. Different objects need not
+    -- have such an interval in common.
+    abbrev Future : List Id → Obj → ℕ → Type ℓ
+    Future is x n = (i : Id) → InList i is → Writes (tx i) x → n ≤ (tx i).begin_write
+
+    abbrev Matches : List Id → (Obj → V) → Type ℓ
+    Matches is d =
+        (x : Obj) (n : ℕ) (v : V)
+        → Sample t x xs n v
+        → ((i : Id) → (tx i).passed ≡ true → Precedes i is → Writes (tx i) x → (tx i).end_write < n)
+        → Future is x n
+        → d x ≡ v
+
+    start : Matches order d₀
+    start x n v sample before future = still ex omega quiet sample
+      where
+        quiet : Quiet {ids = ids} {eq = eq} {tx = tx} x 0 n
+        quiet i p w lo hi = omega (future i (done.included i p) w, (write_time i p x w).0)
+
+    -- The read is a sample in exactly this interval. In particular its
+    -- agreement with the serial prefix follows from validation.
+    inputs : {i : Id} {is : List Id} {d : Obj → V}
+        → ((j : Id) → InList j (i ∷ is) → (tx j).passed ≡ true)
+        → Precedes i is
+        → Matches (i ∷ is) d
+        → (n : ℕ) (x : Obj) (v : V) → InList (n, read i x v) xs
+        → d x ≡ v
+    inputs {i} {is} success first matches n x v m = matches x n v (observed i m) before future
+      where
+        time : DuringRead (tx i) n
+        time = let u = inspect ex m in (omega (u.2, u.3.0), omega (u.2, u.3.0))
+
+        before : (j : Id)
+            → (tx j).passed ≡ true
+            → Precedes j (i ∷ is)
+            → Writes (tx j) x
+            → (tx j).end_write < n
+        before j p prior w =
+            omega (time.0, earlier_write {i = j} {j = i} (prior i here) w (inspect ex m).3.1)
+
+        future : Future (i ∷ is) x n
+        future j here w = omega (time.1, done.phases i, done.finished i (success i here))
+        future j (there r) w =
+            omega (time.1, later_write i j (success i here) (success j (there r)) (first j r))
+
+    -- A publication by the next transaction survives until every such
+    -- sample for the new prefix. A competing publication cannot intervene.
+    survives : {i : Id} {is : List Id}
+        → (tx i).passed ≡ true
+        → Covered (i ∷ is)
+        → (x : Obj) (n : ℕ) (v w : V) → (tx i).staged x ≡ some w
+        → Sample t x xs n v
+        → (tx i).end_write < n
+        → Future is x n
+        → w ≡ v
+    survives {i} {is} p cover x n v w e sample lt future =
+        after_write ex (done.published i p x w e) (omega (write_time i p x (w, e)).1) quiet sample
+      where
+        later : (j : Id)
+            → (tx j).passed ≡ true
+            → InList j (i ∷ is)
+            → Writes (tx j) x
+            → suc ((tx i).publish_at x) ≤ (tx j).publish_at x
+            → (tx j).publish_at x < n
+            → ⊥
+        later j q here u lo hi = omega
+        later j q (there m) u lo hi = omega (future j m u, (write_time j q x u).0)
+
+        quiet : Quiet {ids = ids} {eq = eq} {tx = tx} x (suc ((tx i).publish_at x)) n
+        quiet j q u lo hi = elim (cover j q) [
+          | inl prior ↦ omega ((write_time j q x u).1, (write_time i p x (w, e)).0,
+              both_write j i p (prior i here) x u (w, e))
+          | inr m ↦ later j q m u lo hi
+        ]
+
+    extend : {i : Id} {is : List Id} {d : Obj → V}
+        → (tx i).passed ≡ true
+        → Precedes i is
+        → Covered (i ∷ is)
+        → Matches (i ∷ is) d
+        → ((x : Obj) → (tx i).run d x ≡ get_or ((tx i).staged x) (d x))
+        → Matches is ((tx i).run d)
+    extend {i} {is} {d} p first cover matches effect x n v sample before future =
+        effect x ∙ value ((tx i).staged x) refl
+      where
+        skip : (tx i).staged x ≡ none → Future (i ∷ is) x n
+        skip e j here w = absurd (none-ne-some w.0 (sym e ∙ w.1))
+        skip e j (there m) w = future j m w
+
+        value : (a : Option V) → (tx i).staged x ≡ a → get_or a (d x) ≡ v
+        value none e =
+            matches x n v sample (λ j q prior. before j q λ k m. prior k (there m)) (skip e)
+        value (some w) e = survives p cover x n v w e sample (before i p first (w, e)) future
+
+    serial :
+        Consistent tx xs
+        → (is : List Id) (d : Obj → V) → Ordered tx is
+        → ((i : Id) → InList i is → (tx i).passed ≡ true)
+        → Covered is
+        → Matches is d
+        → t.shared ≡ replay tx is d
+    serial sem [] d valid success cover matches = fun_ext λ x. sym (
+        matches x t.clock (t.shared x) final (λ i p prior w. (done.finished i p).2)
+          λ i m. elim m [ ])
+    serial sem (i ∷ is) d valid success cover matches =
+        let first : Precedes i is = λ j m. (valid.0 j m).1 in
+        let effect = sem i d (inputs success first matches) in
+        serial sem is ((tx i).run d) valid.1 (λ j m. success j (there m)) (shift first cover)
+          (extend (success i here) first cover matches effect)
+
+  -- Equation (1). Replay the successful attempts exactly once in increasing
+  -- transaction-number order, applying run to the current serial database.
+  pub serial_equivalence :
+      (ids : Discrete Id) (eq : Discrete Obj) (tx : Id → Transaction Obj V) (d : Obj → V)
+      (xs : List (ℕ × Action Id Obj V)) (t : State Id Obj V) (order : List Id)
+      → Exec (optimistic ids eq tx) (initial d) xs t
+      → Completed tx xs t order
+      → Consistent tx xs
+      → Ordered tx order
+      → t.shared ≡ replay tx order d
+  serial_equivalence ids eq tx d xs t order ex done semantics valid =
+      serial ex done semantics order d valid done.successful (λ i p. inr (done.included i p))
+        (start ex done)
