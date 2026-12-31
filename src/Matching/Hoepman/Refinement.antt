@@ -8,7 +8,7 @@ from distributed.Matching.Hoepman.Events use
     Change, Joined, New, agrees, both_choose, events, exclusive, first_commit, log, persists, split
 from distributed.Matching.Hoepman.Progress use Quiet, Reliable, quiescent
 from distributed.Matching.Hoepman.Protocol use
-    Ready, Safe, Sent, State, Task, advance, initial, initial_safe, opposite, origin, peer,
+    Safe, Sent, State, Task, TaskEnabled, advance, initial, initial_safe, opposite, origin, peer,
     preserve, protocol, safety
 from distributed.Matching.Hoepman.Termination use Finished, at_endpoint, delivered, finished
 from distributed.Matching.Sequential use
@@ -55,7 +55,7 @@ mod _ (G : Graph) (cmp : Order G) (s : State) (h : Safe G s) (S : Edges) (inv : 
               (done.0, inl refl, λ d. clear f p f.0 (inl refl) (h.1 f.0 f ok.0 (inl refl) drop d))
       ]
 
-  mod _ (a : Task) (r : Ready G s a) where
+  mod _ (a : Task) (r : TaskEnabled G s a) where
     abbrev t : State
     t = advance G cmp s a
 

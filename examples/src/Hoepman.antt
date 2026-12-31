@@ -1,16 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Public applications, then concrete schedules checked on the same LTS.
-from Prim.Native.Nat use suc, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌<◌ as ◌<ℕ◌
 from distributed.Matching.Hoepman use
-    Committed, Finished, Heard, Message, Order, Outcome, Quiet, Reliable, Sent, State, Task,
-    Unmatched, advance, candidate, certify, commit, delivery, drop, events, execute, initial,
-    lex_order, peer, play, protocol, queue, quiescent, quiet_dec, quiet_ends, receive, receive_step,
-    reliable_execution, request, start, tied_order, unmatched
+    Committed, Finished, Heard, Order, Outcome, Quiet, Reliable, Sent, State, Task, Unmatched,
+    advance, candidate, certify, commit, drop, events, execute, initial, lex_order, play, protocol,
+    queue, quiescent, quiet_dec, quiet_ends, receive, reliable_execution, request, start,
+    tied_order, unmatched
 from distributed.Matching.Hoepman.Protocol use incoming
-from distributed.Matching.Sequential use
-    Edge, Graph, Incident, IsMatching, Maximum, Original, incident_dec, weight
-from distributed.Network.Channel use InList, ReorderStep, deliver, here, there
+from distributed.Matching.Sequential use Edge, Graph, IsMatching, Maximum, incident_dec, weight
+from distributed.Network.Channel use InList, here, there
 from distributed.Theorems use hoepman_half, hoepman_terminates
 from distributed.Transition.LTS use Exec
 from distributed.Transition.Temporal use EndsAt, Run, exec_states, exec_to_fragment, items
@@ -32,11 +31,6 @@ use std.Option
 from std.Option use none, some
 from std.Path use refl, sym, ◌≡◌
 
-pub drains : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
-    → Reliable G cmp r.0
-    → (n : ℕ) × Quiet G (r.0.state n)
-drains = quiescent
-
 pub finishes : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
     → Reliable G cmp r.0
     → (n : ℕ) × ((x : ℕ) → x <ℕ G.size → Finished G (r.0.state n) x)
@@ -56,31 +50,11 @@ against_maximum G cmp r fair opt best =
     (events G cmp (r.0.state 0) (items r.0.act certified.0), certified.1.matching,
       certified.1.half opt best.0)
 
--- Every pending message has its own delivery position. The same
--- directed link cannot be delivered a second time.
-pub arrives_once : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
-    → Reliable G cmp r.0
-    → (n x : ℕ) (e : Edge) → Original G e
-    → Incident x e
-    → (v : Message) → Sent (r.0.state n) (peer x e) e v
-    → (r.0.state n).mail x (some e) ≡ none
-    → (k : ℕ) × (n ≤ k)
-      × (r.0.act k ≡ some (receive x e))
-      × Heard (r.0.state (suc k)).mail x e v
-      × ((j : ℕ) → r.0.act j ≡ some (receive x e) → j ≡ k)
-arrives_once = delivery
-
 pub final_position : (G : Graph) (cmp : Order G) (r : Run (protocol G cmp))
     → Reliable G cmp r.0
     → (n : ℕ) × EndsAt r.0 n
 final_position G cmp r fair =
-    let stop = drains G cmp r fair in (stop.0, quiet_ends G cmp r.0 stop.0 stop.1)
-
--- A directed reception consumes a message of the reordering channel.
-pub consumes : (G : Graph) (cmp : Order G) (s t : State) (x : ℕ) (e : Edge)
-    → (protocol G cmp).Step s (receive x e) t
-    → (v : Message) × Heard t.mail x e v × ReorderStep (queue s x e) (deliver v) (queue t x e)
-consumes = receive_step
+    let stop = quiescent G cmp r fair in (stop.0, quiet_ends G cmp r.0 stop.0 stop.1)
 
 -- Every concrete execution below starts at the protocol's empty state.
 -- After its last action it pauses forever.

@@ -20,7 +20,7 @@ pub from distributed.Matching.Hoepman.Events use Joined, agrees, events
 pub from distributed.Matching.Hoepman.Progress use
     Quiet, Reliable, quiescent, quiet_dec, quiet_ends, reliable_execution
 pub from distributed.Matching.Hoepman.Protocol use
-    Ready, Safe, Sent, State, Task, advance, execute, initial, one_send, peer, play, protocol,
+    Safe, Sent, State, Task, TaskEnabled, advance, execute, initial, one_send, peer, play, protocol,
     queue, receipt, receive, receive_step, safety, send_step, start
 pub from distributed.Matching.Hoepman.Refinement use Outcome, certify, hoepman_half
 pub from distributed.Matching.Hoepman.Termination use Finished, Unmatched, terminates, unmatched

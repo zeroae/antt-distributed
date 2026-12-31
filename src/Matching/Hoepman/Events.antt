@@ -8,7 +8,7 @@ from distributed.Matching.Hoepman.Choice use
     Chosen, Committed, Heard, Order, cell_eq, choose, chosen_dec, drop, keeps, request, unique
 from distributed.Matching.Hoepman.Progress use Quiet
 from distributed.Matching.Hoepman.Protocol use
-    Ready, Safe, State, Task, advance, grows, old_commit, opposite, peer
+    Safe, State, Task, TaskEnabled, advance, grows, old_commit, opposite, peer
 from distributed.Matching.Hoepman.Termination use at_endpoint, delivered
 from distributed.Matching.Sequential use Edge, Graph, Incident, Touch
 from native.Decide use ℕ_discrete
@@ -62,7 +62,7 @@ mod _ (G : Graph) (cmp : Order G) where
   events s [] = []
   events s (a ∷ xs) = let t = advance G cmp s a in log s a t (first_commit s a t) (events t xs)
 
-  mod _ (s : State) (a : Task) (r : Ready G s a) where
+  mod _ (s : State) (a : Task) (r : TaskEnabled G s a) where
     abbrev t : State
     t = advance G cmp s a
 

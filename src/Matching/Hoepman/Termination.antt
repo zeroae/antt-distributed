@@ -20,6 +20,10 @@ pub at_endpoint : (P : ℕ → Type 0) (x : ℕ) (e : Edge) → Incident x e →
 at_endpoint P x e (inl p) h = inl (subst P p h)
 at_endpoint P x e (inr p) h = inr (subst P p h)
 
+endpoint_bound : (G : Graph) (x : ℕ) (e : Edge) → Original G e → Incident x e → x < G.size
+endpoint_bound G x e i (inl p) = omega ((G.bounds e i).0, (G.bounds e i).1)
+endpoint_bound G x e i (inr p) = omega (G.bounds e i).1
+
 abbrev pub Finished : Graph → State → ℕ → Type 0
 Finished G s x =
     Started s.mail x
@@ -43,16 +47,12 @@ mod _ (G : Graph) (s : State) (h : Safe G s) (q : Quiet G s) where
       → Heard s.mail x e m
   delivered x e i j m p = go (s.mail x (some e)) refl
     where
-      bounded : x < G.size
-      bounded = elim j [
-        | inl l ↦ omega ((G.bounds e i).0, (G.bounds e i).1)
-        | inr r ↦ omega (G.bounds e i).1
-      ]
-
       go : (o : Option Message) → s.mail x (some e) ≡ o → Heard s.mail x e m
-      go none free = absurd (
-          q (receive x e) ((i, j), free,
-            λ empty. none-ne-some m (sym empty ∙ incoming_started s x e j (started x bounded) ∙ p)))
+      go none free =
+          let active = started x (endpoint_bound G x e i j) in
+          absurd (
+            q (receive x e) ((i, j), free,
+              λ empty. none-ne-some m (sym empty ∙ incoming_started s x e j active ∙ p)))
       go (some k) got = got ∙ sym (h.1 x e i j k got) ∙ p
 
   pub arrived : (x : ℕ) (e : Edge)
@@ -93,7 +93,7 @@ mod _ (G : Graph) (s : State) (h : Safe G s) (q : Quiet G s) where
         let iy = (opposite x e j (G.bounds e i).0).0 in
         let req = arrived x e i j request ((h.0 x e i j).0 w.0) in
         let ny : ¬ Heard s.mail y e drop = λ d. cc (req, d) in
-        let live : Live s.mail y e = (started y (bound y iy), iy, ny) in
+        let live : Live s.mail y e = (started y (endpoint_bound G y e i iy), iy, ny) in
         let k = h.0 y e i iy in
         elim (choose G cmp s.mail y) [
           | inr empty ↦ empty e i live
@@ -106,10 +106,6 @@ mod _ (G : Graph) (s : State) (h : Safe G s) (q : Quiet G s) where
                 n (antisymmetric G f e (best f c.0 waits) (c.2 e i live))
           ]
         ]
-      where
-        bound : (y : ℕ) → Incident y e → y < G.size
-        bound y (inl p) = omega ((G.bounds e i).0, (G.bounds e i).1)
-        bound y (inr p) = omega (G.bounds e i).1
 
     nobody_waits : (e : Edge) → Original G e → ¬ Waiting e
     nobody_waits = elim (highest G cmp Waiting test G.edges) [

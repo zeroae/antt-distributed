@@ -5,8 +5,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Matching.Hoepman.Choice use Order, cell_eq
 from distributed.Matching.Hoepman.Protocol use
-    Ready, State, Task, Valid, advance, elsewhere, protocol, ready_dec, receive, start, task_eq,
-    vacant, written
+    State, Task, TaskEnabled, Vacant, Valid, advance, elsewhere, protocol, receive, start,
+    task_enabled_dec, task_eq, written
 from distributed.Matching.Sequential use Edge, Graph, Incident
 from distributed.Network.Channel use
     InList, here, in_append_left, in_append_right, in_cons_inv, there
@@ -55,17 +55,20 @@ listed G (x, some e) p =
     in_append_right (starts G.size) (links G.edges) (has_link G.edges x e p.0 p.1)
 
 abbrev pub Quiet : Graph → State → Type 0
-Quiet G s = (a : Task) → ¬ Ready G s a
+Quiet G s = (a : Task) → ¬ TaskEnabled G s a
 
 abbrev pub search_tasks : (G : Graph) (s : State) (xs : List Task)
-    → ((a : Task) × Ready G s a) ⊎ ((a : Task) → InList a xs → ¬ Ready G s a)
+    → ((a : Task) × TaskEnabled G s a) ⊎ ((a : Task) → InList a xs → ¬ TaskEnabled G s a)
 search_tasks G s [] = inr λ a h. elim h [ ]
-search_tasks G s (a ∷ xs) = elim (ready_dec G s a) [
+search_tasks G s (a ∷ xs) = elim (task_enabled_dec G s a) [
   | yes p ↦ inl (a, p)
   | no n ↦ elim (search_tasks G s xs) [
     | inl p ↦ inl p
     | inr q ↦
-        inr λ b i r. elim (in_cons_inv i) [ inl p ↦ n (subst (Ready G s) p r) | inr j ↦ q b j r ]
+        inr λ b i r. elim (in_cons_inv i) [
+          | inl p ↦ n (subst (TaskEnabled G s) p r)
+          | inr j ↦ q b j r
+        ]
   ]
 ]
 
@@ -76,11 +79,11 @@ quiet_dec G s = elim (search_tasks G s (tasks G)) [
 ]
 
 mod _ (G : Graph) (cmp : Order G) where
-  abbrev pub turn : Task → State → Task → State → Type 0
-  turn a = ByClass {M = protocol G cmp} λ b. b ≡ a
+  abbrev pub Turn : Task → State → Task → State → Type 0
+  Turn a = ByClass {M = protocol G cmp} λ b. b ≡ a
 
   abbrev pub Reliable : Fragment (protocol G cmp) → Type 0
-  Reliable r = (a : Task) → WeakFair r (turn a)
+  Reliable r = (a : Task) → WeakFair r (Turn a)
 
   end_state : {s z : State} {xs : List Task} (ex : Exec (protocol G cmp) s xs z)
       → (exec_to_fragment ex).state (length xs) ≡ z
@@ -92,8 +95,8 @@ mod _ (G : Graph) (cmp : Order G) where
       → Quiet G z
       → Reliable (exec_to_fragment ex)
   reliable_execution {xs} ex q a =
-      (weak_fair_finite_iff (exec_to_fragment ex) (turn a) (length xs) (exec_to_fragment_ends ex)).1
-        λ en. q en.0 (subst (λ t. Ready G t en.0) (end_state ex) en.2.1.0)
+      (weak_fair_finite_iff (exec_to_fragment ex) (Turn a) (length xs) (exec_to_fragment_ends ex)).1
+        λ en. q en.0 (subst (λ t. TaskEnabled G t en.0) (end_state ex) en.2.1.0)
 
   -- Count vacant slots, even on links where nobody will ever send.
   -- Every real action fills exactly one. Pauses can occur anywhere.
@@ -105,7 +108,7 @@ mod _ (G : Graph) (cmp : Order G) where
   count s (a ∷ xs) = mark s a + count s xs
 
   change : (s : State) (a : Task)
-      → Ready G s a
+      → TaskEnabled G s a
       → (xs : List Task)
       → (count (advance G cmp s a) xs ≤ count s xs)
         × (InList a xs → count (advance G cmp s a) xs < count s xs)
@@ -115,7 +118,7 @@ mod _ (G : Graph) (cmp : Order G) where
       let t = advance G cmp s a in
       let ih = change s a r xs in
       let hit : mark t a < mark s a =
-        let done : ¬ vacant t a = λ p. r.2 (sym (written s a) ∙ p) in
+        let done : ¬ Vacant t a = λ p. r.2 (sym (written s a) ∙ p) in
         rw (if_neg {C = ℕ} (cell_eq (t.mail a.0 a.1) none) done 1 0,
             if_pos {C = ℕ} (cell_eq (s.mail a.0 a.1) none) r.1 1 0)
           omega in
@@ -137,18 +140,18 @@ mod _ (G : Graph) (cmp : Order G) where
 
   mod _ (r : Run (protocol G cmp)) (fair : Reliable r.0) where
     progress : (n k : ℕ) (a : Task)
-        → Ready G (r.0.state n) a
+        → TaskEnabled G (r.0.state n) a
         → rank (r.0.state n) ≡ k
         → (m : ℕ) × (n ≤ m) × (rank (r.0.state m) < k)
-    progress n k a ready eq =
-        let P : State → Type 0 = λ s. Ready G s a × (rank s ≡ k) in
+    progress n k a enabled eq =
+        let P : State → Type 0 = λ s. TaskEnabled G s a × (rank s ≡ k) in
         let Q : State → Type 0 = λ s. rank s < k in
         let lower : (s t : State) (b : Task) → P s → (protocol G cmp).Step s b t → Q t =
           λ s t b p st. omega (p.1, decreases s t b st) in
         let result =
-          weak_leads_to r.0 (turn a) P Q (λ s t b p st. inr (lower s t b p st))
+          weak_leads_to r.0 (Turn a) P Q (λ s t b p st. inr (lower s t b p st))
             (λ s t b p st _. lower s t b p st) (λ s p. (a, advance G cmp s a, (refl, (p.0, refl))))
-            (fair a) n (subst P (ap r.0.state omega) (ready, eq)) in
+            (fair a) n (subst P (ap r.0.state omega) (enabled, eq)) in
         (n + (result.0 + 0), omega, result.1)
 
     stop : (fuel n : ℕ) → rank (r.0.state n) ≤ fuel → (m : ℕ) × (n ≤ m) × Quiet G (r.0.state m)

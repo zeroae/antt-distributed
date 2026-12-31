@@ -6,8 +6,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from distributed.Matching.Hoepman.Choice use Heard, Message, Order
 from distributed.Matching.Hoepman.Progress use Reliable, later_quiet
 from distributed.Matching.Hoepman.Protocol use
-    Ready, Sent, State, Task, advance, elsewhere, one_send, opposite, peer, protocol, receive,
-    safety, task_eq, vacant, written
+    Sent, State, Task, TaskEnabled, Vacant, advance, elsewhere, one_send, opposite, peer, protocol,
+    receive, safety, task_eq, written
 from distributed.Matching.Hoepman.Termination use delivered
 from distributed.Matching.Sequential use Edge, Graph, Incident, Original
 from distributed.Transition.Temporal use Run, StepOrPause, run_invariant
@@ -24,32 +24,32 @@ mod _ (G : Graph) (cmp : Order G) (r : Run (protocol G cmp)) where
 
   taken : (n : ℕ) (a : Task)
       → r.0.act n ≡ some a
-      → Ready G (position n) a × (position (suc n) ≡ advance G cmp (position n) a)
+      → TaskEnabled G (position n) a × (position (suc n) ≡ advance G cmp (position n) a)
   taken n a eq = subst (Next n) eq (r.0.next n)
 
   -- Each task starts with a vacant slot. Its own step fills it permanently.
-  vacant_before : (a : Task) (n m : ℕ) → n ≤ m → vacant (position m) a → vacant (position n) a
-  vacant_before a n zero le free = subst (λ k. vacant (position k) a) omega free
+  vacant_before : (a : Task) (n m : ℕ) → n ≤ m → Vacant (position m) a → Vacant (position n) a
+  vacant_before a n zero le free = subst (λ k. Vacant (position k) a) omega free
   vacant_before a n (suc m) le free = elim (ℕ_discrete n (suc m)) [
     | yes eq ↦ rw eq free
     | no d ↦ vacant_before a n m omega (back (r.0.act m) (r.0.next m))
   ]
     where
-      back : (o : Option Task) → Next m o → vacant (position m) a
-      back none eq = subst (λ s. vacant s a) (sym eq) free
+      back : (o : Option Task) → Next m o → Vacant (position m) a
+      back none eq = subst (λ s. Vacant s a) (sym eq) free
       back (some b) st = elim (task_eq a b) [
-        | yes eq ↦ subst (vacant (position m)) (sym eq) st.0.1
-        | no d ↦ sym (elsewhere (position m) b a d) ∙ subst (λ s. vacant s a) st.1 free
+        | yes eq ↦ subst (Vacant (position m)) (sym eq) st.0.1
+        | no d ↦ sym (elsewhere (position m) b a d) ∙ subst (λ s. Vacant s a) st.1 free
       ]
 
-  before : (a : Task) (n m : ℕ) → r.0.act n ≡ some a → vacant (position m) a → m ≤ n
+  before : (a : Task) (n m : ℕ) → r.0.act n ≡ some a → Vacant (position m) a → m ≤ n
   before a n m act free =
       let st = taken n a act in
       elim (dec_le m n) [
         | yes le ↦ le
         | no d ↦ absurd (st.0.2 (
               sym (written (position n) a)
-              ∙ subst (λ s. vacant s a) st.1 (vacant_before a (suc n) m omega free)))
+              ∙ subst (λ s. Vacant s a) st.1 (vacant_before a (suc n) m omega free)))
       ]
 
   pub task_once : (a : Task) (n m : ℕ) → r.0.act n ≡ some a → r.0.act m ≡ some a → n ≡ m

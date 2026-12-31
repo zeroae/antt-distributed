@@ -92,14 +92,14 @@ pub incoming_started : (s : State) (x : ℕ) (e : Edge)
 incoming_started s x e j h =
     if_pos (cell_eq (s.mail x none) (some request)) h _ _ ∙ peer_log s x e j
 
-abbrev pub vacant : State → Task → Type 0
-vacant s a = s.mail a.0 a.1 ≡ none
+abbrev pub Vacant : State → Task → Type 0
+Vacant s a = s.mail a.0 a.1 ≡ none
 
-abbrev pub Ready : Graph → State → Task → Type 0
-Ready G s a = Valid G a × vacant s a × (¬ (incoming s a ≡ none))
+abbrev pub TaskEnabled : Graph → State → Task → Type 0
+TaskEnabled G s a = Valid G a × Vacant s a × (¬ (incoming s a ≡ none))
 
-abbrev pub ready_dec : (G : Graph) (s : State) (a : Task) → Dec (Ready G s a)
-ready_dec G s a = elim (valid_dec G a) [
+abbrev pub task_enabled_dec : (G : Graph) (s : State) (a : Task) → Dec (TaskEnabled G s a)
+task_enabled_dec G s a = elim (valid_dec G a) [
   | no n ↦ no λ p. n p.0
   | yes v ↦ elim (cell_eq (s.mail a.0 a.1) none) [
     | no n ↦ no λ p. n p.1
@@ -112,7 +112,7 @@ ready_dec G s a = elim (valid_dec G a) [
 
 pub pending : (s : State) (x : ℕ) (e : Edge) (m : Message)
     → Incident x e
-    → vacant s (receive x e)
+    → Vacant s (receive x e)
     → Sent s (peer x e) e m
     → Remove m (queue s x e) []
 pending s x e m j free sent = rw (free, peer_log s x e j, sent) rm_here
@@ -126,7 +126,7 @@ written s a = if_pos (task_eq a a) refl _ _
 pub elsewhere : (s : State) (a b : Task) → ¬ (b ≡ a) → write s a b.0 b.1 ≡ s.mail b.0 b.1
 elsewhere s a b n = if_neg (task_eq b a) n _ _
 
-pub grows : (s : State) (a : Task) → vacant s a → Extends s.mail (write s a)
+pub grows : (s : State) (a : Task) → Vacant s a → Extends s.mail (write s a)
 grows s a free x k m h = elim (task_eq (x, k) a) [
   | no n ↦ elsewhere s a (x, k) n ∙ h
   | yes p ↦ absurd (Option.none-ne-some m (sym free ∙ subst (λ b. s.mail b.0 b.1 ≡ some m) p h))
@@ -154,7 +154,7 @@ mod _ (G : Graph) (cmp : Order G) where
     State = State;
     Action = Task;
     Init = λ s. s ≡ initial;
-    Step = λ s a t. Ready G s a × (t ≡ advance s a);
+    Step = λ s a t. TaskEnabled G s a × (t ≡ advance s a);
   }
 
   -- Evaluate a proposed finite schedule. A certificate checks every guard.
@@ -164,11 +164,11 @@ mod _ (G : Graph) (cmp : Order G) where
 
   abbrev pub Legal : State → List Task → Type 0
   Legal s [] = Unit
-  Legal s (a ∷ xs) = Ready G s a × Legal (advance s a) xs
+  Legal s (a ∷ xs) = TaskEnabled G s a × Legal (advance s a) xs
 
   abbrev pub legal_dec : (s : State) (xs : List Task) → Dec (Legal s xs)
   legal_dec s [] = yes tt
-  legal_dec s (a ∷ xs) = Dec.and (ready_dec G s a) (legal_dec (advance s a) xs)
+  legal_dec s (a ∷ xs) = Dec.and (task_enabled_dec G s a) (legal_dec (advance s a) xs)
 
   pub follow : (s : State) (xs : List Task) → Legal s xs → Exec protocol s xs (play s xs)
   follow s [] h = nil
@@ -201,7 +201,7 @@ Authentic G s =
 abbrev pub Safe : Graph → State → Type 0
 Safe G s = Sound G s × Authentic G s × ((x : ℕ) → ¬ (s.mail x none ≡ some drop))
 
-mod _ (G : Graph) (cmp : Order G) (s : State) (a : Task) (r : Ready G s a) where
+mod _ (G : Graph) (cmp : Order G) (s : State) (a : Task) (r : TaskEnabled G s a) where
   abbrev t : State
   t = advance G cmp s a
 
@@ -301,7 +301,7 @@ mod _ (G : Graph) (cmp : Order G) (s : State) (a : Task) (r : Ready G s a) where
         × ReorderStep (queue s x e) (deliver m) []
   receipt x e m eq h =
       let j = (subst (Valid G) (sym eq) r.0).1 in
-      let free = subst (vacant s) (sym eq) r.1 in
+      let free = subst (Vacant s) (sym eq) r.1 in
       let got : incoming s (receive x e) ≡ some m =
         subst (λ b. incoming s b ≡ some m) (sym eq)
           (sym (written s a) ∙ subst (λ b. t.mail b.0 b.1 ≡ some m) eq h) in
