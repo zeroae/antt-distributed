@@ -117,6 +117,9 @@ from distributed.Transition.PrintedPasting use
 use distributed.Transition.Progress
 from distributed.Transition.Progress use
     Angle, EnabledStep, LiftStep, Markov, SF, Square, WF, from_on
+use distributed.Transition.Reduction
+from distributed.Transition.Reduction use
+    LeftMover, PVProgram, RightMover, pv_program, signal, wait_on
 use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace, StutterRefinement, observe
 use distributed.Transition.Temporal
@@ -142,6 +145,14 @@ pub invariant_sound {ℓ κ μ} : {M : LTS {ℓ, κ}} {P : M.State → Type μ}
     → (s : M.State) → Reachable M s
     → P s
 invariant_sound = LTS.invariant_sound
+
+-- Lipton (1975), Theorem 1. In a PV program every P is a right mover and every V is a left
+-- mover. Exchanging adjacent statements of different processes preserves the entire state.
+pub lipton_theorem_1 :
+    (M : PVProgram) (f : M.Process × M.Position) (a : M.Semaphore) (k : M.Position)
+    → (M.code f ≡ wait_on a k → RightMover (pv_program M) f)
+      × (M.code f ≡ signal a k → LeftMover (pv_program M) f)
+lipton_theorem_1 = Reduction.lipton_theorem_1
 
 -- Forward simulation implies trace inclusion (Lynch & Vaandrager 1995): given a simulation of `M₁`
 -- by `M₂` for the observations `obs₁` and `obs₂` of their actions, every observable trace of `M₁` is

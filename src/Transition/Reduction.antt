@@ -3,10 +3,10 @@
 -- Richard J. Lipton, "Reduction: A Method of Proving Properties of Parallel Programs"
 -- (CACM 1975), §§2–3.
 from distributed.Transition.LTS use LTS, Reachable
-from native.Int use ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌
+from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from std.HLevel use Discrete
 from std.Logic use if_neg, if_pos, ite, ◌≢◌
-from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- A statement is a position in one process. Its effect relates the old valuation to
 -- the next position and the new valuation. A branch may choose its target from the
@@ -29,18 +29,33 @@ program_lts M = record {
   Action = M.Process × M.Position;
   Init = λ s. (s.0 ≡ M.start) × M.Initial s.1;
   Step = λ s f t.
-    (s.0 f.0 ≡ f.1)
-    × M.effect f s.1 (t.0 f.0) t.1
-    × ((q : M.Process) → q ≢ f.0 → t.0 q ≡ s.0 q);
+      (s.0 f.0 ≡ f.1) × M.effect f s.1 (t.0 f.0) t.1 × ((q : M.Process) → q ≢ f.0 → t.0 q ≡ s.0 q);
 }
 
--- The mover laws (§3, p. 719) need only hold after an executable prefix. In
--- particular they do not assume the exchanged order can execute. We return the
--- very same endpoint u, control included, so any continuation still fits.
 mod _ (M : Program) where
+  -- Every effect can execute when control is at its source. Compare process
+  -- names to change just the caller's position.
+  pub step_of_effect :
+      (s : (program_lts M).State) (f : (program_lts M).Action) (p : M.Position) (w : M.Value)
+      → s.0 f.0 ≡ f.1
+      → M.effect f s.1 p w
+      → (t : (program_lts M).State) × (program_lts M).Step s f t × (t.0 f.0 ≡ p) × (t.1 ≡ w)
+  step_of_effect s f p w ready effect =
+      ((pc, w), (ready, rw target effect, λ q n. if_neg (M.same q f.0) n _ _), target, refl)
+    where
+      pc : M.Process → M.Position
+      pc q = ite (M.same q f.0) p (s.0 q)
+
+      target : pc f.0 ≡ p
+      target = if_pos (M.same f.0 f.0) refl _ _
+
+  -- The mover laws (§3, p. 719) need only hold after an executable prefix. In
+  -- particular they do not assume the exchanged order can execute. We return the
+  -- very same endpoint u, control included, so any continuation still fits.
   abbrev pub Exchange : (program_lts M).Action → (program_lts M).Action → Type 0
-  Exchange f h = f.0 ≢ h.0 → (s t u : (program_lts M).State)
-      → Reachable (program_lts M) s
+  Exchange f h =
+      f.0 ≢ h.0
+      → (s t u : (program_lts M).State) → Reachable (program_lts M) s
       → (program_lts M).Step s f t
       → (program_lts M).Step t h u
       → (v : (program_lts M).State) × (program_lts M).Step s h v × (program_lts M).Step v f u
@@ -59,16 +74,16 @@ mod _ (M : Program) where
   -- take the final positions except that f's process is still where it began.
   pub exchange_of_effects : (f h : (program_lts M).Action)
       → ((v w z : M.Value) (p q : M.Position)
-         → M.effect f v p w → M.effect h w q z
-         → (y : M.Value) × M.effect h v q y × M.effect f y p z)
+          → M.effect f v p w
+          → M.effect h w q z
+          → (y : M.Value) × M.effect h v q y × M.effect f y p z)
       → Exchange f h
   exchange_of_effects f h swap ne s t u _ a b =
       let apart : h.0 ≢ f.0 = λ e. ne (sym e) in
-      let crossed = swap s.1 t.1 u.1 (u.0 f.0) (mid h.0)
-                      (rw (b.2 f.0 ne) a.1) (rw (kept h.0 apart) b.1) in
-      ((mid, crossed.0),
-       (sym (a.2 h.0 apart) ∙ b.0, crossed.1, before),
-       (ready ∙ a.0, crossed.2, λ q d. sym (kept q d)))
+      let crossed =
+        swap s.1 t.1 u.1 (u.0 f.0) (mid h.0) (rw (b.2 f.0 ne) a.1) (rw (kept h.0 apart) b.1) in
+      ((mid, crossed.0), (sym (a.2 h.0 apart) ∙ b.0, crossed.1, before), (ready ∙ a.0, crossed.2,
+        λ q d. sym (kept q d)))
     where
       mid : M.Process → M.Position
       mid q = ite (M.same q f.0) (s.0 q) (u.0 q)
@@ -81,8 +96,9 @@ mod _ (M : Program) where
 
       before : (q : M.Process) → q ≢ h.0 → mid q ≡ s.0 q
       before q n = elim (M.same q f.0) [
-          yes e ↦ if_pos (M.same q f.0) e _ _
-        | no k ↦ kept q k ∙ b.2 q n ∙ a.2 q k ]
+        | yes e ↦ if_pos (M.same q f.0) e _ _
+        | no k ↦ kept q k ∙ b.2 q n ∙ a.2 q k
+      ]
 
 -- ---- PV programs (Lipton, pp. 718–719) ----
 
@@ -116,8 +132,7 @@ mod _ (M : PVProgram) where
   abbrev pub pv_effect :
       Instruction M.Semaphore M.Position M.Other → Values → M.Position → Values → Type 0
   pv_effect (wait_on a k) v p w =
-      (p ≡ k) × (𝟘 < v.0 a) × (w.1 ≡ v.1)
-      × ((b : M.Semaphore) → w.0 b ≡ v.0 b - unit_at a b)
+      (p ≡ k) × (𝟘 < v.0 a) × (w.1 ≡ v.1) × ((b : M.Semaphore) → w.0 b ≡ v.0 b - unit_at a b)
   pv_effect (signal a k) v p w =
       (p ≡ k) × (w.1 ≡ v.1) × ((b : M.Semaphore) → w.0 b ≡ v.0 b + unit_at a b)
   pv_effect (other op) v p w = op v.1 p w.1 × ((b : M.Semaphore) → w.0 b ≡ v.0 b)
@@ -132,3 +147,82 @@ mod _ (M : PVProgram) where
     Initial = M.Initial;
     effect = λ f. pv_effect (M.code f);
   }
+
+  -- Increasing one semaphore by one cannot disable a PV instruction. Executing
+  -- the instruction then gives the same increase at the other end. We will use
+  -- this both to postpone a P and to bring a V forward.
+  abbrev More : M.Semaphore → Values → Values → Type 0
+  More a x y = (y.1 ≡ x.1) × ((b : M.Semaphore) → y.0 b ≡ x.0 b + unit_at a b)
+
+  extra : M.Semaphore → Values → Values
+  extra a x = (λ b. x.0 b + unit_at a b, x.1)
+
+  extra_more : (a : M.Semaphore) (v : Values) → More a v (extra a v)
+  unfolding extra
+  extra_more a v = (refl, λ _. refl)
+
+  nonnegative : (a b : M.Semaphore) → 𝟘 ≤ unit_at a b
+  nonnegative a b = go (M.same_sem a b)
+    where
+      go : (d : Dec (a ≡ b)) → 𝟘 ≤ ite d 𝟙 𝟘
+      go (yes _) = omega linear
+      go (no _) = omega linear
+
+  one_more :
+      (a : M.Semaphore) (op : Instruction M.Semaphore M.Position M.Other) (v w v' w' : Values)
+      (p : M.Position)
+      → More a v v'
+      → More a w w'
+      → pv_effect op v p w
+      → pv_effect op v' p w'
+  one_more a (wait_on b k) v w v' w' p i j h = (h.0, omega (linear, h.1, i.1 b, nonnegative a b),
+      j.0 ∙ h.2 ∙ sym i.0, λ c. omega (linear, i.1 c, j.1 c, h.3 c))
+  one_more a (signal b k) v w v' w' p i j h =
+      (h.0, j.0 ∙ h.1 ∙ sym i.0, λ c. omega (linear, i.1 c, j.1 c, h.2 c))
+  one_more a (other op) v w v' w' p i j h =
+      (rw (i.0, j.0) h.0, λ c. omega (linear, i.1 c, j.1 c, h.1 c))
+
+  -- After P(a), a is nonnegative. This remains true after the neighbour
+  -- executes, even if that neighbour is another P(a). Nothing is assumed
+  -- about the initial sign of any semaphore.
+  stays_nonnegative :
+      (a : M.Semaphore) (op : Instruction M.Semaphore M.Position M.Other) (v w : Values)
+      (p : M.Position)
+      → 𝟘 ≤ v.0 a
+      → pv_effect op v p w
+      → 𝟘 ≤ w.0 a
+  stays_nonnegative a (wait_on b k) v w p nn h = go (M.same_sem b a) (h.3 a)
+    where
+      go : (d : Dec (b ≡ a)) → w.0 a ≡ v.0 a - ite d 𝟙 𝟘 → 𝟘 ≤ w.0 a
+      go (yes e) eq = omega (linear, h.1, ap v.0 e, eq)
+      go (no _) eq = omega (linear, nn, eq)
+  stays_nonnegative a (signal b k) v w p nn h = omega (linear, nn, h.2 a, nonnegative b a)
+  stays_nonnegative a (other op) v w p nn h = omega (linear, nn, h.1 a)
+
+  -- Lipton's Theorem 1. P(a) moves right, V(a) moves left. The other
+  -- statement can be any instruction of a different process.
+  pub lipton_theorem_1 : (f : M.Process × M.Position) (a : M.Semaphore) (k : M.Position)
+      → (M.code f ≡ wait_on a k → RightMover pv_program f)
+        × (M.code f ≡ signal a k → LeftMover pv_program f)
+  lipton_theorem_1 f a k = (right, left)
+    where
+      unit : unit_at a a ≡ 𝟙
+      unit = if_pos (M.same_sem a a) refl _ _
+
+      right : M.code f ≡ wait_on a k → RightMover pv_program f
+      right code h = exchange_of_effects pv_program f h λ v w z p q first second.
+          let take : pv_effect (wait_on a k) v p w = rw code at first in
+          let more : More a w v = (sym take.2, λ b. omega (linear, take.3 b)) in
+          let nn =
+            stays_nonnegative a (M.code h) w z q (omega (linear, unit, take.1, take.3 a)) second in
+          let raised = extra_more a z in
+          (extra a z, one_more a (M.code h) w z v (extra a z) q more raised second,
+            rw code (take.0, omega (linear, nn, unit, raised.1 a), sym raised.0,
+              λ b. omega (linear, raised.1 b)))
+
+      left : M.code f ≡ signal a k → LeftMover pv_program f
+      left code h = exchange_of_effects pv_program h f λ v w z p q first second.
+          let give : pv_effect (signal a k) w q z = rw code at second in
+          let raised = extra_more a v in
+          (extra a v, rw code (give.0, raised.0, raised.1),
+            one_more a (M.code h) v w (extra a v) z p raised (give.1, give.2) first)

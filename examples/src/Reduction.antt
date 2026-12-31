@@ -1,11 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Lipton (1975), §§2–3. A statement is identified by its process and position.
+use distributed.Theorems
 from distributed.Transition.LTS use Exec, LTS, Reachable, nil, step
-from distributed.Transition.Reduction use BothMover, Exchange, PVProgram, Program, wait_on, signal, other, pv_program, exchange_of_effects, program_lts
-from native.Int use linear, ℤ, 𝟘, 𝟙
+from distributed.Transition.Reduction use
+    BothMover, Exchange, PVProgram, Program, exchange_of_effects, lipton_theorem_1, other,
+    program_lts, pv_program, signal, step_of_effect, wait_on
+from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌
 from std.Bool use Bool, Bool-discrete, false, false≢true, not, true
-from std.List use ◌∷◌, []
+from std.List use [], ◌∷◌
+from std.Logic use ◌↔◌
 from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
 -- Both positions in both processes run the same instruction. It branches on the value
@@ -28,8 +32,7 @@ pub only_caller_advances :
     Reachable machine (λ p. p, true)
     × ((t : machine.State) → machine.Step (λ p. p, true) (true, false) t → ⊥)
 only_caller_advances =
-    (((λ _. false, true), [ (true, false) ], (refl, refl), path),
-     λ t h. false≢true (sym h.0))
+    (((λ _. false, true), [ (true, false) ], (refl, refl), path), λ t h. false≢true (sym h.0))
   where
     path : Exec machine (λ _. false, true) [ (true, false) ] (λ p. p, true)
     path = step (refl, (refl, refl), elim [ false ↦ λ _. refl | true ↦ λ ne. absurd (ne refl) ]) nil
@@ -40,8 +43,8 @@ pub branch_moves_both_ways : (f : machine.Action) → BothMover branch f
 branch_moves_both_ways f = (λ h. swap f h, λ h. swap h f)
   where
     swap : (a b : machine.Action) → Exchange branch a b
-    swap a b = exchange_of_effects branch a b
-      λ v w z p q x y. (v, (y.0 ∙ x.1, refl), (x.0, y.1 ∙ x.1))
+    swap a b =
+        exchange_of_effects branch a b λ v w z p q x y. (v, (y.0 ∙ x.1, refl), (x.0, y.1 ∙ x.1))
 
 -- The example at the end of §2, followed in each process by a flip of an
 -- ordinary flag and a return to the first position.
@@ -56,8 +59,9 @@ pair = record {
   start = λ _. false;
   Initial = λ v. (v.0 tt ≡ 𝟘) × (v.1 ≡ false);
   code = λ f. elim f.1 [
-      false ↦ elim f.0 [ false ↦ wait_on tt true | true ↦ signal tt true ]
-    | true ↦ other (λ x d y. (d ≡ false) × (y ≡ not x)) ];
+    | false ↦ elim f.0 [ false ↦ wait_on tt true | true ↦ signal tt true ]
+    | true ↦ other λ x d y. (d ≡ false) × (y ≡ not x)
+  ];
 }
 
 abbrev pub sem : LTS {0, 0}
@@ -75,6 +79,10 @@ give = (true, false)
 abbrev pub start : sem.State
 start = state (λ _. false) 𝟘 false
 
+release : sem.Step start give (state (λ p. p) 𝟙 false)
+release = (refl, (refl, refl, λ _. omega linear),
+    elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
+
 -- With the semaphore at zero, only V can go first.
 pub release_enables_acquisition :
     sem.Init start
@@ -83,10 +91,75 @@ pub release_enables_acquisition :
 release_enables_acquisition =
     ((refl, (refl, refl)), step release (step acquire nil), λ t h. omega (linear, h.1.1))
   where
-    release : sem.Step start give (state (λ p. p) 𝟙 false)
-    release = (refl, (refl, refl, λ _. omega linear),
-      elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
-
     acquire : sem.Step (state (λ p. p) 𝟙 false) take (state (λ _. true) 𝟘 false)
     acquire = (refl, (refl, omega linear, refl, λ _. omega linear),
-      elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
+        elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
+
+abbrev ready : sem.State
+ready = state (λ _. false) 𝟙 true
+
+abbrev pub held : sem.State
+held = state not 𝟘 true
+
+abbrev done : sem.State
+done = state (λ _. true) 𝟙 true
+
+flip : sem.Step (state (λ p. p) 𝟙 false) (true, true) ready
+flip = (refl, ((refl, refl), λ _. refl), elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
+
+acquire : sem.Step ready take held
+acquire = (refl, (refl, omega linear, refl, λ _. omega linear),
+    elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
+
+-- Now the releasing process has gone round once. Both are at their first
+-- instruction and the semaphore is one. Move P right across V on that same
+-- semaphore. The flag, count and both control positions agree at the end.
+pub move_acquisition :
+    Exec sem start [ give, (true, true), take, give ] (state (λ _. true) 𝟙 true)
+    × Exec sem start [ give, (true, true), give, take ] (state (λ _. true) 𝟙 true)
+move_acquisition =
+    let swapped =
+      (lipton_theorem_1 pair take tt true).0 refl give false≢true ready held done
+        (start, [ give, (true, true) ], release_enables_acquisition.0, step release (step flip nil))
+        acquire return_one in
+    (step release (step flip (step acquire (step return_one nil))),
+      step release (step flip (step swapped.1 (step swapped.2 nil))))
+  where
+    return_one : sem.Step held give done
+    return_one = (refl, (refl, refl, λ _. omega linear),
+        elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ])
+
+-- After P, its process may flip the flag back. Move the next V left across
+-- that flip. The same semaphore and flag values result in either order.
+pub move_release :
+    Exec sem held [ (false, true), give ] (state (λ p. p) 𝟙 false)
+    × Exec sem held [ give, (false, true) ] (state (λ p. p) 𝟙 false)
+move_release =
+    let prefix : Reachable sem held = (start, [ give, (true, true), take ],
+      release_enables_acquisition.0, step release (step flip (step acquire nil))) in
+    let swapped =
+      (Theorems.lipton_theorem_1 pair give tt true).1 refl (false, true) false≢true held start
+        (state (λ p. p) 𝟙 false) prefix back release in
+    (step back (step release nil), step swapped.1 (step swapped.2 nil))
+  where
+    back : sem.Step held (false, true) start
+    back =
+        (refl, ((refl, refl), λ _. refl), elim [ false ↦ λ n. absurd (n refl) | true ↦ λ _. refl ])
+
+-- For an arbitrary integer, including negative values, the guard on P is
+-- exactly positivity. V has no guard.
+pub semaphore_guards : (n : ℤ)
+    → (((t : sem.State) × sem.Step (state (λ _. false) n false) take t) ↔ (𝟘 < n))
+      × ((t : sem.State) × sem.Step (state (λ _. false) n false) give t × (t.1.0 tt ≡ n + 𝟙))
+semaphore_guards n =
+    let s = state (λ _. false) n false in
+    let incr =
+      step_of_effect (pv_program pair) s give true (λ _. n + 𝟙, false) refl
+        (refl, refl, λ _. refl) in
+    ((λ h. h.1.1.1,
+        λ pos.
+          let decr =
+            step_of_effect (pv_program pair) s take true (λ _. n - 𝟙, false) refl
+              (refl, pos, refl, λ _. refl) in
+          (decr.0, decr.1)),
+      (incr.0, incr.1, incr.1.1.2 tt))
