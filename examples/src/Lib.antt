@@ -3,8 +3,13 @@
 -- Worked examples consuming `antt-distributed` as an external mounted library.
 pub mod GCounter
 pub mod BoundedCounter
+pub mod Optimistic
+pub mod LoadBalancing
 pub mod FencedDedup
 pub mod TrueTimeCert
+pub mod VirtualDelay
+pub mod TandemService
+pub mod TandemDelay
 pub mod RegisterCap
 pub mod Door
 pub mod Lock
@@ -14,4 +19,6 @@ pub mod Figure13
 pub mod TwoRegisters
 pub mod TrivialAlgorithms
 pub mod WaitForLock
-pub mod Optimistic
+pub mod Reduction
+pub mod LiptonEX1
+pub mod LiptonEX4

@@ -1,0 +1,60 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Two consecutive servers, as seen by a user of the main library.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from distributed.Algebra.NetworkCalculus use
+    Flow, HasServiceCurve, convolution, convolution_attained, convolution_le, convolution_monotone,
+    convolution_zero, rate_latency_curve, rate_latency_monotone, service_curve_zero
+from distributed.Theorems use rate_latency_convolution, service_curve_concatenation
+from std.Path use refl, ◌≡◌
+
+-- The two latencies run out at time 3. Each further slot contributes three units.
+pub slower_second :
+    (convolution (rate_latency_curve 4 1) (rate_latency_curve 3 2) 0 ≡ 0)
+    × (convolution (rate_latency_curve 4 1) (rate_latency_curve 3 2) 3 ≡ 0)
+    × (convolution (rate_latency_curve 4 1) (rate_latency_curve 3 2) 4 ≡ 3)
+    × (convolution (rate_latency_curve 4 1) (rate_latency_curve 3 2) 5 ≡ 6)
+unfolding convolution
+slower_second = (refl, refl, refl, refl)
+
+-- With no slots to divide, the only split includes both values at the origin.
+pub only_split : (f g : ℕ → ℕ) → convolution f g 0 ≡ f 0 + g 0
+only_split f g = let split = convolution_attained f g 0 in grind (split.1, split.2)
+
+-- Giving all slots to either server yields an upper bound on the minimum.
+pub both_endpoints :
+    (f g : ℕ → ℕ) (t : ℕ) → (convolution f g t ≤ f t + g 0) × (convolution f g t ≤ f 0 + g t)
+both_endpoints f g t = (grind (convolution_le f g t 0 omega), grind (convolution_le f g t t omega))
+
+-- The two service witnesses alone ensure that the combined curve starts at zero.
+pub tandem_zero : (A M D : Flow) (f g : ℕ → ℕ)
+    → HasServiceCurve A M f
+    → HasServiceCurve M D g
+    → convolution f g 0 ≡ 0
+tandem_zero A M D f g first second =
+    convolution_zero f g (service_curve_zero A M f first) (service_curve_zero M D g second)
+
+-- The guarantee cannot decrease as more slots become available.
+pub tandem_monotone : (R₁ T₁ R₂ T₂ u t : ℕ)
+    → u ≤ t
+    → convolution (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂) u
+      ≤ convolution (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂) t
+tandem_monotone R₁ T₁ R₂ T₂ =
+    convolution_monotone (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂)
+      (rate_latency_monotone R₁ T₁) (rate_latency_monotone R₂ T₂)
+
+-- The output of the first system is the input to the second. Arrivals are unrestricted.
+pub tandem_service : (A M D : Flow) (f g : ℕ → ℕ)
+    → HasServiceCurve A M f
+    → HasServiceCurve M D g
+    → HasServiceCurve A D (convolution f g)
+tandem_service A M D f g first second = service_curve_concatenation A M D f g first second
+
+-- Reversing the two servers gives the same values by the rate-latency identity.
+pub slower_first :
+    (convolution (rate_latency_curve 3 2) (rate_latency_curve 4 1) 0 ≡ 0)
+    × (convolution (rate_latency_curve 3 2) (rate_latency_curve 4 1) 3 ≡ 0)
+    × (convolution (rate_latency_curve 3 2) (rate_latency_curve 4 1) 4 ≡ 3)
+    × (convolution (rate_latency_curve 3 2) (rate_latency_curve 4 1) 5 ≡ 6)
+slower_first = (rate_latency_convolution 3 2 4 1 0, rate_latency_convolution 3 2 4 1 3,
+    rate_latency_convolution 3 2 4 1 4, rate_latency_convolution 3 2 4 1 5)

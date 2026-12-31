@@ -1,0 +1,238 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Lipton (1975), EX4, p. 721. The two loops transfer in opposite
+-- directions. Process false takes a and signals b. Process true does
+-- the reverse. A false position is P, a true position is V.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+use distributed.Theorems
+from distributed.Transition.LTS use LTS, Reachable, invariant_sound, nil, step
+from distributed.Transition.Reduction use
+    Block, DReduction, Halts, LeftMover, PVProgram, Program, RightMover, left_after_reduction,
+    lipton_theorem_1, lipton_theorem_2, program_lts, pv_program, reduce, signal, step_of_effect,
+    unit_at, wait_on
+from distributed.Transition.Temporal use Enabled
+from native.Int use linear, ℤ, ≤-or-<, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌ as ◌<ℤ◌
+from std.Bool use Bool, Bool-discrete, false, false≢true, not, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pc : ℕ → Bool
+pc zero = false
+pc (suc zero) = true
+pc (suc (suc _)) = false
+
+abbrev index : Bool → ℕ
+index false = 0
+index true = 1
+
+abbrev numbered : (j : ℕ) → j < 2 → index (pc j) ≡ j
+numbered zero _ = refl
+numbered (suc zero) _ = refl
+numbered (suc (suc _)) n = absurd omega
+
+abbrev beyond : (p : Bool) → 2 ≤ index p → ⊥
+beyond false h = omega
+beyond true h = omega
+
+mod _ (N : ℤ) where
+  abbrev pub ex4 : PVProgram
+  ex4 = record {
+    Process = Bool;
+    Position = Bool;
+    Semaphore = Bool;
+    Other = Unit {0};
+    same = Bool-discrete;
+    same_sem = Bool-discrete;
+    start = λ _. false;
+    Initial = λ v. (v.0 false ≡ 𝟘) × (v.0 true ≡ N);
+    code = λ f. elim f.1 [ false ↦ wait_on f.0 true | true ↦ signal (not f.0) false ];
+  }
+
+  abbrev pub original : Program
+  original = pv_program ex4
+
+  -- After taking b, before signaling a, the sum is N - 1.
+  pub intermediate :
+      𝟘 <ℤ N
+      → (s : (program_lts original).State) × Reachable (program_lts original) s
+        × (s.0 true ≡ true)
+        × (s.1.0 false + s.1.0 true ≡ N - 𝟙)
+  intermediate pos =
+      let s : (program_lts original).State = (λ _. false, (elim [ false ↦ 𝟘 | true ↦ N ], tt)) in
+      let t : (program_lts original).State = (λ i. i, (elim [ false ↦ 𝟘 | true ↦ N - 𝟙 ], tt)) in
+      let take : (program_lts original).Step s (true, false) t = (refl,
+        (refl, pos, refl, elim [ false ↦ omega linear | true ↦ omega linear ]),
+        elim [ false ↦ λ _. refl | true ↦ λ n. absurd (n refl) ]) in
+      (t, (s, [ (true, false) ], (refl, (refl, refl)), step take nil), refl, omega linear)
+
+  abbrev pub pair : (i : Bool) → Block original
+  pair i = record {
+    owner = i;
+    count = 2;
+    positive = omega;
+    pc = pc;
+    index = index;
+    numbered = numbered;
+    locate = elim [ false ↦ λ _. refl | true ↦ λ _. refl ];
+    initial = inl refl;
+    exit = inl refl;
+    advance = advance;
+    outside = λ p n. absurd (beyond p n);
+  }
+    where
+      advance : (j : ℕ)
+          → j < 2
+          → (v : original.Value) (p : Bool) (w : original.Value) → original.effect (i, pc j) v p w
+          → p ≡ pc (suc j)
+      advance zero _ _ _ _ h = h.0
+      advance (suc zero) _ _ _ _ h = h.0
+      advance (suc (suc _)) n _ _ _ _ = absurd omega
+
+  abbrev pub once : Program
+  once = reduce original (pair false)
+
+  -- The first contraction preserves every effect of process true.
+  abbrev pub second : Block once
+  second = record {
+    owner = true;
+    count = 2;
+    positive = omega;
+    pc = pc;
+    index = index;
+    numbered = numbered;
+    locate = elim [ false ↦ λ _. refl | true ↦ λ _. refl ];
+    initial = inl refl;
+    exit = inl refl;
+    advance = (pair true).advance;
+    outside = λ p n. absurd (beyond p n);
+  }
+
+  abbrev pub twice : Program
+  twice = reduce once second
+
+  -- Pivot at V on the first pass, so P has to move right. Even at
+  -- the pivot the release must always be executable.
+  pub first_valid : DReduction original (pair false)
+  first_valid = record {
+    pivot = 1;
+    within = omega;
+    right = moves;
+    left = λ j a b. absurd omega;
+    executable = λ j a b s _. enabled j a b s;
+  }
+    where
+      moves : (j : ℕ) → j < 1 → RightMover original (false, pc j)
+      moves zero _ = (lipton_theorem_1 ex4 (false, false) false true).0 refl
+      moves (suc _) n = absurd omega
+
+      enabled : (j : ℕ)
+          → 0 < j
+          → j < 2
+          → (s : (program_lts original).State) → s.0 false ≡ pc j
+          → (t : (program_lts original).State) × (program_lts original).Step s (false, pc j) t
+      enabled zero n _ _ _ = absurd omega
+      enabled (suc zero) _ _ s e =
+          let h =
+            step_of_effect original s (false, true) false (λ b. s.1.0 b + unit_at ex4 true b, tt) e
+              (refl, refl, λ _. refl) in
+          (h.0, h.1)
+      enabled (suc (suc _)) _ n _ _ = absurd omega
+
+  -- Pivot at P on the second pass. V now has to move left across a
+  -- complete pair in the other process.
+  pub second_valid : DReduction once second
+  second_valid = record {
+    pivot = 0;
+    within = omega;
+    right = λ j h. absurd omega;
+    left = moves;
+    executable = λ j a b s _. enabled j a b s;
+  }
+    where
+      moves : (j : ℕ) → 0 < j → j < 2 → LeftMover once (true, pc j)
+      moves zero n _ = absurd omega
+      moves (suc zero) _ _ =
+          left_after_reduction original (pair false) (true, true) (λ e. false≢true (sym e))
+            ((lipton_theorem_1 ex4 (true, true) false false).1 refl)
+      moves (suc (suc _)) _ n = absurd omega
+
+      enabled : (j : ℕ)
+          → 0 < j
+          → j < 2
+          → (s : (program_lts once).State) → s.0 true ≡ pc j
+          → (t : (program_lts once).State) × (program_lts once).Step s (true, pc j) t
+      enabled zero n _ _ _ = absurd omega
+      enabled (suc zero) _ _ s e =
+          let h =
+            step_of_effect once s (true, true) false (λ b. s.1.0 b + unit_at ex4 false b, tt) e
+              (refl, refl, λ _. refl) in
+          (h.0, h.1)
+      enabled (suc (suc _)) _ n _ _ = absurd omega
+
+  pub two_reductions : (Halts original ↔ Halts once) × (Halts once ↔ Halts twice)
+  two_reductions = (lipton_theorem_2 original (pair false) first_valid,
+      Theorems.lipton_theorem_2 once second second_valid)
+
+  abbrev pub twice_lts : LTS {0, 0}
+  twice_lts = program_lts twice
+
+  abbrev pub Stable : twice_lts.State → Type 0
+  Stable s = ((i : Bool) → s.0 i ≡ false) × (s.1.0 false + s.1.0 true ≡ N)
+
+  -- Either atomic step returns to P and moves exactly one unit.
+  preserve :
+      (s t : twice_lts.State) (f : twice_lts.Action) → Stable s → twice_lts.Step s f t → Stable t
+  preserve s t (false, p) inv h = elim h.1 [
+    | inl old ↦ absurd (beyond p old.0)
+    | inr run ↦
+        let take = run.2.1.2 in
+        let give = run.2.2 in
+        (elim [ false ↦ run.1 | true ↦ h.2 true (λ e. false≢true (sym e)) ∙ inv.0 true ],
+          omega (linear, inv.1, ap (λ v. v.0 false) run.2.1.1, ap (λ v. v.0 true) run.2.1.1,
+            take.3 false, take.3 true, give.2 false, give.2 true))
+  ]
+  preserve s t (true, p) inv h = elim h.1 [
+    | inl old ↦ absurd (beyond p old.0)
+    | inr run ↦
+        let take = run.2.1.2 in
+        let give = run.2.2 in
+        (elim [ false ↦ h.2 false false≢true ∙ inv.0 false | true ↦ run.1 ],
+          omega (linear, inv.1, ap (λ v. v.0 false) run.2.1.1, ap (λ v. v.0 true) run.2.1.1,
+            take.3 false, take.3 true, give.2 false, give.2 true))
+  ]
+
+  -- If a is not positive, b must be. Exhibit the entire enabled
+  -- transfer, including the intermediate valuation inside the brackets.
+  progress : (s : twice_lts.State) → Stable s → 𝟘 <ℤ N → Enabled twice_lts.Step s
+  progress s inv pos = elim (≤-or-< (s.1.0 false) 𝟘) [
+    | inl nonpos ↦
+        let mid : original.Value = (λ i. s.1.0 i - unit_at ex4 true i, tt) in
+        let h =
+          step_of_effect twice s (true, false) false (λ i. mid.0 i + unit_at ex4 false i, tt)
+            (inv.0 true)
+            (inr (refl, refl, (mid, (s.1, refl, (refl, omega (linear, inv.1), refl, λ _. refl)),
+              (refl, refl, λ _. refl)))) in
+        ((true, false), h.0, h.1)
+    | inr positive ↦
+        let mid : original.Value = (λ i. s.1.0 i - unit_at ex4 false i, tt) in
+        let h =
+          step_of_effect twice s (false, false) false (λ i. mid.0 i + unit_at ex4 true i, tt)
+            (inv.0 false)
+            (inr (refl, refl, (mid, (s.1, refl, (refl, positive, refl, λ _. refl)), (refl, refl,
+              λ _. refl)))) in
+        ((false, false), h.0, h.1)
+  ]
+
+  pub conserved : (s : twice_lts.State) → Reachable twice_lts s → Stable s
+  conserved = invariant_sound {M = twice_lts} {P = Stable} record {
+    init_holds = λ s h. (λ i. rw h.0 refl, omega (linear, h.1.0, h.1.1));
+    step_preserves = preserve;
+  }
+
+  pub reduced_deadlock_free : 𝟘 <ℤ N → Halts twice → ⊥
+  reduced_deadlock_free pos halt = let f = halt.1 in f.2 (progress f.0 (conserved f.0 f.1) pos)
+
+  pub ex4_deadlock_free : 𝟘 <ℤ N → Halts original → ⊥
+  ex4_deadlock_free pos halt =
+      reduced_deadlock_free pos (two_reductions.1.0 (two_reductions.0.0 halt))
