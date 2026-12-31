@@ -18,7 +18,7 @@ from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, de
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
     Flow, HasArrivalCurve, HasServiceCurve, HorizontalDeviation, Nondecreasing, VerticalDeviation,
-    convolution, rate_latency_curve, token_bucket_curve
+    burst_slots, convolution, gamma_curve, rate_latency_curve, token_bucket_curve
 use distributed.Algebra.PCM
 from distributed.Algebra.PCM use
     Compat, Conserved, EscrowState, excl_pcm, get_share, owned, set_share
@@ -1461,6 +1461,16 @@ pub rate_latency_convolution : (R₁ T₁ R₂ T₂ t : ℕ)
     → convolution (rate_latency_curve R₁ T₁) (rate_latency_curve R₂ T₂) t
       ≡ rate_latency_curve (min R₁ R₂) (T₁ + T₂) t
 rate_latency_convolution = NetworkCalculus.rate_latency_convolution
+
+-- Pay Bursts Only Once (Le Boudec & Thiran, §1.4.3), rounded up to whole slots.
+pub tandem_delay_bound : (A M D : Flow) (r b R₁ T₁ R₂ T₂ : ℕ)
+    → r < R₁
+    → r < R₂
+    → HasArrivalCurve A (gamma_curve r b)
+    → HasServiceCurve A M (rate_latency_curve R₁ T₁)
+    → HasServiceCurve M D (rate_latency_curve R₂ T₂)
+    → (t : ℕ) → A.cum t ≤ D.cum (t + (T₁ + T₂ + burst_slots b (min R₁ R₂)))
+tandem_delay_bound = NetworkCalculus.tandem_delay_bound
 
 -- ---- Layer 6: Impossibility and Separation Results ----
 

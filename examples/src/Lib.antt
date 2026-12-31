@@ -7,6 +7,7 @@ pub mod FencedDedup
 pub mod TrueTimeCert
 pub mod VirtualDelay
 pub mod TandemService
+pub mod TandemDelay
 pub mod RegisterCap
 pub mod Door
 pub mod Lock

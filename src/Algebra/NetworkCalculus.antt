@@ -3,10 +3,12 @@
 -- Discrete deterministic network calculus: arrival curves, service curves, backlog and delay bounds,
 -- rate-latency token-bucket envelopes, and discrete leaky-bucket capacity invariants.
 -- Follows Le Boudec & Thiran (2001), "Network Calculus: A Theory of Deterministic Queuing Systems".
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from native.Bool use leb
 from native.Decide use dec_le
-from native.Nat use min-le_left, min-le_right, mul-add, mul-le-mul_left, mul-le-mul_right
+from native.Nat use
+    div-lt_iff_lt-mul, lt-div-mul-add, min-le_left, min-le_right, mul-add, mul-le-mul_left,
+    mul-le-mul_right
 from std.Bool use cond
 from std.Logic use ◌↔◌
 from std.Path use refl, ◌≡◌
@@ -115,6 +117,24 @@ delay_bound_at_output A D α β d ma arr mb srv h =
 -- Token-bucket (leaky-bucket) arrival curve `α(dt) = b + r * dt` (burst `b`, rate `r`).
 abbrev pub token_bucket_curve : ℕ → ℕ → ℕ → ℕ
 token_bucket_curve r b dt = b + r * dt
+
+-- Le Boudec & Thiran, Definition 3.1.4. Only positive durations get the burst.
+abbrev pub gamma_curve : ℕ → ℕ → ℕ → ℕ
+gamma_curve r b zero = 0
+gamma_curve r b (suc s) = token_bucket_curve r b (suc s)
+
+-- The curves can differ at zero, where the increment is always zero.
+pub token_bucket_iff_gamma : (A : Flow) (r b : ℕ)
+    → HasArrivalCurve A (token_bucket_curve r b) ↔ HasArrivalCurve A (gamma_curve r b)
+token_bucket_iff_gamma A r b = (λ arr s t le. (interval s t le (t - s) refl).0 (arr s t le),
+    λ arr s t le. (interval s t le (t - s) refl).1 (arr s t le))
+  where
+    interval : (s t : ℕ)
+        → s ≤ t
+        → (d : ℕ) → t - s ≡ d
+        → (A.cum t - A.cum s ≤ token_bucket_curve r b d) ↔ (A.cum t - A.cum s ≤ gamma_curve r b d)
+    interval s t le zero eq = (λ _. grind, λ _. grind)
+    interval s t le (suc d) eq = (λ h. h, λ h. h)
 
 -- Rate-latency service curve `β(dt) = R * (dt - T)` (service rate `R`, max latency/outage `T`).
 abbrev pub rate_latency_curve : ℕ → ℕ → ℕ → ℕ
@@ -237,6 +257,53 @@ rate_latency_convolution R₁ T₁ R₂ T₂ t =
     let lower = rate_latency_lower R₁ T₁ R₂ T₂ t w.0 w.1 in
     let left = convolution_le f g t (min t T₂) omega in
     let right = convolution_le f g t (t - T₁) omega in grind (lower, w.2, left, right)
+
+-- ---- Pay Bursts Only Once (Le Boudec & Thiran, §1.4.3) ----
+
+-- For positive R, ⌈b/R⌉ is the least whole number of slots that can carry b units.
+abbrev pub burst_slots : ℕ → ℕ → ℕ
+burst_slots b R = (b + R - 1) / R
+
+pub burst_slots_least :
+    (b R : ℕ) → 0 < R → (b ≤ R * burst_slots b R) × ((q : ℕ) → b ≤ R * q → burst_slots b R ≤ q)
+burst_slots_least b R pos = (omega (lt-div-mul-add {a = b + R - 1} pos),
+    λ q h. omega ((div-lt_iff_lt-mul {x = b + R - 1} {y = q + 1} pos).1 omega))
+
+gamma_monotone : (r b : ℕ) → Nondecreasing (gamma_curve r b)
+gamma_monotone r b zero t le = omega
+gamma_monotone r b (suc s) zero le = absurd omega
+gamma_monotone r b (suc s) (suc t) le = omega (mul-le-mul_left r le)
+
+-- After the latency, R covers the sustained rate for s slots and the burst in q more.
+gamma_shift : (r b R T q : ℕ)
+    → r ≤ R
+    → b ≤ R * q
+    → HorizontalDeviation (gamma_curve r b) (rate_latency_curve R T) (T + q)
+gamma_shift r b R T q le fits zero = omega
+gamma_shift r b R T q le fits (suc s) =
+    let slots : suc s + (T + q) - T ≡ suc s + q = omega in
+    grind (slots, mul-add R (suc s) q, mul-le-mul_right (suc s) le)
+
+-- Round the book's T + b/R up to whole slots. This can exceed the least discrete shift.
+pub tandem_delay_bound : (A M D : Flow) (r b R₁ T₁ R₂ T₂ : ℕ)
+    → r < R₁
+    → r < R₂
+    → HasArrivalCurve A (gamma_curve r b)
+    → HasServiceCurve A M (rate_latency_curve R₁ T₁)
+    → HasServiceCurve M D (rate_latency_curve R₂ T₂)
+    → (t : ℕ) → A.cum t ≤ D.cum (t + (T₁ + T₂ + burst_slots b (min R₁ R₂)))
+tandem_delay_bound A M D r b R₁ T₁ R₂ T₂ lt₁ lt₂ arr first second =
+    let R = min R₁ R₂ in
+    let T = T₁ + T₂ in
+    let q = burst_slots b R in
+    let f = rate_latency_curve R₁ T₁ in
+    let g = rate_latency_curve R₂ T₂ in
+    let service = service_curve_concatenation A M D f g first second in
+    let mono =
+      convolution_monotone f g (rate_latency_monotone R₁ T₁) (rate_latency_monotone R₂ T₂) in
+    let shift = gamma_shift r b R T q omega (burst_slots_least b R omega).0 in
+    delay_bound A D (gamma_curve r b) (convolution f g) (T + q) (gamma_monotone r b) arr mono
+      service λ s. rw (rate_latency_convolution R₁ T₁ R₂ T₂) (shift s)
 
 -- ---- Discrete Token-Bucket Limiter State Machine ----
 -- State: current available tokens `avail ≤ cap`, cumulative refill `refilled`, cumulative debits `spent`.
