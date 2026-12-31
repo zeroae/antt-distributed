@@ -2,18 +2,22 @@
 
 -- Dinitz, Dolev & Kumar (arXiv:2010.02486), §2.1 Lemma 1, with integer loads as in §2.2.
 -- Fairness bounds the amount in one transfer. It makes no assumption about scheduling.
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Algebra.PCM use sum_list
-from distributed.Network.Channel use InList, here, there
-from native.Decide use dec_le, dec_lt
+from distributed.Network.Channel use InList, here, in_cons_inv, there
+from distributed.Transition.LTS use Exec, LTS, exec_preserves, nil, step
+from distributed.Transition.Temporal use ActsForever, Enabled, Fragment, StepOrPause
+from native.Decide use dec_le, dec_lt, le_ind, ℕ_discrete
+use native.Int as Z
 from native.List use length
 from native.Nat use mul-le-mul_left
 from std.Bool use Bool, Bool-discrete, true
 from std.HLevel use Discrete
-from std.List use List, [], map, ◌∷◌
-from std.Logic use if_neg, if_pos, ite, ◌≢◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use if_neg, if_pos, inl, inr, ite, ◌≢◌
 from std.Logic.Dec use and
-from std.Path use ap, refl, subst, ◌≡◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 abbrev pub sum_over {ℓ} : {V : Type ℓ} → List V → (V → ℕ) → ℕ
 sum_over vs f = sum_list (map f vs)
@@ -64,6 +68,9 @@ mod _ {ℓ} {V : Type ℓ} (G : Graph V) where
   abbrev pub total_load : (V → ℕ) → ℕ
   total_load x = sum_over G.vertices x
 
+  abbrev mark : V → V → ℕ
+  mark i w = ite (G.same i w) 1 0
+
   -- Count only the two changed contributions. The functions are indexed by vertices,
   -- so we sum their values with PCM.sum_list without assigning list positions to vertices.
   sum_change : (f g : V → ℕ) (u v : V)
@@ -73,9 +80,6 @@ mod _ {ℓ} {V : Type ℓ} (G : Graph V) where
   unfolding sum_list
   sum_change f g u v uv same = grind (each G.vertices, G.once u, G.once v)
     where
-      mark : V → V → ℕ
-      mark i w = ite (G.same i w) 1 0
-
       point :
           (w : V) → f w + mark u w * g u + mark v w * g v ≡ g w + mark u w * f u + mark v w * f v
       point w = grind (same w)
@@ -146,3 +150,275 @@ mod _ {ℓ} {V : Type ℓ} (G : Graph V) where
       positive : (vs : List V) → InList u vs → 0 < length vs
       positive [] m = elim m [ ]
       positive (w ∷ vs) _ = omega
+
+  -- Feuilloley, Hirvonen & Suomela (arXiv:1502.04511), §1.2.
+  -- The action records the oriented edge. Every eligible choice is a transition.
+  pub data UnitMove : (V → ℕ) → V × V → (V → ℕ) → Type ℓ where
+    move : {x : V → ℕ} {u v : V} (h : Eligible x u v 1) → UnitMove x (u, v) (transfer x u v 1 h)
+
+  -- A negative answer rules out witnesses anywhere in the enumeration.
+  search_vertices {κ} : (P : V → Type κ) → ((u : V) → Dec (P u)) → Dec ((u : V) × P u)
+  search_vertices P test = elim (scan G.vertices) [
+    | yes found ↦ yes (found.0, found.2)
+    | no absent ↦ no λ found. absent (found.0, vertex_listed found.0, found.1)
+  ]
+    where
+      scan : (vs : List V) → Dec ((u : V) × InList u vs × P u)
+      scan [] = no λ found. elim found.1 [ ]
+      scan (w ∷ vs) = elim (test w) [
+        | yes h ↦ yes (w, here, h)
+        | no miss ↦ elim (scan vs) [
+          | yes found ↦ yes (found.0, there found.1, found.2)
+          | no absent ↦ no λ found. elim (in_cons_inv found.1) [
+            | inl eq ↦ miss (subst P eq found.2)
+            | inr m ↦ absent (found.0, m, found.2)
+          ]
+        ]
+      ]
+
+  unfoldable pub find_move : (x : V → ℕ) → Dec (Enabled UnitMove x)
+  unfolding search_vertices dec_eligible
+  find_move x =
+      elim (search_vertices (λ u. (v : V) × Eligible x u v 1)
+        λ u. search_vertices (λ v. Eligible x u v 1) λ v. dec_eligible x u v 1) [
+          | yes p ↦ yes ((p.0, p.1.0), transfer x p.0 p.1.0 1 p.1.1, move p.1.1)
+          | no none_found ↦ no λ m. none_found (ends m.2)
+        ]
+    where
+      ends : {a : V × V} {y : V → ℕ} → UnitMove x a y → (u : V) × ((v : V) × Eligible x u v 1)
+      ends (move {u = u} {v = v} h) = (u, (v, h))
+
+  abbrev pub unit_lts : (V → ℕ) → LTS {ℓ, ℓ}
+  unit_lts x = record { State = V → ℕ; Action = V × V; Init = λ y. y ≡ x; Step = UnitMove }
+
+  abbrev pub Terminal : (V → ℕ) → Type ℓ
+  Terminal y = ¬ Enabled UnitMove y
+
+  pub unit_drop : {x y : V → ℕ} {a : V × V} → UnitMove x a y → quadratic y + 2 ≤ quadratic x
+  unit_drop {x} (move {u = u} {v = v} h) = omega (transfer_drop x u v 1 h)
+
+  -- The enumeration supplies one choice. The descent proof applies to every choice.
+  unfoldable pub balance :
+      (x : V → ℕ) → (xs : List (V × V)) × (y : V → ℕ) × Exec (unit_lts x) x xs y × Terminal y
+  unfolding find_move
+  balance x = go (suc (quadratic x)) x omega
+    where
+      go : (m : ℕ) (s : V → ℕ)
+          → quadratic s < m
+          → (xs : List (V × V)) × (y : V → ℕ) × Exec (unit_lts x) s xs y × Terminal y
+      go zero s h = absurd omega
+      go (suc m) s h = elim (find_move s) [
+        | no done ↦ ([], s, nil, done)
+        | yes next ↦
+            let rest = go m next.1 (omega (unit_drop next.2)) in
+            (next.0 ∷ rest.0, rest.1, step next.2 rest.2, rest.3)
+      ]
+
+  -- A pause leaves the potential unchanged. Between any two positions with an action
+  -- in between, it must fall. A run may still pause forever with a move available.
+  pub no_infinite_moves : (x : V → ℕ) (r : Fragment (unit_lts x)) → ¬ ActsForever r
+  no_infinite_moves x r forever = descend (suc (quadratic (r.state 0))) 0 omega
+    where
+      nonincrease : (s t : V → ℕ) (a : Option (V × V))
+          → StepOrPause (unit_lts x) s a t
+          → quadratic t ≤ quadratic s
+      nonincrease s t none e = omega (ap quadratic e)
+      nonincrease s t (some a) h = omega (unit_drop h)
+
+      later : (n m : ℕ) → n ≤ m → quadratic (r.state m) ≤ quadratic (r.state n)
+      later n =
+          le_ind {n = n} (λ m. quadratic (r.state m) ≤ quadratic (r.state n)) omega
+            λ i _ ih. omega (nonincrease (r.state i) (r.state (suc i)) (r.act i) (r.next i))
+
+      descend : (fuel n : ℕ) → quadratic (r.state n) < fuel → ⊥
+      descend zero n h = omega
+      descend (suc fuel) n h =
+          let next = forever n in
+          let m = next.0 in
+          let action : UnitMove (r.state m) next.2.0 (r.state (suc m)) =
+            subst (λ a. StepOrPause (unit_lts x) (r.state m) a (r.state (suc m))) next.2.1
+              (r.next m) in
+          descend fuel (suc m) (omega (later n m next.1, unit_drop action))
+
+  -- Equation (2) needs terminality. An arbitrary finite prefix may leave work to do.
+  pub terminal_balance : (y : V → ℕ)
+      → Terminal y
+      → (u v : V) → G.adjacent u v ≡ true
+      → (y u ≤ y v + 1) × (y v ≤ y u + 1)
+  terminal_balance y done u v edge = (gap u v edge, gap v u (G.symmetric v u ∙ edge))
+    where
+      gap : (i j : V) → G.adjacent i j ≡ true → y i ≤ y j + 1
+      gap i j adj = elim (dec_le (y j + 2) (y i)) [
+        | yes big ↦
+            let h : Eligible y i j 1 = (adj, (omega, big)) in
+            absurd (done ((i, j), transfer y i j 1 h, move h))
+        | no small ↦ omega
+      ]
+
+  -- Bounds hold even if we stop early. The new recipient pile is shorter than
+  -- the sender pile was, and natural loads already have lower bound zero.
+  pub loads_bounded : (x : V → ℕ) (L : ℕ)
+      → ((v : V) → x v ≤ L)
+      → {xs : List (V × V)} {y : V → ℕ} → Exec (unit_lts x) x xs y
+      → (v : V) → y v ≤ L
+  unfolding transfer
+  loads_bounded x L bound ex =
+      exec_preserves {M = unit_lts x} (λ s. (v : V) → s v ≤ L) keeps bound ex
+    where
+      keeps : (s t : V → ℕ) (a : V × V) → ((v : V) → s v ≤ L) → UnitMove s a t → (v : V) → t v ≤ L
+      keeps s _ _ b (move {u = u} h) w = grind (b u, b w, h.1.1)
+
+  -- Read the flow directly from the actions in the execution. A move contributes
+  -- +1 in its own orientation and −1 in the opposite orientation.
+  unfoldable pub net_flow : List (V × V) → V → V → Z.ℤ
+  net_flow [] i j = Z.𝟘
+  net_flow ((u, v) ∷ xs) i j =
+      Z.diff (mark u i * mark v j) (mark v i * mark u j) Z.+ net_flow xs i j
+
+  unfoldable pub signed_sum : List V → (V → Z.ℤ) → Z.ℤ
+  signed_sum [] f = Z.𝟘
+  signed_sum (i ∷ vs) f = f i Z.+ signed_sum vs f
+
+  abbrev pub inflow : List (V × V) → V → Z.ℤ
+  inflow xs w = signed_sum G.vertices λ i. net_flow xs i w
+
+  empty_inflow : (w : V) → inflow [] w ≡ Z.𝟘
+  unfolding signed_sum net_flow
+  empty_inflow w = empty G.vertices
+    where
+      empty : (vs : List V) → signed_sum vs (λ i. net_flow [] i w) ≡ Z.𝟘
+      empty [] = refl
+      empty (i ∷ vs) = omega (Z.linear, empty vs)
+
+  -- Sum the change over the enumeration. The sender and recipient occur once each.
+  inflow_cons : (u v w : V) (xs : List (V × V))
+      → inflow ((u, v) ∷ xs) w ≡ Z.diff (mark v w) (mark u w) Z.+ inflow xs w
+  unfolding signed_sum net_flow sum_list
+  inflow_cons u v w xs = rw (each G.vertices, G.once u, G.once v) (omega Z.linear)
+    where
+      each : (vs : List V)
+          → signed_sum vs (λ i. net_flow ((u, v) ∷ xs) i w)
+            ≡ Z.diff (sum_over vs (mark u) * mark v w) (sum_over vs (mark v) * mark u w)
+              Z.+ signed_sum vs λ i. net_flow xs i w
+      each [] = omega Z.linear
+      each (i ∷ vs) = omega (Z.linear, each vs)
+
+  -- Equation (1) holds after every prefix, with the trace of that very execution.
+  pub flow_accounts : (x : V → ℕ) {xs : List (V × V)} {y : V → ℕ}
+      → Exec (unit_lts x) x xs y
+      → (w : V) → Z.of_nat (y w) ≡ Z.of_nat (x w) Z.+ inflow xs w
+  unfolding transfer
+  flow_accounts x ex w = account ex
+    where
+      one : (s : V → ℕ) (u v : V) (h : Eligible s u v 1)
+          → transfer s u v 1 h w + mark u w ≡ s w + mark v w
+      one s u v h = grind (eligible_distinct s u v 1 h, h.1.1)
+
+      account : {s t : V → ℕ} {xs : List (V × V)}
+          → Exec (unit_lts x) s xs t
+          → Z.of_nat (t w) ≡ Z.of_nat (s w) Z.+ inflow xs w
+      account nil = omega (Z.linear, empty_inflow w)
+      account {s} (step {xs = xs} (move {u = u} {v = v} h) rest) =
+          omega (Z.linear, account rest, one s u v h, inflow_cons u v w xs)
+
+  -- The sum over all vertices is a sum over neighbors. Neither orientation
+  -- contributes anything off the edges of G.
+  pub flow_on_edges : (x : V → ℕ) {xs : List (V × V)} {y : V → ℕ}
+      → Exec (unit_lts x) x xs y
+      → (i j : V) → G.adjacent i j ≢ true
+      → net_flow xs i j ≡ Z.𝟘
+  unfolding net_flow
+  flow_on_edges x ex i j absent = zero_flow ex
+    where
+      off : (u v : V) → G.adjacent u v ≡ true → mark u i * mark v j ≡ 0
+      off u v adj = grind
+
+      zero_flow :
+          {s t : V → ℕ} {xs : List (V × V)} → Exec (unit_lts x) s xs t → net_flow xs i j ≡ Z.𝟘
+      zero_flow nil = refl
+      zero_flow (step (move {u = u} {v = v} h) rest) =
+          omega (Z.linear, off u v h.0, off v u (G.symmetric v u ∙ h.0), zero_flow rest)
+
+  pub flow_step : (xs : List (V × V)) (s : V → ℕ) (u v : V)
+      → Eligible s u v 1
+      → let before = net_flow xs in
+        let after = net_flow (xs ++ [ (u, v) ]) in
+        (after u v ≡ before u v Z.+ Z.𝟙) × (after v u ≡ before v u Z.- Z.𝟙)
+  unfolding net_flow
+  flow_step [] s u v h =
+      let uv = eligible_distinct s u v 1 h in
+      rw (if_pos (G.same u u) refl, if_pos (G.same v v) refl, if_neg (G.same u v) uv)
+        (omega Z.linear)
+  flow_step ((i, j) ∷ xs) s u v h = omega (Z.linear, flow_step xs s u v h)
+
+-- §1.3. Follow one token, identified initially by its pile and one-based height.
+pub record Token {ℓ} (V : Type ℓ) : Type ℓ where
+  pub vertex : V
+  pub height : ℕ
+  pub moves : ℕ
+
+abbrev pub token_at {ℓ} : {V : Type ℓ} → V → ℕ → Token V
+token_at w h = record { vertex = w; height = h; moves = 0 }
+
+mod _ {ℓ} {V : Type ℓ} (G : Graph V) where
+  top : (s : V → ℕ) (u : V) (p : Token V) → Dec ((u ≡ p.vertex) × (s u ≡ p.height))
+  unfolding and ℕ_discrete
+  top s u p = and (G.same u p.vertex) (ℕ_discrete (s u) p.height)
+
+  unfoldable pub advance : (V → ℕ) → V → V → Token V → Token V
+  unfolding top
+  advance s u v p = ite (top s u p) (record { vertex = v; height = s v + 1; moves = p.moves + 1 }) p
+
+  unfoldable pub follow_token :
+      {x s t : V → ℕ} {xs : List (V × V)} → Exec (unit_lts G x) s xs t → Token V → Token V
+  unfolding advance
+  follow_token nil p = p
+  follow_token {s = s} (step (move {u = u} {v = v} _) rest) p = follow_token rest (advance s u v p)
+
+  pub top_falls : (s : V → ℕ) (u v : V) (h : Eligible G s u v 1) (p : Token V)
+      → u ≡ p.vertex
+      → s u ≡ p.height
+      → let q = advance s u v p in
+        (q.vertex ≡ v)
+        × (q.height ≡ transfer G s u v 1 h v)
+        × (q.height < p.height)
+        × (q.moves ≡ p.moves + 1)
+  unfolding advance
+  top_falls s u v h p at_u on_top =
+      rw (if_pos (top s u p) (at_u, on_top))
+        (refl, omega (transfer_loads G s u v 1 h).1, omega h.1.1, refl)
+
+  -- Each move trades at least one level of height for one more move. A buried
+  -- token keeps its height and is still in its pile when the top leaves.
+  abbrev within : ℕ → (V → ℕ) → Token V → Type 0
+  within L s p = (0 < p.height) × (p.height ≤ s p.vertex) × (p.moves + p.height ≤ L)
+
+  advance_within : (L : ℕ) (s : V → ℕ) (u v : V) (h : Eligible G s u v 1) (p : Token V)
+      → within L s p
+      → within L (transfer G s u v 1 h) (advance s u v p)
+  unfolding advance transfer
+  advance_within L s u v h p valid = elim (top s u p) [
+    | yes e ↦
+        let fall = top_falls s u v h p e.0 e.1 in
+        (omega (fall.1, (transfer_loads G s u v 1 h).1), rw fall.0 (omega fall.1),
+          omega (fall.2, fall.3, valid.2))
+    | no stays ↦ rw (if_neg (top s u p) stays) (valid.0, grind valid.1, valid.2)
+  ]
+
+  pub token_bound : (x : V → ℕ) (L : ℕ)
+      → ((v : V) → x v ≤ L)
+      → {xs : List (V × V)} {y : V → ℕ} (ex : Exec (unit_lts G x) x xs y) (w : V) (h : ℕ) → 0 < h
+      → h ≤ x w
+      → let q = follow_token ex (token_at w h) in
+        (0 < q.height) × (q.height ≤ y q.vertex) × (q.moves ≤ L)
+  unfolding follow_token
+  token_bound x L bound ex w h positive present =
+      let result = track ex (token_at w h) (positive, present, omega (bound w)) in
+      (result.0, result.1, omega result.2)
+    where
+      track : {s t : V → ℕ} {xs : List (V × V)} (run : Exec (unit_lts G x) s xs t) (p : Token V)
+          → within L s p
+          → within L t (follow_token run p)
+      track nil p valid = valid
+      track {s} (step (move {u = u} {v = v} ok) rest) p valid =
+          track rest (advance s u v p) (advance_within L s u v ok p valid)

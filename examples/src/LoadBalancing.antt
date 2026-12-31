@@ -1,17 +1,23 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Two neighbors, with all the load initially at the first.
-from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from distributed.Algebra.LoadBalancing use
-    Eligible, Graph, centered_numerator, dec_eligible, quadratic, total_load, transfer,
-    vertex_listed
+    Eligible, Graph, centered_numerator, dec_eligible, follow_token, inflow, move, net_flow,
+    quadratic, token_at, total_load, transfer, unit_lts, vertex_listed
 from distributed.Algebra.PCM use sum_list
 from distributed.Network.Channel use InList
 from distributed.Theorems use
-    transfer_centered_drop, transfer_conserves, transfer_drop, transfer_loads
+    balance, find_move, flow_accounts, flow_on_edges, flow_step, loads_bounded, no_infinite_moves,
+    terminal_balance, token_bound, top_falls, transfer_centered_drop, transfer_conserves,
+    transfer_drop, transfer_loads, unit_drop
+from distributed.Transition.LTS use Exec, LTS, nil, step
+from distributed.Transition.Temporal use ActsForever, Fragment
+use native.Int as Z
 from std.Bool use Bool, Bool-discrete, beq, cond, decide, decide_iff, false, false≢true, not, true
 from std.List use [], ◌∷◌
 from std.Logic use ◌≢◌
+from std.Option use Option, discrete, none, some
 from std.Path use refl, ◌≡◌
 
 unfoldable pub pair : Graph Bool
@@ -95,3 +101,184 @@ pub same_drop_at_fractional_mean :
 unfolding pair
 same_drop_at_fractional_mean = ((transfer_drop pair (pile 3) true false 1 only_one_from_three.1).0,
     (transfer_centered_drop pair (pile 3) true false 1 only_one_from_three.1).1)
+
+-- The endpoints of the path are the two values of Bool. The middle joins them.
+abbrev pub Vertex : Type 0
+Vertex = Option Bool
+
+abbrev pub left : Vertex
+left = some true
+
+abbrev pub middle : Vertex
+middle = none
+
+abbrev pub right : Vertex
+right = some false
+
+unfoldable pub path : Graph Vertex
+unfolding sum_list discrete std.Option.Dec-some
+path = record {
+  same = discrete Bool-discrete;
+  vertices = [ left, middle, right ];
+  once = elim [ none ↦ refl | some true ↦ refl | some false ↦ refl ];
+  adjacent = elim [
+    | none ↦ elim [ none ↦ false | some _ ↦ true ]
+    | some _ ↦ elim [ none ↦ true | some _ ↦ false ]
+  ];
+  symmetric = elim [
+    | none ↦ elim [ none ↦ refl | some _ ↦ refl ]
+    | some _ ↦ elim [ none ↦ refl | some _ ↦ refl ]
+  ];
+}
+
+abbrev pub piles : ℕ → ℕ → ℕ → Vertex → ℕ
+piles a b c none = b
+piles a b c (some t) = cond t a c
+
+pub move_available : decide (find_move path (piles 3 0 0)) ≡ true
+unfolding path decide find_move
+move_available = refl
+
+-- Compute the whole trace, including when the input already has no eligible edge.
+pub one_move : (balance path (piles 3 0 0)).0 ≡ [ (left, middle) ]
+unfolding path balance sum_list transfer
+one_move = refl
+
+pub any_choices_with_pauses : (r : Fragment (unit_lts path (piles 3 0 0))) → ¬ ActsForever r
+any_choices_with_pauses = no_infinite_moves path (piles 3 0 0)
+
+abbrev pub output : Vertex → ℕ
+output = (balance path (piles 3 0 0)).1
+
+pub adjacent_gaps :
+    ((output left ≤ output middle + 1) × (output middle ≤ output left + 1))
+    × ((output middle ≤ output right + 1) × (output right ≤ output middle + 1))
+unfolding path
+adjacent_gaps =
+    let gaps = terminal_balance path output (balance path (piles 3 0 0)).3 in
+    (gaps left middle refl, gaps middle right refl)
+
+pub only_locally_balanced :
+    (output left ≡ 2) × (output middle ≡ 1) × (output right ≡ 0) × (output left ≡ output right + 2)
+unfolding path balance sum_list transfer
+only_locally_balanced = (refl, refl, refl, refl)
+
+pub zero_moves : (balance path (piles 2 1 0)).0 ≡ []
+unfolding path balance sum_list
+zero_moves = refl
+
+pub output_in_range : (v : Vertex) → output v ≤ 3
+output_in_range =
+    loads_bounded path (piles 3 0 0) 3
+      (elim [ none ↦ omega | some true ↦ omega | some false ↦ omega ])
+      (balance path (piles 3 0 0)).2
+
+pub signed_flow :
+    let f = net_flow path (balance path (piles 3 0 0)).0 in
+    (f left middle ≡ Z.𝟙)
+    × (f middle left ≡ Z.neg_succ 0)
+    × (f middle right ≡ Z.𝟘)
+    × (f right middle ≡ Z.𝟘)
+unfolding path balance sum_list transfer net_flow Z.computes
+signed_flow = (refl, refl, refl, refl)
+
+pub fresh_flow : (i j : Vertex) → net_flow path (balance path (piles 2 1 0)).0 i j ≡ Z.𝟘
+unfolding path balance sum_list net_flow
+fresh_flow i j = refl
+
+pub by_inflow : (v : Vertex)
+    → Z.of_nat (output v)
+      ≡ Z.of_nat (piles 3 0 0 v) Z.+ inflow path (balance path (piles 3 0 0)).0 v
+by_inflow = flow_accounts path (piles 3 0 0) (balance path (piles 3 0 0)).2
+
+pub no_shortcut : net_flow path (balance path (piles 3 0 0)).0 left right ≡ Z.𝟘
+unfolding path
+no_shortcut = flow_on_edges path (piles 3 0 0) (balance path (piles 3 0 0)).2 left right false≢true
+
+-- Choose the left edge twice and then the right edge.
+pub send_first : Eligible path (piles 4 0 0) left middle 1
+unfolding path
+send_first = (refl, (omega, omega))
+
+abbrev pub after_first : Vertex → ℕ
+after_first = transfer path (piles 4 0 0) left middle 1 send_first
+
+pub send_second : Eligible path after_first left middle 1
+unfolding path transfer
+send_second = (refl, (omega, omega))
+
+pub second_adds_one :
+    let before = net_flow path [ (left, middle) ] in
+    let after = net_flow path [ (left, middle), (left, middle) ] in
+    (after left middle ≡ before left middle Z.+ Z.𝟙)
+    × (after middle left ≡ before middle left Z.- Z.𝟙)
+second_adds_one = flow_step path [ (left, middle) ] after_first left middle send_second
+
+abbrev pub after_second : Vertex → ℕ
+after_second = transfer path after_first left middle 1 send_second
+
+pub send_on : Eligible path after_second middle right 1
+unfolding path transfer
+send_on = (refl, (omega, omega))
+
+abbrev pub after_third : Vertex → ℕ
+after_third = transfer path after_second middle right 1 send_on
+
+abbrev profile : (Vertex → ℕ) → ℕ × ℕ × ℕ
+profile y = (y left, y middle, y right)
+
+pub along_path :
+    (profile after_first ≡ (3, 1, 0))
+    × (profile after_second ≡ (2, 2, 0))
+    × (profile after_third ≡ (2, 1, 1))
+unfolding path transfer
+along_path = (refl, refl, refl)
+
+-- Stopping after two moves would leave the edge from middle to right eligible.
+pub prefix_and_end :
+    (decide (find_move path after_second) ≡ true) × (decide (find_move path after_third) ≡ false)
+unfolding path transfer decide find_move
+prefix_and_end = (refl, refl)
+
+pub threshold_drop : quadratic path after_third + 2 ≤ quadratic path after_second
+threshold_drop = unit_drop path (move {x = after_second} {u = middle} {v = right} send_on)
+
+abbrev pub system : LTS {0, 0}
+system = unit_lts path (piles 4 0 0)
+
+unfoldable pub first : Exec system (piles 4 0 0) [ (left, middle) ] after_first
+first = step (move send_first) nil
+
+unfoldable pub twice : Exec system (piles 4 0 0) [ (left, middle), (left, middle) ] after_second
+twice = step (move send_first) (step (move send_second) nil)
+
+unfoldable pub three :
+    Exec system (piles 4 0 0) [ (left, middle), (left, middle), (middle, right) ] after_third
+three = step (move send_first) (step (move send_second) (step (move send_on) nil))
+
+-- Height three is buried at first, then it becomes the top twice in succession.
+pub second_token :
+    let p = token_at left 3 in
+    (follow_token path first p ≡ p)
+    × (follow_token path twice p ≡ record { vertex = middle; height = 2; moves = 1 })
+    × (follow_token path three p ≡ record { vertex = right; height = 1; moves = 2 })
+unfolding path transfer first twice three follow_token
+second_token = (refl, refl, refl)
+
+pub height_falls_twice :
+    let p = token_at left 3 in
+    let q = follow_token path twice p in
+    (q.height < p.height) × ((follow_token path three p).height < q.height)
+unfolding path transfer twice three follow_token
+height_falls_twice =
+    let p = token_at left 3 in
+    let q = follow_token path twice p in
+    ((top_falls path after_first left middle send_second p refl refl).2,
+      (top_falls path after_second middle right send_on q refl refl).2)
+
+pub at_most_four :
+    let q = follow_token path three (token_at left 3) in
+    (0 < q.height) × (q.height ≤ after_third q.vertex) × (q.moves ≤ 4)
+at_most_four =
+    token_bound path (piles 4 0 0) 4
+      (elim [ none ↦ omega | some true ↦ omega | some false ↦ omega ]) three left 3 omega omega

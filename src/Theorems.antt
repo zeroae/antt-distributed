@@ -17,7 +17,8 @@ use distributed.Algebra.Idempotency
 from distributed.Algebra.Idempotency use DedupAct, DedupState, count_effects, dedup_lts
 use distributed.Algebra.LoadBalancing
 from distributed.Algebra.LoadBalancing use
-    Eligible, Graph, centered_numerator, quadratic, total_load, transfer
+    Eligible, Graph, Terminal, Token, UnitMove, advance, centered_numerator, follow_token, inflow,
+    net_flow, quadratic, token_at, total_load, transfer, unit_lts
 use distributed.Algebra.NetworkCalculus
 from distributed.Algebra.NetworkCalculus use
     Flow, HasArrivalCurve, HasServiceCurve, VerticalDeviation, rate_latency_curve,
@@ -124,16 +125,16 @@ use distributed.Transition.Simulation
 from distributed.Transition.Simulation use ForwardSim, ObsTrace, StutterRefinement, observe
 use distributed.Transition.Temporal
 from distributed.Transition.Temporal use
-    Always, Behavior, ByClass, Enabled, EndsAt, Eventually, Fragment, LamportStrongFair,
-    LamportWeakFair, LeadsTo, LiftPred, LynchTuttleFair, Run, RunTrace, Same, Seq, StrongFair,
-    WeakFair, items, observe_seq, of_list
+    ActsForever, Always, Behavior, ByClass, Enabled, EndsAt, Eventually, Fragment,
+    LamportStrongFair, LamportWeakFair, LeadsTo, LiftPred, LynchTuttleFair, Run, RunTrace, Same,
+    Seq, StrongFair, WeakFair, items, observe_seq, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
 use native.Int as Z
 from native.Int use diff, ℤ
 from native.List use length
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
@@ -1437,6 +1438,79 @@ pub transfer_centered_drop {ℓ} :
       let d = 2 * k * (x u - x v - k) in
       (0 < n) × (centered_numerator G x ≡ centered_numerator G (transfer G x u v k h) + n * n * d)
 transfer_centered_drop = LoadBalancing.transfer_centered_drop
+
+-- Feuilloley, Hirvonen & Suomela, §1.2. Find an eligible edge or certify terminality.
+unfoldable pub find_move {ℓ} : {V : Type ℓ} (G : Graph V) (x : V → ℕ) → Dec (Enabled (UnitMove G) x)
+unfolding LoadBalancing.find_move
+find_move = LoadBalancing.find_move
+
+-- Each eligible choice decreases the potential.
+pub unit_drop {ℓ} : {V : Type ℓ} (G : Graph V) {x y : V → ℕ} {a : V × V}
+    → UnitMove G x a y
+    → quadratic G y + 2 ≤ quadratic G x
+unit_drop = LoadBalancing.unit_drop
+
+unfoldable pub balance {ℓ} : {V : Type ℓ} (G : Graph V) (x : V → ℕ)
+    → (xs : List (V × V)) × (y : V → ℕ) × Exec (unit_lts G x) x xs y × Terminal G y
+unfolding LoadBalancing.balance
+balance = LoadBalancing.balance
+
+-- No choice of eligible edges can act forever, even with pauses.
+pub no_infinite_moves {ℓ} :
+    {V : Type ℓ} (G : Graph V) (x : V → ℕ) (r : Fragment (unit_lts G x)) → ¬ ActsForever r
+no_infinite_moves = LoadBalancing.no_infinite_moves
+
+-- Equation (2) holds in both orientations at every terminal state.
+pub terminal_balance {ℓ} : {V : Type ℓ} (G : Graph V) (y : V → ℕ)
+    → Terminal G y
+    → (u v : V) → G.adjacent u v ≡ true
+    → (y u ≤ y v + 1) × (y v ≤ y u + 1)
+terminal_balance = LoadBalancing.terminal_balance
+
+pub loads_bounded {ℓ} : {V : Type ℓ} (G : Graph V) (x : V → ℕ) (L : ℕ)
+    → ((v : V) → x v ≤ L)
+    → {xs : List (V × V)} {y : V → ℕ} → Exec (unit_lts G x) x xs y
+    → (v : V) → y v ≤ L
+loads_bounded = LoadBalancing.loads_bounded
+
+-- Equation (1) for the signed net flow of the chosen actions.
+pub flow_accounts {ℓ} : {V : Type ℓ} (G : Graph V) (x : V → ℕ) {xs : List (V × V)} {y : V → ℕ}
+    → Exec (unit_lts G x) x xs y
+    → (w : V) → Z.of_nat (y w) ≡ Z.of_nat (x w) Z.+ inflow G xs w
+flow_accounts = LoadBalancing.flow_accounts
+
+pub flow_on_edges {ℓ} : {V : Type ℓ} (G : Graph V) (x : V → ℕ) {xs : List (V × V)} {y : V → ℕ}
+    → Exec (unit_lts G x) x xs y
+    → (i j : V) → G.adjacent i j ≢ true
+    → net_flow G xs i j ≡ Z.𝟘
+flow_on_edges = LoadBalancing.flow_on_edges
+
+pub flow_step {ℓ} : {V : Type ℓ} (G : Graph V) (xs : List (V × V)) (s : V → ℕ) (u v : V)
+    → Eligible G s u v 1
+    → let before = net_flow G xs in
+      let after = net_flow G (xs ++ [ (u, v) ]) in
+      (after u v ≡ before u v Z.+ Z.𝟙) × (after v u ≡ before v u Z.- Z.𝟙)
+flow_step = LoadBalancing.flow_step
+
+-- §1.3. The top token goes to the new top of the receiving pile, at a lower height.
+pub top_falls {ℓ} :
+    {V : Type ℓ} (G : Graph V) (s : V → ℕ) (u v : V) (h : Eligible G s u v 1) (p : Token V)
+    → u ≡ p.vertex
+    → s u ≡ p.height
+    → let q = advance G s u v p in
+      (q.vertex ≡ v)
+      × (q.height ≡ transfer G s u v 1 h v)
+      × (q.height < p.height)
+      × (q.moves ≡ p.moves + 1)
+top_falls = LoadBalancing.top_falls
+
+pub token_bound {ℓ} : {V : Type ℓ} (G : Graph V) (x : V → ℕ) (L : ℕ)
+    → ((v : V) → x v ≤ L)
+    → {xs : List (V × V)} {y : V → ℕ} (ex : Exec (unit_lts G x) x xs y) (w : V) (h : ℕ) → 0 < h
+    → h ≤ x w
+    → let q = follow_token G ex (token_at w h) in
+      (0 < q.height) × (q.height ≤ y q.vertex) × (q.moves ≤ L)
+token_bound = LoadBalancing.token_bound
 
 -- Verdi-style at-most-once deduplication theorem over duplicating/reordering networks.
 pub dedup_at_most_once {ℓ} :
