@@ -1,27 +1,23 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The bounded counter of Balegas et al. (SRDS 2015).
-from Prim.Native.Nat use ℕ, suc, ◌≤◌ as ◌≤ℕ◌
+from Prim.Native.Nat use ℕ, ◌≤◌ as ◌≤ℕ◌
 from distributed.Consistency.BoundedCounter use
-    Descending, Population, Suffix, account, bounded_counter, componentwise, conservative_rights,
-    counted_once, counter_semilattice, counter_strong_convergence,
-    counter_strong_eventual_consistency, counter_with_fair_channels, decrement, decrement_reads,
-    decremented, delivered_account, delivered_events, delivered_exact, global_safety, increment,
-    increment_reads, incremented, insufficient_rights, local_safety, origins, origins_exact,
-    other_writer_unchanged, rights, start_reads, transfer, transfer_preserves_value, transfer_reads,
-    value, writer_latest
+    Population, account, bounded_counter, counter_semilattice, counter_strong_convergence,
+    counter_strong_eventual_consistency, counter_with_fair_channels, decrement, decremented,
+    delivered_events, global_safety, increment, incremented, local_safety, origins, rights,
+    transfer, value, writer_latest
 from distributed.Consistency.Replicas use
-    Delivered, EventualDelivery, FairChannels, MonotonicSemilattice, Object, ReplicaAct, Replicas,
-    SameUpdates, StateWithCausalHistory, StrongEventualConsistency, Update, do_crash, do_merge,
-    do_read, do_recover, do_send, do_update, replica_lts
-from distributed.Network.Channel use InList, here, there
+    EventualDelivery, FairChannels, MonotonicSemilattice, Object, ReplicaAct, Replicas, SameUpdates,
+    StrongEventualConsistency, do_crash, do_merge, do_read, do_recover, do_send, do_update,
+    replica_lts
+from distributed.Network.Channel use here, there
 from distributed.Transition.LTS use Exec, LTS, Trace, nil, step
 from distributed.Transition.Temporal use Run, exec_to_fragment
 from native.Decide use dec_le
-from native.Int use computes, diff, neg_of_nat, of_nat, ℤ, ◌+◌, ◌-◌, ◌≤◌
+from native.Int use computes, diff, neg_of_nat, of_nat, ℤ, ◌+◌, ◌≤◌
 from std.Bool use Bool, Bool-discrete, false, true
 from std.List use List, [], map, ◌∷◌
-from std.Logic use ◌↔◌
 from std.Path use refl, ◌≡◌
 
 abbrev pub pair : Population Bool
@@ -234,41 +230,6 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
   abbrev o : Object {π, π, π, π, 0} Proc
   o = bounded_counter P K
 
-  pub any_bound : (o.read o.start value ≡ K) × ((i : Proc) → o.read o.start (rights i) ≡ of_nat 0)
-  any_bound = start_reads P K
-
-  pub increment_at_writer : (s : o.State) (i : Proc) (n : ℕ)
-      → (o.read (o.update s i (increment n)) value ≡ o.read s value + of_nat n)
-        × (o.read (o.update s i (increment n)) (rights i) ≡ o.read s (rights i) + of_nat n)
-  increment_at_writer = increment_reads P K
-
-  pub decrement_at_writer : (s : o.State) (i : Proc) (n : ℕ)
-      → of_nat n ≤ o.read s (rights i)
-      → (o.read (o.update s i (decrement n)) value ≡ o.read s value - of_nat n)
-        × (o.read (o.update s i (decrement n)) (rights i) ≡ o.read s (rights i) - of_nat n)
-  decrement_at_writer = decrement_reads P K
-
-  pub refused_at_writer : (s : o.State) (i : Proc) (n : ℕ)
-      → ¬ (of_nat n ≤ o.read s (rights i))
-      → (o.update s i (decrement n) ≡ s) × ((j : Proc) → o.update s i (transfer n j) ≡ s)
-  refused_at_writer = insufficient_rights P K
-
-  pub only_the_writer : (s : o.State) (i : Proc) (a : o.Args) (j : Proc)
-      → ¬ (i ≡ j)
-      → ((o.update s i a).R j ≡ s.R j) × ((o.update s i a).U j ≡ s.U j)
-  only_the_writer = other_writer_unchanged P
-
-  pub transfer_keeps_value : (s : o.State) (i j : Proc) (n : ℕ)
-      → o.read (o.update s i (transfer n j)) value ≡ o.read s value
-  transfer_keeps_value = transfer_preserves_value P K
-
-  pub transfer_moves_rights : (s : o.State) (i j : Proc) (n : ℕ)
-      → ¬ (i ≡ j)
-      → of_nat n ≤ o.read s (rights i)
-      → (o.read (o.update s i (transfer n j)) (rights i) ≡ o.read s (rights i) - of_nat n)
-        × (o.read (o.update s i (transfer n j)) (rights j) ≡ o.read s (rights j) + of_nat n)
-  transfer_moves_rights = transfer_reads P K
-
   pub same_updates_same_reads : (r : Run (replica_lts P.same o)) (i j : Proc) (n : ℕ)
       → SameUpdates o (r.0.state n) i j
       → (o.read ((r.0.state n).replica i).state value
@@ -289,45 +250,14 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
       → StrongEventualConsistency P.same o r.0
   with_fair_channels = counter_with_fair_channels P K
 
-  -- Each writer's list accounts for exactly its delivered updates, even if the causal
-  -- history contains several copies of the same event.
-  pub all_writer_updates :
-      (r : Run (replica_lts P.same o)) (n : ℕ) (i : Proc) (u : Update Proc o.Args)
-      → ((u.by ≡ i) × Delivered o (r.0.state n) i u)
-        ↔ InList u (map (λ e. e.event) (origins P K r n i))
-  all_writer_updates = origins_exact P K
-
-  pub delivered_once :
-      (r : Run (replica_lts P.same o)) (n : ℕ) (p i : Proc) (u : Update Proc o.Args)
-      → ((u.by ≡ i) × Delivered o (r.0.state n) p u)
-        ↔ InList u (map (λ e. e.event) (delivered_events P K r n p i))
-  delivered_once = delivered_exact P K
-
-  pub no_repeated_number : (r : Run (replica_lts P.same o)) (n : ℕ) (p i : Proc)
-      → Suffix (delivered_events P K r n p i) (origins P K r n i)
-        × Descending (suc ((r.0.state n).count i)) (origins P K r n i)
-        × Descending (suc ((r.0.state n).count i)) (delivered_events P K r n p i)
-  no_repeated_number = counted_once P K
-
-  pub including_transfers : (r : Run (replica_lts P.same o)) (n : ℕ) (p : Proc)
-      → ((r.0.state n).replica p).state ≡ account P (delivered_events P K r n p)
-  including_transfers = delivered_account P K
-
-  -- Each owner's own row and consumption include all its updates. Even a message
-  -- that has been in transit since before a crash is bounded by those entries.
-  pub writers_and_copies : (r : Run (replica_lts P.same o)) (n : ℕ) (i : Proc)
-      → (((r.0.state n).replica i).state.R i ≡ (account P (origins P K r n)).R i)
-        × (((r.0.state n).replica i).state.U i ≡ (account P (origins P K r n)).U i)
-        × componentwise ((r.0.state n).replica i).state (account P (origins P K r n))
-        × ((m : StateWithCausalHistory o)
-            → InList m (r.0.state n).sent
-            → componentwise m.state (account P (origins P K r n)))
-  writers_and_copies = writer_latest P K
-
-  pub can_only_underestimate : (r : Run (replica_lts P.same o)) (n : ℕ) (i : Proc)
-      → o.read ((r.0.state n).replica i).state (rights i)
-        ≤ o.read (account P (origins P K r n)) (rights i)
-  can_only_underestimate = conservative_rights P K
+  -- No peer is ahead of writer i on any entry of row i or on i's consumption.
+  pub peer_at_most_writer : (r : Run (replica_lts P.same o)) (n : ℕ) (i p j : Proc)
+      → let peer = ((r.0.state n).replica p).state in
+        let writer = ((r.0.state n).replica i).state in
+        (peer.R i j ≤ℕ writer.R i j) × (peer.U i ≤ℕ writer.U i)
+  peer_at_most_writer r n i p j =
+      let h = writer_latest P K r n i in
+      let bound = h.2 p in (rw h.0 (bound.0 i j), rw h.1 (bound.1 i))
 
   -- No delivery hypothesis. The comparison of amounts takes place in ℕ.
   pub every_read : (r : Run (replica_lts P.same o)) (n : ℕ) (p : Proc)

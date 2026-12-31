@@ -924,12 +924,12 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     pub writer_latest : (n : ℕ) (i : Proc)
         → (((at n).replica i).state.R i ≡ (account P (origins r n)).R i)
           × (((at n).replica i).state.U i ≡ (account P (origins r n)).U i)
-          × componentwise ((at n).replica i).state (account P (origins r n))
+          × ((p : Proc) → componentwise ((at n).replica p).state (account P (origins r n)))
           × ((m : View) → InList m (at n).sent → componentwise m.state (account P (origins r n)))
     writer_latest n i =
         let h = accounted n in
         (fun_ext (h.writers i).row, (h.writers i).used,
-          behind (origins r n) ((at n).replica i) (h.replicas i),
+          λ p. behind (origins r n) ((at n).replica p) (h.replicas p),
           λ m hm. behind (origins r n) m (h.sent m hm))
 
     -- Compare i's own estimate with its rights after all updates so far.
@@ -938,7 +938,7 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
           Z.≤ counter.read (account P (origins r n)) (rights i)
     conservative_rights n i =
         let h = writer_latest n i in
-        rights_grow ((at n).replica i).state (account P (origins r n)) i h.2 h.0 h.1
+        rights_grow ((at n).replica i).state (account P (origins r n)) i (h.2 i) h.0 h.1
 
     -- Balegas et al., SRDS 2015, §II. Every replica's read is the value of its
     -- delivered updates. No delivery or fairness assumption is needed.
@@ -965,11 +965,10 @@ mod _ {π} {Proc : Type π} (P : Population Proc) (K : ℤ) where
     global_safety n =
         let all = origins r n in
         let h = (accounted n).writers in
-        let writers = writer_latest n in
         let b =
           bound (account P all) all
             (λ i.
-              lift_funding ((at n).replica i).state (account P all) i (writers i).2 (writers i).0
-                (writers i).1 (h i).funded)
+              let w = writer_latest n i in
+              lift_funding ((at n).replica i).state (account P all) i (w.2 i) w.0 w.1 (h i).funded)
             (λ i. sym ((h i).row i) ∙ (h i).diagonal) λ i. refl in
         (b.0, b.1, omega (Z.linear, b.0))
