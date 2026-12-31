@@ -23,46 +23,46 @@ from std.Logic use if_neg, if_pos, inl, inr, ite, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-abbrev X : Fin 2
-X = mk 0 omega
+abbrev object_x : Fin 2
+object_x = mk 0 omega
 
-abbrev Y : Fin 2
-Y = mk 1 omega
+abbrev object_y : Fin 2
+object_y = mk 1 omega
 
 abbrev ties : Problem 2
 ties = record {
   allowed = λ i j. Unit;
-  two = λ i. (X, Y, tt, tt, λ e. omega (ap (λ i. i.val) e));
+  two_allowed = λ i. (object_x, object_y, tt, tt, λ e. omega (ap (λ i. i.val) e));
   benefit = λ i j. 𝟘;
   ε = 𝟙;
   positive = zero-lt-one ℝ;
 }
 
-abbrev empty : State 2
+abbrev empty : {n : ℕ} → State n
 empty = record { price = λ j. 𝟘; owner = λ j. none }
 
-start : Safe ties empty
-start = record {
-  admissible = λ i j h. tt;
+empty_safe : {n : ℕ} (P : Problem n) → Safe P empty
+empty_safe P = record {
+  admissible = λ i j h. absurd (none-ne-some i h);
   unique = λ i j k h g. absurd (none-ne-some i h);
-  slack = λ i j h k a. absurd (none-ne-some i h);
+  slack = λ i j h. absurd (none-ne-some i h);
 }
 
 abbrev pair {ℓ} : {A : Type ℓ} → A → A → ℕ → A
 pair x y zero = x
 pair x y (suc n) = y
 
-split {ℓ} : (P : Fin 2 → Type ℓ) → P X → P Y → (j : Fin 2) → P j
-split P x y j = elim (Fin-discrete 2 j X) [
+split {ℓ} : (P : Fin 2 → Type ℓ) → P object_x → P object_y → (j : Fin 2) → P j
+split P x y j = elim (Fin-discrete 2 j object_x) [
   | yes e ↦ subst P (sym e) x
   | no ne ↦ subst P (val_path (omega (is_lt j, nonzero ne))) y
 ]
   where
-    nonzero : ¬ (j ≡ X) → ¬ (j.val ≡ 0)
+    nonzero : ¬ (j ≡ object_x) → ¬ (j.val ≡ 0)
     nonzero h p = h (val_path p)
 
 abbrev won : State 2
-won = record { price = λ j. pair 𝟙 𝟘 j.val; owner = λ j. pair (some X) none j.val }
+won = record { price = λ j. pair 𝟙 𝟘 j.val; owner = λ j. pair (some object_x) none j.val }
 
 abbrev done : State 2
 done = record { price = λ j. pair 𝟙 (whole 2) j.val; owner = λ j. some j }
@@ -81,9 +81,9 @@ both = record {
   ready = λ i. Unit;
   submit = λ i. Unit;
   selected = λ i h. tt;
-  nonempty = (X, tt);
-  choice = λ i. X;
-  other = λ i. Y;
+  nonempty = (object_x, tt);
+  choice = λ i. object_x;
+  other = λ i. object_y;
 }
 
 both_ready : (i : Fin 2) → ReadyBid ties states 0 (old 0) both i
@@ -105,23 +105,23 @@ first = record {
   bids = λ i h. both_ready i;
   update =
       split (Update ties states 0 (old 0) both won)
-        (accepted X (tt, refl, λ i h e. ≤_refl _) (rw (both_bid_one X, zero-add) (≤_refl _))
-          (sym (both_bid_one X)) refl)
+        (accepted object_x (tt, refl, λ i h e. ≤_refl _)
+          (rw (both_bid_one object_x, zero-add) (≤_refl _)) (sym (both_bid_one object_x)) refl)
         (no_bid (λ i h e. omega (ap (λ j. j.val) e)) refl refl);
 }
 
 abbrev loser : Batch 2
 loser = record both {
-  ready = λ i. i ≡ Y;
-  submit = λ i. i ≡ Y;
+  ready = λ i. i ≡ object_y;
+  submit = λ i. i ≡ object_y;
   selected = λ i h. h;
-  nonempty = (Y, refl);
+  nonempty = (object_y, refl);
 }
 
-free : (i : Fin 2) → i ≡ Y → (j : Fin 2) → ¬ (won.owner j ≡ some i)
+free : (i : Fin 2) → i ≡ object_y → (j : Fin 2) → ¬ (won.owner j ≡ some i)
 free i e =
-    split (λ j. ¬ (won.owner j ≡ some i)) (λ h. omega (ap (λ j. j.val) (some-injective X i h ∙ e)))
-      (none-ne-some i)
+    split (λ j. ¬ (won.owner j ≡ some i))
+      (λ h. omega (ap (λ j. j.val) (some-injective object_x i h ∙ e))) (none-ne-some i)
 
 -- The second bid is computed from the original prices, below today's threshold of 2.
 stale : (i : Fin 2) → bid ties states 1 (old 1) loser i ≡ 𝟙
@@ -142,7 +142,8 @@ repeat = record {
   };
   update =
       split (Update ties states 1 (old 1) loser won)
-        (rejected Y (refl, refl, λ i h e. ≤_refl _) (rw (stale Y) below_two) refl refl)
+        (rejected object_y (refl, refl, λ i h e. ≤_refl _) (rw (stale object_y) below_two) refl
+          refl)
         (no_bid (λ i h e. omega (ap (λ j. j.val) e)) refl refl);
 }
 
@@ -156,16 +157,16 @@ mixed = record {
 }
 
 abbrev switch : Batch 2
-switch = record loser { choice = λ i. Y; other = λ i. X }
+switch = record loser { choice = λ i. object_y; other = λ i. object_x }
 
-old_both_times : bid ties states 2 (old 2) switch Y ≡ 𝟙
-old_both_times = both_bid_one Y
+old_both_times : bid ties states 2 (old 2) switch object_y ≡ 𝟙
+old_both_times = both_bid_one object_y
 
-minus_one : second ties states 2 mixed switch Y ≡ neg 𝟙
+minus_one : second ties states 2 mixed switch object_y ≡ neg 𝟙
 minus_one = zero-add _
 
-two : bid ties states 2 mixed switch Y ≡ whole 2
-two = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+bid_two : bid ties states 2 mixed switch object_y ≡ whole 2
+bid_two = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
 
 finish : Round ties states 2 mixed switch done
 finish = record {
@@ -178,7 +179,7 @@ finish = record {
     second_best = λ k a ne.
         split
           (λ j.
-            ¬ (j ≡ Y)
+            ¬ (j ≡ object_y)
             → ties.benefit i j - (states (mixed.later i j)).price j
               ≤ second ties states 2 mixed switch i)
           (λ h. ≤_refl _) (λ h. absurd (h refl)) k ne;
@@ -186,8 +187,8 @@ finish = record {
   update =
       split (Update ties states 2 mixed switch done)
         (no_bid (λ i h e. omega (ap (λ j. j.val) e)) refl refl)
-        (accepted Y (refl, refl, λ i h e. ≤_refl _)
-          (rw (two, zero-add, as_sum) (≤_of_< _ _ below_two)) (sym two) refl);
+        (accepted object_y (refl, refl, λ i h e. ≤_refl _)
+          (rw (bid_two, zero-add, as_sum) (≤_of_< _ _ below_two)) (sym bid_two) refl);
 }
   where
     as_sum : whole {R = ℝ} 2 ≡ 𝟙 + 𝟙
@@ -219,7 +220,7 @@ example = record {
   state = states;
   reads = observations;
   act = actions;
-  initial = start;
+  initial = empty_safe ties;
   next = steps;
 }
 
@@ -227,12 +228,12 @@ rejection_is_an_action : (as_run example).0.act 1 ≡ some (1, loser)
 rejection_is_an_action = refl
 
 -- This covers the rejection and any number of pauses after completion.
-later_prices : (t : ℕ) → 1 ≤ℕ t → 𝟙 ≤ (states t).price X
-later_prices t h = prices_mono example 1 t h X
+later_prices : (t : ℕ) → 1 ≤ℕ t → 𝟙 ≤ (states t).price object_x
+later_prices t h = prices_mono example 1 t h object_x
 
 -- The last winner paid 2 and is now exactly one below the best net value.
 last_slack : 𝟘 {R = ℝ} - 𝟙 ≤ 𝟘 - whole 2 + 𝟙
-last_slack = (safe_at example 3).slack Y Y refl X tt
+last_slack = (safe_at example 3).slack object_y object_y refl object_x tt
 
 -- Starting partway through is allowed. With no bids ready this initial
 -- assignment can stay put, so safety alone gives no completion guarantee.
@@ -253,7 +254,7 @@ last = mk 2 omega
 abbrev sparse : Problem 3
 sparse = record {
   allowed = λ i j. (j ≢ last) ⊎ (j ≡ i);
-  two = λ i. (mk 0 omega, mk 1 omega, inl λ e. omega (ap (λ x. x.val) e),
+  two_allowed = λ i. (mk 0 omega, mk 1 omega, inl λ e. omega (ap (λ x. x.val) e),
       inl λ e. omega (ap (λ x. x.val) e), λ e. omega (ap (λ x. x.val) e));
   benefit = λ i j. 𝟘;
   ε = 𝟙;
@@ -290,7 +291,7 @@ diagonal = record {
 }
 
 abbrev swap : Fin 2 → Fin 2
-swap i = pair Y X i.val
+swap i = pair object_y object_x i.val
 
 abbrev cross : Complete boundary
 cross = record {
@@ -310,7 +311,7 @@ boundary_cs i j a =
       (λ x.
         (y : Fin 2)
         → boundary.benefit x y - half_prices y ≤ boundary.benefit x x - half_prices x + ½)
-      (split (λ y. boundary.benefit X y - half_prices y ≤ 𝟘 - 𝟘 + ½)
+      (split (λ y. boundary.benefit object_x y - half_prices y ≤ 𝟘 - 𝟘 + ½)
         (with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (decide unfold follows in tt))
         (with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (decide unfold follows in tt)))
       (split (λ y. 𝟘 - half_prices y ≤ 𝟘 - ½ + ½)
@@ -331,7 +332,7 @@ tight_bound = rw allowance at (benefit_bound boundary diagonal cross half_prices
 integral : IntegerBenefits boundary
 integral i j a =
     split (λ x. (y : Fin 2) → Integer (boundary.benefit x y))
-      (split (λ y. Integer (boundary.benefit X y)) int_zero int_one) (λ y. int_zero) i j
+      (split (λ y. Integer (boundary.benefit object_x y)) int_zero int_one) (λ y. int_zero) i j
   where
     int_zero : Integer 𝟘
     int_zero = (0, 0, sym (add-neg _))
@@ -354,31 +355,37 @@ fresh_states (suc t) = award
 abbrev offer : Fin 2 → ℝ
 offer = bid (scaled boundary) fresh_states 0 (fresh 0) scaled_batch
 
-four_on_Y : offer X ≡ whole 4
-four_on_Y = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+four_on_y : offer object_x ≡ whole 4
+four_on_y = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
 
-one_on_X : offer Y ≡ 𝟙
-one_on_X = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+one_on_x : offer object_y ≡ 𝟙
+one_on_x = with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
 
 fresh_bids : (i : Fin 2) → ReadyBid (scaled boundary) fresh_states 0 (fresh 0) scaled_batch i
 fresh_bids =
     split (ReadyBid (scaled boundary) fresh_states 0 (fresh 0) scaled_batch)
       record {
-        free = λ j. none-ne-some X;
+        free = λ j. none-ne-some object_x;
         allowed = tt;
         best = λ k a.
-            split (λ j. (scaled boundary).benefit X j - 𝟘 ≤ (scaled boundary).benefit X Y - 𝟘)
+            split
+              (λ j.
+                (scaled boundary).benefit object_x j - 𝟘
+                ≤ (scaled boundary).benefit object_x object_y - 𝟘)
               (with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (decide unfold follows in tt))
               (≤_refl _) k;
         alternative = tt;
         distinct = λ e. omega (ap (λ j. j.val) e);
         second_best = λ k a ne.
             split
-              (λ j. j ≢ Y → (scaled boundary).benefit X j - 𝟘 ≤ (scaled boundary).benefit X X - 𝟘)
+              (λ j.
+                j ≢ object_y
+                → (scaled boundary).benefit object_x j - 𝟘
+                  ≤ (scaled boundary).benefit object_x object_x - 𝟘)
               (λ h. ≤_refl _) (λ h. absurd (h refl)) k ne;
       }
       record {
-        free = λ j. none-ne-some Y;
+        free = λ j. none-ne-some object_y;
         allowed = tt;
         best = λ k a. ≤_refl _;
         alternative = tt;
@@ -391,12 +398,12 @@ fresh_round = record {
   bids = λ i h. fresh_bids i;
   update =
       split (Update (scaled boundary) fresh_states 0 (fresh 0) scaled_batch award)
-        (accepted Y (tt, refl, λ i h e. highest i X e) (rw (one_on_X, zero-add) (≤_refl _))
-          (sym one_on_X) refl)
-        (accepted X (tt, refl, λ i h e. highest i Y e)
-          (rw four_on_Y
+        (accepted object_y (tt, refl, λ i h e. highest i object_x e)
+          (rw (one_on_x, zero-add) (≤_refl _)) (sym one_on_x) refl)
+        (accepted object_x (tt, refl, λ i h e. highest i object_y e)
+          (rw four_on_y
             (with {R = ℝ} [] λ ρ _. simp (reify, fold-rat ρ) (decide unfold follows in tt)))
-          (sym four_on_Y) refl);
+          (sym four_on_y) refl);
 }
   where
     highest : (i j : Fin 2) → swap i ≡ j → offer i ≤ offer (swap j)
@@ -415,11 +422,7 @@ scaled_run = record {
   state = fresh_states;
   reads = fresh;
   act = fresh_actions;
-  initial = record {
-    admissible = λ i j h. tt;
-    unique = λ i j k h g. absurd (none-ne-some i h);
-    slack = λ i j h k a. absurd (none-ne-some i h);
-  };
+  initial = empty_safe (scaled boundary);
   next = fresh_steps;
 }
 
@@ -448,7 +451,7 @@ fresh_progress : {n : ℕ} {P : Problem n} (r : AuctionRun P)
       × Fresh r
 fresh_progress = synchronous_progress
 
--- Proposition 1 on arbitrary runs, including idle positions, rejected
+-- Proposition 1 on arbitrary runs, including pauses, rejected
 -- batches, and the empty prefix when everyone starts assigned.
 first_complete : {n : ℕ} {P : Problem n} (r : AuctionRun P)
     → Complete P
@@ -487,12 +490,12 @@ check_time r d t before held = elim (dec_lt d.time t) [
   ]
 ]
 
--- The mixed-read run includes a rejected bid. Its idle suffix uses
--- current reads, so every old observation eventually expires.
+-- The mixed-read run includes a rejected bid. Each pause after completion
+-- uses current reads, so every old observation eventually expires.
 example_ready : EventuallyReady example
-example_ready zero _ = (0, omega, (X, tt))
-example_ready (suc zero) _ = (1, omega, (Y, refl))
-example_ready (suc (suc zero)) _ = (2, omega, (Y, refl))
+example_ready zero _ = (0, omega, (object_x, tt))
+example_ready (suc zero) _ = (1, omega, (object_y, refl))
+example_ready (suc (suc zero)) _ = (2, omega, (object_y, refl))
 example_ready (suc (suc (suc t))) (i, u) = absurd (u i refl)
 
 example_fresh : Fresh example
@@ -509,9 +512,9 @@ after_rejection =
     check_time example (terminates example diagonal example_ready example_fresh) 3 early λ i. refl
   where
     early : (k : ℕ) → k <ℕ 3 → Incomplete (states k)
-    early zero h = (Y, λ j. none-ne-some Y)
-    early (suc zero) h = (Y, free Y refl)
-    early (suc (suc zero)) h = (Y, free Y refl)
+    early zero h = (object_y, λ j. none-ne-some object_y)
+    early (suc zero) h = (object_y, free object_y refl)
+    early (suc (suc zero)) h = (object_y, free object_y refl)
     early (suc (suc (suc t))) h = absurd omega
 
 -- After the scaled round either bidder can point to the object won.
@@ -598,7 +601,7 @@ partial = record {
 }
 
 abbrev sparse_states : ℕ → State 3
-sparse_states zero = record { price = λ j. 𝟘; owner = λ j. none }
+sparse_states zero = empty
 sparse_states (suc zero) = partial
 sparse_states (suc (suc t)) = record { price = λ j. 𝟙; owner = λ j. some j }
 
@@ -692,11 +695,7 @@ sparse_run = record {
   state = sparse_states;
   reads = fresh;
   act = sparse_actions;
-  initial = record {
-    admissible = λ i j h. absurd (none-ne-some i h);
-    unique = λ i j k h g. absurd (none-ne-some i h);
-    slack = λ i j h. absurd (none-ne-some i h);
-  };
+  initial = empty_safe sparse;
   next = sparse_steps;
 }
 

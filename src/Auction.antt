@@ -31,7 +31,7 @@ from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub record Problem (n : ℕ) : Type 1 where
   pub allowed : Fin n → Fin n → Type 0
-  pub two : (i : Fin n) → (j k : Fin n) × allowed i j × allowed i k × (j ≢ k)
+  pub two_allowed : (i : Fin n) → (j k : Fin n) × allowed i j × allowed i k × (j ≢ k)
   pub benefit : Fin n → Fin n → ℝ
   pub ε : ℝ
   pub positive : 𝟘 < ε
@@ -285,8 +285,8 @@ sum_prices {n} S p = sym (ap total (fun_ext row)) ∙ transpose matrix ∙ ap to
               (p j) 𝟘)
         ∙ if_pos (Fin-discrete n j (S.object (S.person j))) (sym (S.right j)) (p j) 𝟘
 
-rearrange : (a b p q ε : ℝ) → b - q ≤ a - p + ε → b + p ≤ a + ε + q
-rearrange = over (algebra ℝ) 5 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+benefit_with_prices : (a b p q ε : ℝ) → b - q ≤ a - p + ε → b + p ≤ a + ε + q
+benefit_with_prices = over (algebra ℝ) 5 _ λ ρ. simp reify λ h. lin h unfold follows in tt
 
 cancel_price : (a b p : ℝ) → a + p ≤ b + p → a ≤ b
 cancel_price = over (algebra ℝ) 3 _ λ ρ. simp reify λ h. lin h unfold follows in tt
@@ -302,7 +302,7 @@ benefit_bound {n} P S C p cs =
     summed :
         total (λ i. P.benefit i (C.object i) + p (S.object i))
         ≤ total λ i. P.benefit i (S.object i) + P.ε + p (C.object i)
-    summed = total_mono _ _ λ i. rearrange _ _ _ _ _ (cs i (C.object i) (C.allowed i))
+    summed = total_mono _ _ λ i. benefit_with_prices _ _ _ _ _ (cs i (C.object i) (C.allowed i))
 
 -- Signed integers embedded in ℝ. A difference of naturals need not be
 -- normalized, and only benefits of admissible pairs need be integral.
@@ -711,13 +711,13 @@ mod _ {n : ℕ} {P : Problem n} (r : AuctionRun P) where
     within_limit : (t u : ℕ) (i j : Fin n)
         → P.benefit i (F.object i) - price r t (F.object i) ≤ P.benefit i j - price r u j + P.ε
         → rise u j ≤ limit t i
-    within_limit t u i j cs = rearrange _ _ _ _ _ _ _ _ cs ((allowance i).2 j)
+    within_limit t u i j cs = rise_from_gap _ _ _ _ _ _ _ _ cs ((allowance i).2 j)
       where
-        rearrange : (a b p q p₀ q₀ ε d : ℝ)
+        rise_from_gap : (a b p q p₀ q₀ ε d : ℝ)
             → b - q ≤ a - p + ε
             → a - p₀ - (b - q₀) + ε ≤ d
             → p - p₀ ≤ d + (q - q₀)
-        rearrange = over (algebra ℝ) 8 _ λ ρ. simp reify λ h k. lin (h & k) unfold follows in tt
+        rise_from_gap = over (algebra ℝ) 8 _ λ ρ. simp reify λ h k. lin (h & k) unfold follows in tt
 
     owner_bound : (t : ℕ) (i : Fin n) → credit (r.state t) (rise t) i ≤ limit t i
     owner_bound t i = elim (holds_or_free (r.state t) i) [
