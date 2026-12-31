@@ -3,6 +3,7 @@
 -- Worked examples consuming `antt-distributed` as an external mounted library.
 pub mod GCounter
 pub mod BoundedCounter
+pub mod Optimistic
 pub mod LoadBalancing
 pub mod FencedDedup
 pub mod TrueTimeCert
