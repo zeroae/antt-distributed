@@ -8,6 +8,8 @@ from distributed.Consistency.NetworkHistory use LinearizableRun
 from distributed.Impossibility.Calm use Equivalent
 from distributed.Impossibility.Cap use RegOp, RegResp, atomic_reg_spec
 from distributed.Impossibility.Query use Infinite, Query, Schema, every_query
+use distributed.Matching.Hoepman
+from distributed.Matching.Sequential use Graph
 from distributed.Network.Algorithm use Algorithm, Available, NothingLost, PrintedFair, network
 from distributed.Transition.DependentChoice use DependentChoice, FairRunsExist
 from distributed.Transition.FairExtension use Begins, Countable, Offers, OnlyFrom
@@ -19,12 +21,13 @@ from distributed.Transition.PrintedPasting use
 from distributed.Transition.Progress use Angle, EnabledStep, LiftStep, Markov, SF, Square
 from distributed.Transition.Temporal use
     Always, Behavior, ByClass, EndsAt, Eventually, Fragment, LamportStrongFair, LamportWeakFair,
-    LeadsTo, LiftPred, LynchTuttleFair, Run, Same, Seq, StrongFair, WeakFair, observe_seq
+    LeadsTo, LiftPred, LynchTuttleFair, Run, Same, Seq, StrongFair, WeakFair, items, observe_seq
 from distributed.Transition.Unpaused use LPO, Unpaused
 use distributed_classical.Calm
 use distributed_classical.Cap
 use distributed_classical.Comparable
 use distributed_classical.FairExtension
+from distributed_classical.Hoepman use ranked
 use distributed_classical.LinearizationPoints
 from distributed_classical.LinearizationPoints use Linearizable, Pointed
 use distributed_classical.Omniscience
@@ -352,3 +355,11 @@ pub cap_theorem_1 {ν υ σ μ τ ρ} :
         → LinearizableRun listed alg (atomic_reg_spec v₀) r.0)
     → ⊥
 cap_theorem_1 = Cap.cap_theorem_1
+
+-- Arbitrary positive real costs. Only the shared comparison needs
+-- excluded middle. Everything after comparison is constructive.
+pub hoepman_half : (G : Graph) (r : Run (Hoepman.protocol G (ranked G)))
+    → Hoepman.Reliable G (ranked G) r.0
+    → (n : ℕ) × Hoepman.Outcome G (r.0.state n)
+        (Hoepman.events G (ranked G) (r.0.state 0) (items r.0.act n))
+hoepman_half G = Hoepman.hoepman_half G (ranked G)

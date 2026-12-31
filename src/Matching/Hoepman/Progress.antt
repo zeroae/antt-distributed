@@ -2,22 +2,24 @@
 
 -- Weak fairness per start and per directed receipt permits arbitrary finite
 -- delay and reordering. Processing is atomic. Finished nodes may still get mail.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from distributed.Matching.Hoepman.Choice use Order, cell_eq
 from distributed.Matching.Hoepman.Protocol use
-    Ready, State, Task, Valid, advance, elsewhere, protocol, ready_dec,
-    receive, start, task_eq, vacant, written
+    Ready, State, Task, Valid, advance, elsewhere, protocol, ready_dec, receive, start, task_eq,
+    vacant, written
 from distributed.Matching.Sequential use Edge, Graph, Incident
-from distributed.Network.Channel use InList, here, in_append_left, in_append_right, in_cons_inv, there
+from distributed.Network.Channel use
+    InList, here, in_append_left, in_append_right, in_cons_inv, there
 from distributed.Transition.LTS use Exec, nil, step
-from distributed.Transition.Progress use weak_leads_to
+from distributed.Transition.Progress use walk, weak_leads_to
 from distributed.Transition.Temporal use
-    ByClass, Fragment, Run, WeakFair, exec_states, exec_to_fragment, exec_to_fragment_ends, weak_fair_finite_iff
+    ByClass, EndsAt, Fragment, Run, StepOrPause, WeakFair, exec_states, exec_to_fragment,
+    exec_to_fragment_ends, weak_fair_finite_iff
 from native.Decide use ℕ_discrete
 from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use if_neg, if_pos, inl, inr, ite, ◌⊎◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub starts : ℕ → List Task
@@ -38,8 +40,10 @@ has_start (suc n) x p = elim (ℕ_discrete x n) [
   | no ne ↦ there (has_start n x omega)
 ]
 
-has_link : (es : List Edge) (x : ℕ) (e : Edge) → InList e es → Incident x e →
-    InList (receive x e) (links es)
+has_link : (es : List Edge) (x : ℕ) (e : Edge)
+    → InList e es
+    → Incident x e
+    → InList (receive x e) (links es)
 has_link [] x e h j = elim h [ ]
 has_link (f ∷ fs) x e here (inl p) = rw p here
 has_link (f ∷ fs) x e here (inr p) = rw p (there here)
@@ -47,8 +51,8 @@ has_link (f ∷ fs) x e (there h) j = there (there (has_link fs x e h j))
 
 pub listed : (G : Graph) (a : Task) → Valid G a → InList a (tasks G)
 listed G (x, none) p = in_append_left (starts G.size) (links G.edges) (has_start G.size x p)
-listed G (x, some e) p = in_append_right (starts G.size) (links G.edges)
-    (has_link G.edges x e p.0 p.1)
+listed G (x, some e) p =
+    in_append_right (starts G.size) (links G.edges) (has_link G.edges x e p.0 p.1)
 
 abbrev pub Quiet : Graph → State → Type 0
 Quiet G s = (a : Task) → ¬ Ready G s a
@@ -60,10 +64,8 @@ search_tasks G s (a ∷ xs) = elim (ready_dec G s a) [
   | yes p ↦ inl (a, p)
   | no n ↦ elim (search_tasks G s xs) [
     | inl p ↦ inl p
-    | inr q ↦ inr λ b i r. elim (in_cons_inv i) [
-      | inl p ↦ n (subst (Ready G s) p r)
-      | inr j ↦ q b j r
-    ]
+    | inr q ↦
+        inr λ b i r. elim (in_cons_inv i) [ inl p ↦ n (subst (Ready G s) p r) | inr j ↦ q b j r ]
   ]
 ]
 
@@ -75,7 +77,7 @@ quiet_dec G s = elim (search_tasks G s (tasks G)) [
 
 mod _ (G : Graph) (cmp : Order G) where
   abbrev pub turn : Task → State → Task → State → Type 0
-  turn a = ByClass {M = protocol G cmp} (λ b. b ≡ a)
+  turn a = ByClass {M = protocol G cmp} λ b. b ≡ a
 
   abbrev pub Reliable : Fragment (protocol G cmp) → Type 0
   Reliable r = (a : Task) → WeakFair r (turn a)
@@ -87,10 +89,11 @@ mod _ (G : Graph) (cmp : Order G) where
   end_state (step h rest) = end_state rest
 
   pub reliable_execution : {s z : State} {xs : List Task} (ex : Exec (protocol G cmp) s xs z)
-      → Quiet G z → Reliable (exec_to_fragment ex)
+      → Quiet G z
+      → Reliable (exec_to_fragment ex)
   reliable_execution {xs} ex q a =
       (weak_fair_finite_iff (exec_to_fragment ex) (turn a) (length xs) (exec_to_fragment_ends ex)).1
-        (λ en. q en.0 (subst (λ t. Ready G t en.0) (end_state ex) en.2.1.0))
+        λ en. q en.0 (subst (λ t. Ready G t en.0) (end_state ex) en.2.1.0)
 
   -- Count vacant slots, even on links where nobody will ever send.
   -- Every real action fills exactly one. Pauses can occur anywhere.
@@ -101,9 +104,11 @@ mod _ (G : Graph) (cmp : Order G) where
   count s [] = 0
   count s (a ∷ xs) = mark s a + count s xs
 
-  change : (s : State) (a : Task) → Ready G s a → (xs : List Task)
+  change : (s : State) (a : Task)
+      → Ready G s a
+      → (xs : List Task)
       → (count (advance G cmp s a) xs ≤ count s xs)
-      × (InList a xs → count (advance G cmp s a) xs < count s xs)
+        × (InList a xs → count (advance G cmp s a) xs < count s xs)
   unfolding count
   change s a r [] = (omega, λ h. elim h [ ])
   change s a r (b ∷ xs) =
@@ -112,17 +117,17 @@ mod _ (G : Graph) (cmp : Order G) where
       let hit : mark t a < mark s a =
         let done : ¬ vacant t a = λ p. r.2 (sym (written s a) ∙ p) in
         rw (if_neg {C = ℕ} (cell_eq (t.mail a.0 a.1) none) done 1 0,
-          if_pos {C = ℕ} (cell_eq (s.mail a.0 a.1) none) r.1 1 0) omega in
+            if_pos {C = ℕ} (cell_eq (s.mail a.0 a.1) none) r.1 1 0)
+          omega in
       let weak : mark t b ≤ mark s b = elim (task_eq b a) [
         | yes p ↦ rw p (omega hit)
         | no n ↦ rw (elsewhere s a b n) omega
       ] in
-      (omega (ih.0, weak), λ i. elim (in_cons_inv i) [
-        | inl eq ↦
-          let strict : mark t b < mark s b = rw (← eq) hit in
-          omega (ih.0, strict)
-        | inr j ↦ omega (weak, ih.1 j)
-      ])
+      (omega (ih.0, weak),
+        λ i. elim (in_cons_inv i) [
+          | inl eq ↦ let strict : mark t b < mark s b = rw (← eq) hit in omega (ih.0, strict)
+          | inr j ↦ omega (weak, ih.1 j)
+        ])
 
   abbrev rank : State → ℕ
   rank s = count s (tasks G)
@@ -131,28 +136,47 @@ mod _ (G : Graph) (cmp : Order G) where
   decreases s t a st = rw st.1 ((change s a st.0 (tasks G)).1 (listed G a st.0.0))
 
   mod _ (r : Run (protocol G cmp)) (fair : Reliable r.0) where
-    progress : (n k : ℕ) (a : Task) → Ready G (r.0.state n) a → rank (r.0.state n) ≡ k
-        → (m : ℕ) × (rank (r.0.state m) < k)
+    progress : (n k : ℕ) (a : Task)
+        → Ready G (r.0.state n) a
+        → rank (r.0.state n) ≡ k
+        → (m : ℕ) × (n ≤ m) × (rank (r.0.state m) < k)
     progress n k a ready eq =
         let P : State → Type 0 = λ s. Ready G s a × (rank s ≡ k) in
         let Q : State → Type 0 = λ s. rank s < k in
         let lower : (s t : State) (b : Task) → P s → (protocol G cmp).Step s b t → Q t =
           λ s t b p st. omega (p.1, decreases s t b st) in
-        let result = weak_leads_to r.0 (turn a) P Q
-              (λ s t b p st. inr (lower s t b p st)) (λ s t b p st _. lower s t b p st)
-              (λ s p. (a, advance G cmp s a, (refl, (p.0, refl)))) (fair a) n
-              (subst P (ap r.0.state omega) (ready, eq)) in
-        (n + (result.0 + 0), result.1)
+        let result =
+          weak_leads_to r.0 (turn a) P Q (λ s t b p st. inr (lower s t b p st))
+            (λ s t b p st _. lower s t b p st) (λ s p. (a, advance G cmp s a, (refl, (p.0, refl))))
+            (fair a) n (subst P (ap r.0.state omega) (ready, eq)) in
+        (n + (result.0 + 0), omega, result.1)
 
-    stop : (fuel n : ℕ) → rank (r.0.state n) ≤ fuel → (m : ℕ) × Quiet G (r.0.state m)
-    stop zero n bound = (n, λ a h. absurd (omega (decreases (r.0.state n)
-        (advance G cmp (r.0.state n) a) a (h, refl))))
+    stop : (fuel n : ℕ) → rank (r.0.state n) ≤ fuel → (m : ℕ) × (n ≤ m) × Quiet G (r.0.state m)
+    stop zero n bound = (n, omega,
+        λ a h. absurd (omega (decreases (r.0.state n) (advance G cmp (r.0.state n) a) a (h, refl))))
     stop (suc fuel) n bound = elim (search_tasks G (r.0.state n) (tasks G)) [
-      | inr q ↦ (n, λ a h. q a (listed G a h.0) h)
+      | inr q ↦ (n, omega, λ a h. q a (listed G a h.0) h)
       | inl (a, h) ↦
-        let p = progress n (rank (r.0.state n)) a h refl in
-        stop fuel p.0 (omega p.1)
+          let p = progress n (rank (r.0.state n)) a h refl in
+          let later = stop fuel p.0 (omega p.2) in (later.0, omega (p.1, later.1), later.2)
     ]
 
+    pub later_quiet : (n : ℕ) → (m : ℕ) × (n ≤ m) × Quiet G (r.0.state m)
+    later_quiet n = stop (rank (r.0.state n)) n omega
+
     pub quiescent : (m : ℕ) × Quiet G (r.0.state m)
-    quiescent = stop (rank (r.0.state 0)) 0 omega
+    quiescent = let p = later_quiet 0 in (p.0, p.2)
+
+  pub quiet_ends : (r : Fragment (protocol G cmp)) (n : ℕ) → Quiet G (r.state n) → EndsAt r n
+  quiet_ends r n q m le =
+      elim (walk r (Quiet G) (λ _. ⊥) (λ s t a p st. absurd (p a st.0)) n q (m - n)) [
+        | inl bad ↦ absurd bad.1
+        | inr still ↦ pause (r.act m) (r.next m) (subst (Quiet G) (ap r.state omega) still)
+      ]
+    where
+      pause : (o : Option Task)
+          → StepOrPause (protocol G cmp) (r.state m) o (r.state (suc m))
+          → Quiet G (r.state m)
+          → o ≡ none
+      pause none st p = refl
+      pause (some a) st p = absurd (p a st.0)

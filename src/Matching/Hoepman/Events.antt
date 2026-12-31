@@ -5,7 +5,7 @@
 -- may have been in flight before either was processed.
 from Prim.Native.Nat use ℕ
 from distributed.Matching.Hoepman.Choice use
-    Chosen, Committed, Heard, Order, cell_eq, choose, chosen_dec, keeps, reject, request, unique
+    Chosen, Committed, Heard, Order, cell_eq, choose, chosen_dec, drop, keeps, request, unique
 from distributed.Matching.Hoepman.Progress use Quiet
 from distributed.Matching.Hoepman.Protocol use
     Ready, Safe, State, Task, advance, grows, old_commit, opposite, peer
@@ -44,8 +44,9 @@ mod _ (G : Graph) (cmp : Order G) where
   first_commit s a t = elim (choose G cmp t.mail a.0) [
     | inr empty ↦ inr λ e p. empty e p.0.0.0 p.0.0.1
     | inl (e, c) ↦ elim (cell_eq (t.mail a.0 (some e)) (some request)) [
-      | no n ↦ inr λ f p. n (subst (λ g. Heard t.mail a.0 g request)
-          (unique G t.mail a.0 f e p.0.0 c) p.0.1)
+      | no n ↦
+          inr λ f p.
+            n (subst (λ g. Heard t.mail a.0 g request) (unique G t.mail a.0 f e p.0.0 c) p.0.1)
       | yes r ↦ elim (joined_dec s e) [
         | no n ↦ inl (e, ((c, r), n))
         | yes old ↦ inr λ f p. p.1 (subst (Joined G s) (unique G t.mail a.0 e f c p.0.0) old)
@@ -59,9 +60,7 @@ mod _ (G : Graph) (cmp : Order G) where
 
   abbrev pub events : State → List Task → List Edge
   events s [] = []
-  events s (a ∷ xs) =
-      let t = advance G cmp s a in
-      log s a t (first_commit s a t) (events t xs)
+  events s (a ∷ xs) = let t = advance G cmp s a in log s a t (first_commit s a t) (events t xs)
 
   mod _ (s : State) (a : Task) (r : Ready G s a) where
     abbrev t : State
@@ -91,17 +90,21 @@ mod _ (G : Graph) (s : State) (h : Safe G s) where
       let opp = opposite y e iy (G.bounds e orig).0 in
       let iy' = opp.0 in
       let sent = (h.0 y e orig iy).0 b in
-      let live : ¬ Heard s.mail (peer y e) e reject =
-        λ d. let clash = h.1 (peer y e) e orig iy' reject d in
-            cc (clash, opp.1, sent) in
+      let live : ¬ Heard s.mail (peer y e) e drop =
+        λ d. let clash = h.1 (peer y e) e orig iy' drop d in cc (clash, opp.1, sent) in
       let other = (h.0 (peer y e) e orig iy').1 (h.1 y e orig iy request j.1.1) live in
       elim (ℕ_discrete x y) [
         | yes eq ↦ subst (λ z. Chosen G s.mail z e) (sym eq) b
         | no n ↦ subst (λ z. Chosen G s.mail z e) (ends x y i iy n opp.0 opp.2) other
       ]
     where
-      ends : (u v : ℕ) → Incident u e → Incident v e → ¬ (u ≡ v) →
-          Incident (peer v e) e → ¬ (peer v e ≡ v) → peer v e ≡ u
+      ends : (u v : ℕ)
+          → Incident u e
+          → Incident v e
+          → ¬ (u ≡ v)
+          → Incident (peer v e) e
+          → ¬ (peer v e ≡ v)
+          → peer v e ≡ u
       ends u v p q n k m = grind
 
   pub exclusive : (e f : Edge) → Joined G s e → Joined G s f → Touch e f → e ≡ f
@@ -110,10 +113,11 @@ mod _ (G : Graph) (s : State) (h : Safe G s) where
   exclusive e f j k (inr i) =
       unique G s.mail e.1 e f (both_choose e j e.1 (inr refl)) (both_choose f k e.1 i)
 
-  pub agrees : Quiet G s → (e : Edge) → Joined G s e →
-      (x : ℕ) → Incident x e → Committed G s.mail x e
+  pub agrees :
+      Quiet G s → (e : Edge) → Joined G s e → (x : ℕ) → Incident x e → Committed G s.mail x e
   agrees q e j x i =
       let orig = j.1.0.0 in
       let iy = (opposite x e i (G.bounds e orig).0).0 in
-      (both_choose e j x i, delivered G s h q x e orig i request
-        ((h.0 (peer x e) e orig iy).0 (both_choose e j (peer x e) iy)))
+      (both_choose e j x i,
+        delivered G s h q x e orig i request
+          ((h.0 (peer x e) e orig iy).0 (both_choose e j (peer x e) iy)))

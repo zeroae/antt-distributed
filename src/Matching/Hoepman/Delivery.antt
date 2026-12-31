@@ -1,0 +1,117 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A run-level statement of reliable delivery, including the actual
+-- position of the receipt. Neither delivery nor uniqueness is a Step premise.
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from distributed.Matching.Hoepman.Choice use Heard, Message, Order
+from distributed.Matching.Hoepman.Progress use Reliable, later_quiet
+from distributed.Matching.Hoepman.Protocol use
+    Ready, Sent, State, Task, advance, elsewhere, one_send, opposite, peer, protocol, receive,
+    safety, task_eq, vacant, written
+from distributed.Matching.Hoepman.Termination use delivered
+from distributed.Matching.Sequential use Edge, Graph, Incident, Original
+from distributed.Transition.Temporal use Run, StepOrPause, run_invariant
+from native.Decide use dec_le, ℕ_discrete
+from std.Option use Option, none, none-ne-some, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (G : Graph) (cmp : Order G) (r : Run (protocol G cmp)) where
+  abbrev position : ℕ → State
+  position = r.0.state
+
+  abbrev Next : ℕ → Option Task → Type 0
+  Next n o = StepOrPause (protocol G cmp) (position n) o (position (suc n))
+
+  taken : (n : ℕ) (a : Task)
+      → r.0.act n ≡ some a
+      → Ready G (position n) a × (position (suc n) ≡ advance G cmp (position n) a)
+  taken n a eq = subst (Next n) eq (r.0.next n)
+
+  -- Each task starts with a vacant slot. Its own step fills it permanently.
+  vacant_before : (a : Task) (n m : ℕ) → n ≤ m → vacant (position m) a → vacant (position n) a
+  vacant_before a n zero le free = subst (λ k. vacant (position k) a) omega free
+  vacant_before a n (suc m) le free = elim (ℕ_discrete n (suc m)) [
+    | yes eq ↦ rw eq free
+    | no d ↦ vacant_before a n m omega (back (r.0.act m) (r.0.next m))
+  ]
+    where
+      back : (o : Option Task) → Next m o → vacant (position m) a
+      back none eq = subst (λ s. vacant s a) (sym eq) free
+      back (some b) st = elim (task_eq a b) [
+        | yes eq ↦ subst (vacant (position m)) (sym eq) st.0.1
+        | no d ↦ sym (elsewhere (position m) b a d) ∙ subst (λ s. vacant s a) st.1 free
+      ]
+
+  before : (a : Task) (n m : ℕ) → r.0.act n ≡ some a → vacant (position m) a → m ≤ n
+  before a n m act free =
+      let st = taken n a act in
+      elim (dec_le m n) [
+        | yes le ↦ le
+        | no d ↦ absurd (st.0.2 (
+              sym (written (position n) a)
+              ∙ subst (λ s. vacant s a) st.1 (vacant_before a (suc n) m omega free)))
+      ]
+
+  pub task_once : (a : Task) (n m : ℕ) → r.0.act n ≡ some a → r.0.act m ≡ some a → n ≡ m
+  task_once a n m p q = omega (before a n m p (taken m a q).0.1, before a m n q (taken n a p).0.1)
+
+  -- Locate the receipt that wrote this cell, walking back through pauses
+  -- and unrelated actions. No unbounded search or choice is needed.
+  find : (a : Task) (v : Message) (m : ℕ)
+      → (position m).mail a.0 a.1 ≡ some v
+      → (k : ℕ) × (r.0.act k ≡ some a) × ((position (suc k)).mail a.0 a.1 ≡ some v)
+  find a v zero p = absurd (none-ne-some v (subst (λ s. s.mail a.0 a.1 ≡ some v) r.1 p))
+  find a v (suc m) p = go (r.0.act m) refl (r.0.next m) (find a v m)
+    where
+      go : (o : Option Task)
+          → r.0.act m ≡ o
+          → Next m o
+          → ((position m).mail a.0 a.1 ≡ some v
+              → (k : ℕ) × (r.0.act k ≡ some a) × ((position (suc k)).mail a.0 a.1 ≡ some v))
+          → (k : ℕ) × (r.0.act k ≡ some a) × ((position (suc k)).mail a.0 a.1 ≡ some v)
+      go none eq st ih = ih (subst (λ s. s.mail a.0 a.1 ≡ some v) (sym st) p)
+      go (some b) eq st ih = elim (task_eq a b) [
+        | yes same ↦ (m, subst (λ t. r.0.act m ≡ some t) (sym same) eq, p)
+        | no d ↦
+            ih (sym (elsewhere (position m) b a d) ∙ subst (λ s. s.mail a.0 a.1 ≡ some v) st.1 p)
+      ]
+
+  pub sent_forever : (x : ℕ) (e : Edge)
+      → Original G e
+      → Incident x e
+      → (v : Message) (n m : ℕ) → n ≤ m
+      → Sent (position n) x e v
+      → Sent (position m) x e v
+  sent_forever x e i j v n zero le p = subst (λ k. Sent (position k) x e v) omega p
+  sent_forever x e i j v n (suc m) le p = elim (ℕ_discrete n (suc m)) [
+    | yes eq ↦ subst (λ k. Sent (position k) x e v) eq p
+    | no d ↦ forward (r.0.act m) (r.0.next m) (sent_forever x e i j v n m omega p)
+  ]
+    where
+      forward :
+          (o : Option Task) → Next m o → Sent (position m) x e v → Sent (position (suc m)) x e v
+      forward none eq old = subst (λ s. Sent s x e v) eq old
+      forward (some a) st old =
+          subst (λ s. Sent s x e v) (sym st.1)
+            (one_send G cmp (position m) a st.0 (run_invariant (safety G cmp) r m).0 x e i j v old)
+
+  pub delivery :
+      Reliable G cmp r.0
+      → (n x : ℕ) (e : Edge) → Original G e
+      → Incident x e
+      → (v : Message) → Sent (position n) (peer x e) e v
+      → (position n).mail x (some e) ≡ none
+      → (k : ℕ) × (n ≤ k)
+        × (r.0.act k ≡ some (receive x e))
+        × Heard (position (suc k)).mail x e v
+        × ((j : ℕ) → r.0.act j ≡ some (receive x e) → j ≡ k)
+  delivery fair n x e i j v sent free =
+      let stop = later_quiet G cmp r fair n in
+      let final =
+        sent_forever (peer x e) e i (opposite x e j (G.bounds e i).0).0 v n stop.0 stop.1 sent in
+      let got =
+        delivered G (position stop.0) (run_invariant (safety G cmp) r stop.0) stop.2 x e i j v
+          final in
+      let hit = find (receive x e) v stop.0 got in
+      (hit.0, before (receive x e) hit.0 n hit.1 free, hit.1, hit.2,
+        λ k act. task_once (receive x e) k hit.0 act hit.1)

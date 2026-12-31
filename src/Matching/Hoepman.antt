@@ -1,15 +1,26 @@
 -- SPDX-License-Identifier: Apache-2.0
 
+-- Hoepman (2004), Protocol 2.2. Supply a shared weight comparison with
+-- lexicographic tie-breaking, or use distributed_classical.Hoepman.ranked.
+-- The input to hoepman_half is a run and weak fairness of each start
+-- and receipt. Its output gives a final position and certifies the log
+-- of first commitments in the prefix through that position.
 pub mod Choice
-pub from distributed.Matching.Hoepman.Choice use Committed, Started, commit, Order, tied_order, candidate, awake
 pub mod Protocol
-pub from distributed.Matching.Hoepman.Protocol use protocol, initial, play, execute, start, receive
-pub from distributed.Matching.Hoepman.Protocol use Task
 pub mod Progress
-pub from distributed.Matching.Hoepman.Progress use Quiet, quiescent, quiet_dec, Reliable, reliable_execution
 pub mod Termination
-pub from distributed.Matching.Hoepman.Termination use Finished, terminates
+pub mod Delivery
 pub mod Events
-pub from distributed.Matching.Hoepman.Events use events
 pub mod Refinement
-pub from distributed.Matching.Hoepman.Refinement use Outcome, hoepman_half, certify
+pub from distributed.Matching.Hoepman.Choice use
+    Below, Chosen, Committed, Heard, Inbox, Lex, Live, Message, Order, Started, awake, candidate,
+    commit, drop, lex_order, request, tied_order
+pub from distributed.Matching.Hoepman.Delivery use delivery, sent_forever, task_once
+pub from distributed.Matching.Hoepman.Events use Joined, agrees, events
+pub from distributed.Matching.Hoepman.Progress use
+    Quiet, Reliable, quiescent, quiet_dec, quiet_ends, reliable_execution
+pub from distributed.Matching.Hoepman.Protocol use
+    Ready, Safe, Sent, State, Task, advance, execute, initial, one_send, peer, play, protocol,
+    queue, receipt, receive, receive_step, safety, send_step, start
+pub from distributed.Matching.Hoepman.Refinement use Outcome, certify, hoepman_half
+pub from distributed.Matching.Hoepman.Termination use Finished, Unmatched, terminates, unmatched

@@ -4,7 +4,7 @@
 -- among edges of equal weight. The first projection forgets the tie-break.
 from Prim.Native.Nat use ℕ, ◌≤◌
 from distributed.Matching.Sequential use Edge, Edges, Graph, Incident, Original, incident_dec
-from distributed.Network.Channel use InList, here, there, in_cons_inv
+from distributed.Network.Channel use InList, here, in_cons_inv, there
 from native.Decide use dec_le, ℕ_discrete
 from reals.Dedekind.RealField use ℝ_field
 from reals.Field.CompleteField use ◌≤◌ as ◌≤ℝ◌
@@ -24,10 +24,7 @@ lex_order e f = elim (dec_le e.0 f.0) [
   | no n ↦ inr (omega, λ eq. absurd omega)
   | yes p ↦ elim (dec_le f.0 e.0) [
     | no n ↦ inl (p, λ eq. absurd omega)
-    | yes q ↦ elim (dec_le e.1 f.1) [
-      | yes k ↦ inl (p, λ _. k)
-      | no n ↦ inr (q, λ _. omega)
-    ]
+    | yes q ↦ elim (dec_le e.1 f.1) [ yes k ↦ inl (p, λ _. k) | no n ↦ inr (q, λ _. omega) ]
   ]
 ]
 
@@ -55,8 +52,7 @@ mod _ (G : Graph) where
       let p = a.1 b.0 in
       let q = b.1 a.0 in
       let i : e.0 ≡ f.0 = omega (p.0, q.0) in
-      let j : e.1 ≡ f.1 = omega (p.1 i, q.1 (sym i)) in
-      rw (i, j)
+      let j : e.1 ≡ f.1 = omega (p.1 i, q.1 (sym i)) in rw (i, j)
 
   pub transitive : (e f g : Edge) → Below e f → Below f g → Below e g
   transitive e f g a b = (≤_trans _ _ _ a.0 b.0, ties)
@@ -71,41 +67,38 @@ mod _ (G : Graph) where
   abbrev pub Best : (P : Edges) → List Edge → Edge → Type 0
   Best P es e = InList e es × P e × ((f : Edge) → InList f es → P f → Below f e)
 
-  abbrev pub highest : Order → (P : Edges) → ((e : Edge) → Dec (P e)) → (es : List Edge)
-      → ((e : Edge) × Best P es e) ⊎ ((e : Edge) → InList e es → ¬ P e)
+  abbrev pub highest :
+      Order
+      → (P : Edges) → ((e : Edge) → Dec (P e))
+      → (es : List Edge) → ((e : Edge) × Best P es e) ⊎ ((e : Edge) → InList e es → ¬ P e)
   highest cmp P test [] = inr λ e h. elim h [ ]
   highest cmp P test (e ∷ es) = elim (highest cmp P test es) [
     | inr empty ↦ elim (test e) [
-      | no n ↦ inr λ f h p. elim (in_cons_inv h) [
-        | inl eq ↦ n (subst P eq p)
-        | inr i ↦ empty f i p
-      ]
-      | yes p ↦ inl (e, (here, p, λ f h q. elim (in_cons_inv h) [
-        | inl eq ↦ rw eq (below_self e)
-        | inr i ↦ absurd (empty f i q)
-      ]))
+      | no n ↦ inr λ f h p. elim (in_cons_inv h) [ inl eq ↦ n (subst P eq p) | inr i ↦ empty f i p ]
+      | yes p ↦ inl (e, (here, p,
+          λ f h q. elim (in_cons_inv h) [
+            | inl eq ↦ rw eq (below_self e)
+            | inr i ↦ absurd (empty f i q)
+          ]))
     ]
     | inl (f, b) ↦ elim (test e) [
-      | no n ↦ inl (f, (there b.0, b.1, λ g h q. elim (in_cons_inv h) [
-        | inl eq ↦ absurd (n (subst P eq q))
-        | inr i ↦ b.2 g i q
-      ]))
+      | no n ↦ inl (f, (there b.0, b.1,
+          λ g h q. elim (in_cons_inv h) [ inl eq ↦ absurd (n (subst P eq q)) | inr i ↦ b.2 g i q ]))
       | yes p ↦ elim (cmp e f) [
-        | inl le ↦ inl (f, (there b.0, b.1, λ g h q. elim (in_cons_inv h) [
-          | inl eq ↦ rw eq le
-          | inr i ↦ b.2 g i q
-        ]))
-        | inr le ↦ inl (e, (here, p, λ g h q. elim (in_cons_inv h) [
-          | inl eq ↦ rw eq (below_self e)
-          | inr i ↦ transitive g f e (b.2 g i q) le
-        ]))
+        | inl le ↦ inl (f, (there b.0, b.1,
+            λ g h q. elim (in_cons_inv h) [ inl eq ↦ rw eq le | inr i ↦ b.2 g i q ]))
+        | inr le ↦ inl (e, (here, p,
+            λ g h q. elim (in_cons_inv h) [
+              | inl eq ↦ rw eq (below_self e)
+              | inr i ↦ transitive g f e (b.2 g i q) le
+            ]))
       ]
     ]
   ]
 
 pub data Message : Type 0 where
   request : Message
-  reject : Message
+  drop : Message
 
 -- Each node stores one start flag (key none) and its received messages,
 -- indexed by incident edge. The flag uses the same occupied-slot encoding.
@@ -122,14 +115,20 @@ Started s x = s x none ≡ some request
 abbrev pub Heard : Inbox → ℕ → Edge → Message → Type 0
 Heard s x e m = s x (some e) ≡ some m
 
+-- Before commitment, the live original edges are the remaining neighbors.
+-- A finished node retains this bookkeeping to identify its partner. Its
+-- late deliveries preserve that partner (keeps) and the existing sends.
 abbrev pub Live : Inbox → ℕ → Edges
-Live s x e = Started s x × Incident x e × (¬ Heard s x e reject)
+Live s x e = Started s x × Incident x e × (¬ Heard s x e drop)
+
+pub request_ne_drop : ¬ (request ≡ drop)
+request_ne_drop p = cc
 
 abbrev pub msg_eq : Discrete Message
 msg_eq request request = yes refl
-msg_eq request reject = no λ p. cc
-msg_eq reject request = no λ p. cc
-msg_eq reject reject = yes refl
+msg_eq request drop = no request_ne_drop
+msg_eq drop request = no λ p. request_ne_drop (sym p)
+msg_eq drop drop = yes refl
 
 abbrev pub cell_eq : Discrete (Option Message)
 cell_eq = Option.discrete msg_eq
@@ -139,7 +138,7 @@ live_dec s x e = elim (cell_eq (s x none) (some request)) [
   | no n ↦ no λ p. n p.0
   | yes a ↦ elim (incident_dec x e) [
     | no n ↦ no λ p. n p.1
-    | yes i ↦ elim (cell_eq (s x (some e)) (some reject)) [
+    | yes i ↦ elim (cell_eq (s x (some e)) (some drop)) [
       | no n ↦ yes (a, i, n)
       | yes d ↦ no λ p. p.2 d
     ]
@@ -150,7 +149,11 @@ mod _ (G : Graph) where
   abbrev pub Chosen : Inbox → ℕ → Edge → Type 0
   Chosen s x = Best G (Live s x) G.edges
 
-  abbrev pub choose : Order G → (s : Inbox) (x : ℕ)
+  -- The incident filter precedes every weight comparison. At x the
+  -- search consults only the x row of the inbox and local edge weights.
+  abbrev pub choose :
+      Order G
+      → (s : Inbox) (x : ℕ)
       → ((e : Edge) × Chosen s x e) ⊎ ((e : Edge) → Original G e → ¬ Live s x e)
   choose cmp s x = highest G cmp (Live s x) (live_dec s x) G.edges
 
@@ -193,23 +196,24 @@ abbrev pub Extends : Inbox → Inbox → Type 0
 Extends s t = (x : ℕ) (k : Option Edge) (m : Message) → s x k ≡ some m → t x k ≡ some m
 
 mod _ (G : Graph) (s t : Inbox) (inc : Extends s t) (x : ℕ) where
-  pub retains : (e : Edge) → Chosen G s x e → ¬ Heard t x e reject → Chosen G t x e
+  pub retains : (e : Edge) → Chosen G s x e → ¬ Heard t x e drop → Chosen G t x e
   retains e c live = (c.0, (inc x none request c.1.0, c.1.1, live),
-      λ f orig p. c.2 f orig (c.1.0, p.1, λ d. p.2 (inc x (some f) reject d)))
+      λ f orig p. c.2 f orig (c.1.0, p.1, λ d. p.2 (inc x (some f) drop d)))
 
   pub keeps : (e : Edge) → Committed G s x e → Committed G t x e
-  keeps e c =
-      let r = inc x (some e) request c.1 in
-      (retains e c.0 (λ d. cc (r, d)), r)
+  keeps e c = let r = inc x (some e) request c.1 in (retains e c.0 λ d. cc (r, d), r)
 
   pub keeps_other : (e : Edge) → Other G s x e → Other G t x e
   keeps_other e o = (o.0, keeps o.0 o.1, o.2)
 
 pub commit : (G : Graph) (cmp : Order G) (s : Inbox) (x : ℕ) (e : Edge)
-    → candidate G cmp s x ≡ some e → Heard s x e request → Committed G s x e
+    → candidate G cmp s x ≡ some e
+    → Heard s x e request
+    → Committed G s x e
 commit G cmp s x e eq r = (go (choose G cmp s x) eq, r)
   where
     go : (c : ((f : Edge) × Chosen G s x f) ⊎ ((f : Edge) → Original G f → ¬ Live s x f))
-        → (elim c [ inl (f, _) ↦ some f | inr _ ↦ none ]) ≡ some e → Chosen G s x e
+        → (elim c [ inl (f, _) ↦ some f | inr _ ↦ none ]) ≡ some e
+        → Chosen G s x e
     go (inl (f, b)) p = subst (Chosen G s x) (Option.some-injective f e p) b
     go (inr n) p = absurd (Option.none-ne-some e p)
