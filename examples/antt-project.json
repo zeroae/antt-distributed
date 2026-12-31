@@ -2,6 +2,7 @@
   "name": "distributed_examples",
   "mounts": {
     "std": ".antt/lib",
+    "reals": ".antt/lib/reals",
     "native": ".antt/lib/native",
     "distributed": ".."
   },

@@ -2,6 +2,7 @@
   "name": "distributed",
   "mounts": {
     "std": ".antt/lib",
+    "reals": ".antt/lib/reals",
     "native": ".antt/lib/native"
   },
   "native-extensions": ["nat"]

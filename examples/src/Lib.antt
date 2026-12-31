@@ -22,3 +22,4 @@ pub mod WaitForLock
 pub mod Reduction
 pub mod LiptonEX1
 pub mod LiptonEX4
+pub mod Auction

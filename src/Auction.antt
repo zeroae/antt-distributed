@@ -1,0 +1,910 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Bertsekas and Castañon (1991), §§2–3. Both sides of the matching are numbered
+-- from 0 to n − 1. Only admissible benefits enter bids and assignment values.
+pub mod Sums
+from Prim.Native.Nat use max as maxℕ, suc, zero, ℕ, ◌+◌ as ◌+ℕ◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from distributed.Auction.Sums use
+    at_index, extend, total, total_add, total_const, total_gain, total_mono, total_nonneg,
+    total_scale, total_single, total_zero, transpose
+from distributed.Transition.LTS use InductiveInvariant, LTS
+from distributed.Transition.Temporal use Run, StepOrPause, run_invariant
+from distributed.Transition.Unpaused use
+    NextItem, first_mark_prop, item_or_pause, mark, marked, next_item, unmarked
+from native.Decide use Fin-discrete, dec_le, dec_lt, le_ind
+from native.Fin use Fin, is_lt, mk, val_path
+from native.Nat use le-max_left, le-max_right
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use inv, max, min, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use
+    <_of_gap, add-mul, add-neg, add-zero, add_comm, add_mono, le-min, max-le, mul-inv, mul_assoc,
+    mul_comm, not-≤_of_<, one-mul, zero-add, zero-mul, ≤_of_<, ≤_refl, ≤_trans
+from reals.Field.Size use
+    add_nonneg, below_whole, mul_mono, whole-add, whole-suc, whole_mono, whole_nonneg
+from reals.Field.Solve use algebra, alike, fold-rat, follows, lin, over, reify, ring, ◌&◌
+from reals.Field.Strict use zero-lt-one
+from reals.Field.Sum use sum
+from std.Logic use if_neg, if_pos, inl, inr, ite, ∥∥₁_elim, ◌≢◌, ◌⊎◌
+from std.Option use Option, discrete, none, none-ne-some, some, some-injective
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub record Problem (n : ℕ) : Type 1 where
+  pub allowed : Fin n → Fin n → Type 0
+  pub two_allowed : (i : Fin n) → (j k : Fin n) × allowed i j × allowed i k × (j ≢ k)
+  pub benefit : Fin n → Fin n → ℝ
+  pub ε : ℝ
+  pub positive : 𝟘 < ε
+
+pub record State (n : ℕ) : Type 1 where
+  pub price : Fin n → ℝ
+  pub owner : Fin n → Option (Fin n)
+
+-- Comparing with each allowed k expresses (16) without deciding a maximum of reals.
+abbrev pub NearBest : {n : ℕ} → Problem n → (Fin n → ℝ) → Fin n → Fin n → Type 0
+NearBest P p i j = (k : Fin _) → P.allowed i k → P.benefit i k - p k ≤ P.benefit i j - p j + P.ε
+
+pub record Safe {n : ℕ} (P : Problem n) (s : State n) : Type 1 where
+  pub admissible : (i j : Fin n) → s.owner j ≡ some i → P.allowed i j
+  pub unique : (i j k : Fin n) → s.owner j ≡ some i → s.owner k ≡ some i → j ≡ k
+  pub slack : (i j : Fin n) → s.owner j ≡ some i → NearBest P s.price i j
+
+abbrev pub Unassigned : {n : ℕ} → State n → Fin n → Type 0
+Unassigned s i = (j : Fin _) → s.owner j ≢ some i
+
+-- The two clocks exist even at a pause. Neither has to be monotone in t.
+pub record Reads (n t : ℕ) : Type 0 where
+  pub τ : Fin n → Fin n → ℕ
+  pub later : Fin n → Fin n → ℕ
+  pub ordered : (i j : Fin n) → τ i j ≤ℕ later i j
+  pub past : (i j : Fin n) → later i j ≤ℕ t
+
+-- A batch is one action. No batch means R(t) is empty. Only the entries of
+-- choice and other for ready people matter, even when fewer actually submit.
+pub record Batch (n : ℕ) : Type 1 where
+  pub ready : Fin n → Type 0
+  pub submit : Fin n → Type 0
+  pub selected : (i : Fin n) → submit i → ready i
+  pub nonempty : (i : Fin n) × submit i
+  pub choice : Fin n → Fin n
+  pub other : Fin n → Fin n
+
+mod _ {n : ℕ} (P : Problem n) (σ : ℕ → State n) (t : ℕ) (r : Reads n t) (b : Batch n) where
+  -- Equations (8)–(11). The runner-up excludes the original choice even if
+  -- that choice no longer maximizes net value at the second observation.
+  abbrev pub second : Fin n → ℝ
+  second i = P.benefit i (b.other i) - (σ (r.later i (b.other i))).price (b.other i)
+
+  abbrev pub bid : Fin n → ℝ
+  bid i = P.benefit i (b.choice i) - second i + P.ε
+
+  pub record ReadyBid (i : Fin n) : Type 0 where
+    pub free : Unassigned (σ t) i
+    pub allowed : P.allowed i (b.choice i)
+    pub best : (k : Fin n)
+        → P.allowed i k
+        → P.benefit i k - (σ (r.τ i k)).price k
+          ≤ P.benefit i (b.choice i) - (σ (r.τ i (b.choice i))).price (b.choice i)
+    pub alternative : P.allowed i (b.other i)
+    pub distinct : b.other i ≢ b.choice i
+    pub second_best : (k : Fin n)
+        → P.allowed i k
+        → k ≢ b.choice i
+        → P.benefit i k - (σ (r.later i k)).price k ≤ second i
+
+  -- Equations (12)–(15). Equality belongs to acceptance. The constructors record
+  -- the comparison made, without assuming decidable order on the reals.
+  abbrev pub Highest : Fin n → Fin n → Type 0
+  Highest j i =
+      b.submit i × (b.choice i ≡ j) × ((l : Fin n) → b.submit l → b.choice l ≡ j → bid l ≤ bid i)
+
+  pub data Update (u : State n) (j : Fin n) : Type 1 where
+    no_bid :
+        ((i : Fin n) → b.submit i → b.choice i ≢ j)
+        → u.price j ≡ (σ t).price j
+        → u.owner j ≡ (σ t).owner j
+        → Update u j
+    rejected : (i : Fin n)
+        → Highest j i
+        → bid i < (σ t).price j + P.ε
+        → u.price j ≡ (σ t).price j
+        → u.owner j ≡ (σ t).owner j
+        → Update u j
+    accepted : (i : Fin n)
+        → Highest j i
+        → (σ t).price j + P.ε ≤ bid i
+        → u.price j ≡ bid i
+        → u.owner j ≡ some i
+        → Update u j
+
+  pub record Round (u : State n) : Type 1 where
+    pub bids : (i : Fin n) → b.ready i → ReadyBid i
+    pub update : (j : Fin n) → Update u j
+
+-- Time is on the action, so a pause can keep exactly the same state. StepAt
+-- pins both that timestamp and the price history to this position of this run.
+abbrev pub auction : {n : ℕ} → Problem n → (ℕ → State n) → ((t : ℕ) → Reads n t) → LTS {1, 1}
+auction {n} P σ reads = record {
+  State = State n;
+  Action = ℕ × Batch n;
+  Init = Safe P;
+  Step = λ s a u. (s ≡ σ a.0) × Round P σ a.0 (reads a.0) a.1 u;
+}
+
+abbrev pub timed : {n : ℕ} → ℕ → Option (Batch n) → Option (ℕ × Batch n)
+timed t none = none
+timed t (some b) = some (t, b)
+
+abbrev pub StepAt :
+    {n : ℕ} → Problem n → (ℕ → State n) → ((t : ℕ) → Reads n t) → ℕ → Option (Batch n) → Type 1
+StepAt P σ reads t a = StepOrPause (auction P σ reads) (σ t) (timed t a) (σ (suc t))
+
+pub record AuctionRun {n : ℕ} (P : Problem n) : Type 1 where
+  pub state : ℕ → State n
+  pub reads : (t : ℕ) → Reads n t
+  pub act : ℕ → Option (Batch n)
+  pub initial : Safe P (state 0)
+  pub next : (t : ℕ) → StepAt P state reads t (act t)
+
+abbrev pub as_run : {n : ℕ} {P : Problem n} (r : AuctionRun P) → Run (auction P r.state r.reads)
+as_run r = (record { state = r.state; act = λ t. timed t (r.act t); next = r.next }, r.initial)
+
+-- Prices are monotone by (15) alone. In particular the proof does not need
+-- the slackness invariant or the eventual freshness of the observations.
+raise_price : (p ε : ℝ) → 𝟘 < ε → p ≤ p + ε
+raise_price p ε h = rw (add_comm p ε) (rw (zero-add p) at (add_mono ℝ 𝟘 ε p (≤_of_< _ _ h)))
+
+mod _ {n : ℕ} {P : Problem n} {σ : ℕ → State n} {t : ℕ} {r : Reads n t} {b : Batch n}
+    {u : State n} where
+  price_step : {j : Fin n} → Update P σ t r b u j → (σ t).price j ≤ u.price j
+  price_step (no_bid _ p _) = rw p (≤_refl _)
+  price_step (rejected _ _ _ p _) = rw p (≤_refl _)
+  price_step (accepted _ _ h p _) = rw p (≤_trans _ _ _ (raise_price _ P.ε P.positive) h)
+
+abbrev pub MonotonePrices : {n : ℕ} → (ℕ → State n) → Type 0
+MonotonePrices σ = (s t : ℕ) → s ≤ℕ t → (j : Fin _) → (σ s).price j ≤ (σ t).price j
+
+pub prices_mono : {n : ℕ} {P : Problem n} (r : AuctionRun P) → MonotonePrices r.state
+prices_mono {n} {P} r s t h j =
+    le_ind (λ k. (r.state s).price j ≤ (r.state k).price j) (≤_refl _)
+      (λ k l ih. ≤_trans _ _ _ ih (next k (r.act k) (r.next k))) t h
+  where
+    next : (k : ℕ) (a : Option (Batch n))
+        → StepAt P r.state r.reads k a
+        → (r.state k).price j ≤ (r.state (suc k)).price j
+    next k none eq = rw (ap (λ x. x.price j) eq) (≤_refl _)
+    next k (some b) st = price_step (st.1.update j)
+
+net_falls : (a p q : ℝ) → p ≤ q → a - q ≤ a - p
+net_falls = over (algebra ℝ) 3 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+
+paid : (a w ε : ℝ) → a - (a - w + ε) + ε ≡ w
+paid = over (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+mod _ {n : ℕ} {P : Problem n} {σ : ℕ → State n} {t : ℕ} {r : Reads n t} {b : Batch n}
+    {u : State n} where
+  -- An owner was retained at the same price or submitted the winning bid.
+  abbrev Origin : Fin n → Fin n → Type 1
+  Origin i j =
+      ((σ t).owner j ≡ some i) × (u.price j ≡ (σ t).price j)
+      ⊎ (b.submit i × (b.choice i ≡ j) × (u.price j ≡ bid P σ t r b i))
+
+  origin : (i j : Fin n) → Update P σ t r b u j → u.owner j ≡ some i → Origin i j
+  origin i j (no_bid _ p o) h = inl (sym o ∙ h, p)
+  origin i j (rejected _ _ _ p o) h = inl (sym o ∙ h, p)
+  origin i j (accepted l win _ p o) h =
+      subst (λ x. Origin x j) (some-injective l i (sym o ∙ h)) (inr (win.0, win.1, p))
+
+  kept_or_won : (old : Safe P (σ t)) (st : Round P σ t r b u) → MonotonePrices σ → Safe P u
+  kept_or_won old st mono = record {
+    admissible = λ i j h. allowed i j (origin i j (st.update j) h);
+    unique = λ i j k h g. unique i j k (origin i j (st.update j) h) (origin i k (st.update k) g);
+    slack = λ i j h. slack i j (origin i j (st.update j) h);
+  }
+    where
+      ready : (i : Fin n) → b.submit i → ReadyBid P σ t r b i
+      ready i h = st.bids i (b.selected i h)
+
+      allowed : (i j : Fin n) → Origin i j → P.allowed i j
+      allowed i j (inl h) = old.admissible i j h.0
+      allowed i j (inr h) = subst (P.allowed i) h.1 (ready i h.0).allowed
+
+      unique : (i j k : Fin n) → Origin i j → Origin i k → j ≡ k
+      unique i j k (inl h) (inl g) = old.unique i j k h.0 g.0
+      unique i j k (inl h) (inr g) = absurd ((ready i g.0).free j h.0)
+      unique i j k (inr h) (inl g) = absurd ((ready i h.0).free k g.0)
+      unique i j k (inr h) (inr g) = sym h.1 ∙ g.1
+
+      won : (i : Fin n)
+          → ReadyBid P σ t r b i
+          → u.price (b.choice i) ≡ bid P σ t r b i
+          → NearBest P u.price i (b.choice i)
+      won i d p k a = elim (Fin-discrete n k (b.choice i)) [
+        | yes e ↦ rw e (raise_price _ _ P.positive)
+        | no ne ↦
+            rw (p, paid)
+              (≤_trans _ _ _
+                (net_falls _ _ _
+                  (≤_trans _ _ _ (mono _ t (r.past i k) k) (price_step (st.update k))))
+                (d.second_best k a ne))
+      ]
+
+      slack : (i j : Fin n) → Origin i j → NearBest P u.price i j
+      slack i j (inl h) = λ k a.
+          rw h.1
+            (≤_trans _ _ _ (net_falls _ _ _ (price_step (st.update k))) (old.slack i j h.0 k a))
+      slack i j (inr h) = rw (← h.1) (won i (ready i h.0) (ap u.price h.1 ∙ h.2))
+
+pub safe_at : {n : ℕ} {P : Problem n} (r : AuctionRun P) (t : ℕ) → Safe P (r.state t)
+safe_at {P} r = run_invariant inv (as_run r)
+  where
+    inv : InductiveInvariant (auction P r.state r.reads) (Safe P)
+    inv = record {
+      init_holds = λ s h. h;
+      step_preserves = λ s u a old st. kept_or_won (subst (Safe P) st.0 old) st.1 (prices_mono r);
+    }
+
+-- A complete assignment uses every person and object exactly once.
+-- It depends only on the admissible pairs, so it survives a change of units.
+pub record Assignment {n : ℕ} (A : Fin n → Fin n → Type 0) : Type 0 where
+  pub object : Fin n → Fin n
+  pub person : Fin n → Fin n
+  pub left : (i : Fin n) → person (object i) ≡ i
+  pub right : (j : Fin n) → object (person j) ≡ j
+  pub allowed : (i : Fin n) → A i (object i)
+
+abbrev pub Complete : {n : ℕ} → Problem n → Type 0
+Complete P = Assignment P.allowed
+
+abbrev pub CS : {n : ℕ} (P : Problem n) → Complete P → (Fin n → ℝ) → Type 0
+CS P S p = (i : Fin _) → NearBest P p i (S.object i)
+
+abbrev pub total_benefit : {n : ℕ} (P : Problem n) → Complete P → ℝ
+total_benefit P S = total λ i. P.benefit i (S.object i)
+
+-- Put p(j) at (person(j), j), zero elsewhere. Summing by person and by
+-- object gives the two orders of the price sum used in §2, equations (1)–(3).
+pub sum_prices : {n : ℕ} {A : Fin n → Fin n → Type 0} (S : Assignment A) (p : Fin n → ℝ)
+    → total (λ i. p (S.object i)) ≡ total p
+sum_prices {n} S p = sym (ap total (fun_ext row)) ∙ transpose matrix ∙ ap total (fun_ext column)
+  where
+    matrix : Fin n → Fin n → ℝ
+    matrix i j = ite (Fin-discrete n j (S.object i)) (p j) 𝟘
+
+    row : (i : Fin n) → total (matrix i) ≡ p (S.object i)
+    row i =
+        total_single (matrix i) (S.object i)
+          (λ j ne. if_neg (Fin-discrete n j (S.object i)) ne (p j) 𝟘)
+        ∙ if_pos (Fin-discrete n (S.object i) (S.object i)) refl (p (S.object i)) 𝟘
+
+    column : (j : Fin n) → total (λ i. matrix i j) ≡ p j
+    column j =
+        total_single (λ i. matrix i j) (S.person j)
+          (λ i ne.
+            if_neg (Fin-discrete n j (S.object i)) (λ h. ne (sym (S.left i) ∙ ap S.person (sym h)))
+              (p j) 𝟘)
+        ∙ if_pos (Fin-discrete n j (S.object (S.person j))) (sym (S.right j)) (p j) 𝟘
+
+benefit_with_prices : (a b p q ε : ℝ) → b - q ≤ a - p + ε → b + p ≤ a + ε + q
+benefit_with_prices = over (algebra ℝ) 5 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+
+cancel_price : (a b p : ℝ) → a + p ≤ b + p → a ≤ b
+cancel_price = over (algebra ℝ) 3 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+
+-- Any complete competitor, independently of the run or even its existence.
+pub benefit_bound : {n : ℕ} (P : Problem n) (S C : Complete P) (p : Fin n → ℝ)
+    → CS P S p
+    → total_benefit P C ≤ total_benefit P S + whole n * P.ε
+benefit_bound {n} P S C p cs =
+    cancel_price _ _ (total p)
+      (rw (total_add, total_add, total_add, total_const, sum_prices S p, sum_prices C p) at summed)
+  where
+    summed :
+        total (λ i. P.benefit i (C.object i) + p (S.object i))
+        ≤ total λ i. P.benefit i (S.object i) + P.ε + p (C.object i)
+    summed = total_mono _ _ λ i. benefit_with_prices _ _ _ _ _ (cs i (C.object i) (C.allowed i))
+
+-- Signed integers embedded in ℝ. A difference of naturals need not be
+-- normalized, and only benefits of admissible pairs need be integral.
+abbrev pub Integer : ℝ → Type 1
+Integer x = (a b : ℕ) × (x ≡ whole a - whole b)
+
+abbrev pub IntegerBenefits : {n : ℕ} → Problem n → Type 1
+IntegerBenefits P = (i j : Fin _) → P.allowed i j → Integer (P.benefit i j)
+
+integer_add : (x y : ℝ) → Integer x → Integer y → Integer (x + y)
+integer_add x y (a, b, h) (c, d, k) =
+    (a +ℕ c, b +ℕ d, rw (h, k, whole-add, whole-add) (group _ _ _ _))
+  where
+    group : (a b c d : ℝ) → a - b + (c - d) ≡ a + c - (b + d)
+    group = over (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+integer_total :
+    {n : ℕ} (P : Problem n) → IntegerBenefits P → (S : Complete P) → Integer (total_benefit P S)
+unfolding sum
+integer_total {n} P h S = go n omega
+  where
+    f : Fin n → ℝ
+    f i = P.benefit i (S.object i)
+
+    go : (m : ℕ) → m ≤ℕ n → Integer (sum (extend f) m)
+    go zero l = (0, 0, sym (add-neg 𝟘))
+    go (suc m) l =
+        let i = mk m l in
+        rw (at_index f i) (integer_add _ _ (go m omega) (h i (S.object i) (S.allowed i)))
+
+-- If the competitor is ahead, it is ahead by at least one original unit.
+integer_gap : (x y : ℝ) → Integer x → Integer y → (x ≤ y) ⊎ (y + 𝟙 ≤ x)
+integer_gap x y (a, b, h) (c, d, k) = rw (h, k) (choose (dec_le (a +ℕ d) (c +ℕ b)))
+  where
+    le : (a b c d : ℝ) → a + d ≤ c + b → a - b ≤ c - d
+    le = over (algebra ℝ) 4 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+
+    gap : (a b c d : ℝ) → c + b + 𝟙 ≤ a + d → c - d + 𝟙 ≤ a - b
+    gap = over (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+
+    choose :
+        Dec (a +ℕ d ≤ℕ c +ℕ b)
+        → (whole {R = ℝ} a - whole b ≤ whole c - whole d)
+          ⊎ (whole {R = ℝ} c - whole d + 𝟙 ≤ whole a - whole b)
+    choose (yes l) = inl (le _ _ _ _ (rw (whole-add, whole-add) at (whole_mono ℝ _ _ l)))
+    choose (no ne) = inr (
+        gap _ _ _ _
+          (rw (whole-suc, whole-add, whole-add) at (whole_mono ℝ (suc (c +ℕ b)) (a +ℕ d) omega)))
+
+pub integer_optimal : {n : ℕ} (P : Problem n)
+    → IntegerBenefits P
+    → whole n * P.ε < 𝟙
+    → (S C : Complete P) (p : Fin n → ℝ) → CS P S p
+    → total_benefit P C ≤ total_benefit P S
+integer_optimal P h small S C p cs =
+    elim (integer_gap _ _ (integer_total P h C) (integer_total P h S)) [
+      | inl le ↦ le
+      | inr gap ↦ absurd (
+          not-≤_of_< _ _ small (
+            cancel_price _ _ (total_benefit P S) (
+              rw (add_comm 𝟙 _, add_comm _ (total_benefit P S))
+                (≤_trans _ _ _ gap (benefit_bound P S C p cs)))))
+    ]
+
+-- §2.1, final scaling phase. The assignments and the unscaled objective
+-- stay those of P. Use the new benefits and ε = 1 only for running the auction.
+abbrev pub scaled : {n : ℕ} → Problem n → Problem n
+scaled {n} P = record P {
+  benefit = λ i j. whole (suc n) * P.benefit i j;
+  ε = 𝟙;
+  positive = zero-lt-one ℝ;
+}
+
+pub scaled_optimal : {n : ℕ} (P : Problem n)
+    → IntegerBenefits P
+    → (S C : Complete P) (p : Fin n → ℝ) → CS (scaled P) S p
+    → total_benefit P C ≤ total_benefit P S
+scaled_optimal {n} P h S C p cs =
+    elim (integer_gap _ _ (integer_total P h C) (integer_total P h S)) [
+      | inl le ↦ le
+      | inr gap ↦ absurd (
+          not-≤_of_< _ _ (zero-lt-one ℝ) (
+            impossible _ _ _ (rw (whole-suc n) at (mul_mono _ _ _ (whole_nonneg ℝ (suc n)) gap))
+              (rw (total_scale, total_scale, whole-suc n) at (benefit_bound (scaled P) S C p cs))))
+    ]
+  where
+    -- A gap of 1 becomes n + 1, larger than the permitted n.
+    impossible : (m x y : ℝ)
+        → (m + 𝟙) * (y + 𝟙) ≤ (m + 𝟙) * x
+        → (m + 𝟙) * x ≤ (m + 𝟙) * y + m * 𝟙
+        → 𝟙 {R = ℝ} ≤ 𝟘
+    impossible =
+        over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a b. lin (a & b) unfold follows in tt
+
+-- ---- §3, Proposition 1. Finite termination ----
+
+-- A pause has no ready people. Round.bids already gives R ⊆ U.
+abbrev pub Ready : {n : ℕ} → Option (Batch n) → Fin n → Type 0
+Ready none i = ⊥
+Ready (some b) i = b.ready i
+
+abbrev pub Incomplete : {n : ℕ} → State n → Type 0
+Incomplete {n} s = (i : Fin n) × Unassigned s i
+
+mod _ {n : ℕ} {P : Problem n} (r : AuctionRun P) where
+  -- Assumption 1 promises that someone is ready, possibly a different
+  -- person from any particular witness to incompleteness at t.
+  abbrev pub EventuallyReady : Type 0
+  EventuallyReady =
+      (t : ℕ) → Incomplete (r.state t) → (u : ℕ) × (t ≤ℕ u) × ((i : Fin n) × Ready (r.act u) i)
+
+  -- Assumption 2. Each pair has its own cutoff for each s. Neither a
+  -- fixed bound on delay nor monotonicity between rounds is required.
+  abbrev pub Fresh : Type 0
+  Fresh = (i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ℕ t → s ≤ℕ (r.reads t).τ i j)
+
+  pub alternatives_fresh :
+      Fresh → (i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ℕ t → s ≤ℕ (r.reads t).later i j)
+  alternatives_fresh fresh i j s =
+      let (T, after) = fresh i j s in (T, λ t h. omega (after t h, (r.reads t).ordered i j))
+
+  abbrev pub Current : Type 0
+  Current = (t : ℕ) (i j : Fin n) → (r.reads t).τ i j ≡ t
+
+  abbrev pub AllReady : Type 0
+  AllReady = (t : ℕ) (i : Fin n) → Unassigned (r.state t) i → Ready (r.act t) i
+
+  pub synchronous_progress :
+      Current
+      → AllReady
+      → ((t : ℕ) (i j : Fin n) → (r.reads t).later i j ≡ t) × EventuallyReady × Fresh
+  synchronous_progress now all =
+      (λ t i j. omega (now t i j, (r.reads t).ordered i j, (r.reads t).past i j),
+        λ t w. (t, omega, (w.0, all t w.0 w.1)), λ i j s. (s, λ t h. omega (now t i j)))
+
+-- Scan a finite set, keeping the index of a failed check. Neither
+-- admissibility nor the predicates on ready and submitting people need
+-- to be decidable. Only ownership is inspected.
+scan : {n : ℕ} (A B : Fin n → Type 0)
+    → ((i : Fin n) → A i ⊎ B i)
+    → ((i : Fin n) → A i) ⊎ ((i : Fin n) × B i)
+scan {n} A B test = elim (go n omega) [ inl all ↦ inl λ i. all i (is_lt i) | inr w ↦ inr w ]
+  where
+    go : (m : ℕ) → m ≤ℕ n → ((i : Fin n) → i.val <ℕ m → A i) ⊎ ((i : Fin n) × B i)
+    go zero l = inl λ i lt. absurd omega
+    go (suc m) l = elim (test (mk m l)) [
+      | inr w ↦ inr (mk m l, w)
+      | inl h ↦ elim (go m omega) [
+        | inr w ↦ inr w
+        | inl all ↦ inl λ i lt. elim (dec_lt i.val m) [
+          | yes before ↦ all i before
+          | no last ↦ subst A (val_path omega) h
+        ]
+      ]
+    ]
+
+mod _ {n : ℕ} (s : State n) where
+  abbrev Holds : Fin n → Type 0
+  Holds i = (j : Fin n) × (s.owner j ≡ some i)
+
+  holds_or_free : (i : Fin n) → Holds i ⊎ Unassigned s i
+  holds_or_free i = elim (scan (λ j. s.owner j ≢ some i) (λ j. s.owner j ≡ some i) test) [
+    | inl free ↦ inr free
+    | inr pair ↦ inl pair
+  ]
+    where
+      test : (j : Fin n) → (s.owner j ≢ some i) ⊎ (s.owner j ≡ some i)
+      test j = elim (discrete (Fin-discrete n) (s.owner j) (some i)) [
+        | yes h ↦ inr h
+        | no ne ↦ inl ne
+      ]
+
+  status : ((i : Fin n) → Holds i) ⊎ Incomplete s
+  status = scan Holds (Unassigned s) holds_or_free
+
+  -- A weight on each object is credited to its owner. Sum by person to
+  -- use ε-CS and by object to compare with a feasible assignment.
+  mod _ (f : Fin n → ℝ) where
+    abbrev entry : Fin n → Fin n → ℝ
+    entry i j = ite (discrete (Fin-discrete n) (s.owner j) (some i)) (f j) 𝟘
+
+    present : (i j : Fin n) → s.owner j ≡ some i → entry i j ≡ f j
+    present i j e = if_pos (discrete (Fin-discrete n) (s.owner j) (some i)) e (f j) 𝟘
+
+    absent : (i j : Fin n) → s.owner j ≢ some i → entry i j ≡ 𝟘
+    absent i j ne = if_neg (discrete (Fin-discrete n) (s.owner j) (some i)) ne (f j) 𝟘
+
+    abbrev credit : Fin n → ℝ
+    credit i = total (entry i)
+
+    held_credit : {P : Problem n} → Safe P s → (i j : Fin n) → s.owner j ≡ some i → credit i ≡ f j
+    held_credit safe i j h =
+        total_single (entry i) j (λ k ne. absent i k λ e. ne (safe.unique i k j e h))
+        ∙ present i j h
+
+    free_credit : (i : Fin n) → Unassigned s i → credit i ≡ 𝟘
+    free_credit i free = total_zero (entry i) λ j. absent i j (free j)
+
+    credit_sum : ((j : Fin n) → s.owner j ≡ none → f j ≡ 𝟘) → total credit ≡ total f
+    credit_sum vacant = transpose entry ∙ ap total (fun_ext λ j. column j (s.owner j) refl)
+      where
+        column : (j : Fin n) (o : Option (Fin n)) → s.owner j ≡ o → total (λ i. entry i j) ≡ f j
+        column j none e =
+            total_zero (λ i. entry i j) (λ i. absent i j λ h. none-ne-some i (sym e ∙ h))
+            ∙ sym (vacant j e)
+        column j (some i) e =
+            total_single (λ l. entry l j) i
+              (λ l ne. absent l j λ h. ne (some-injective l i (sym h ∙ e)))
+            ∙ present i j e
+
+-- In the square problem, if everyone holds an object then every object
+-- has an owner. Otherwise the count by objects falls short by at least one.
+abbrev occupied : {n : ℕ} → Option (Fin n) → ℝ
+occupied none = 𝟘
+occupied (some i) = 𝟙
+
+mod _ {n : ℕ} {P : Problem n} {s : State n} (safe : Safe P s) (all : (i : Fin n) → Holds s i) where
+  owner_at : (j : Fin n) → (i : Fin n) × (s.owner j ≡ some i)
+  owner_at j = go (s.owner j) refl
+    where
+      count : Fin n → ℝ
+      count k = occupied (s.owner k)
+
+      full : (i : Fin n) → credit s count i ≡ 𝟙
+      full i = held_credit s count safe i _ (all i).1 ∙ ap occupied (all i).1
+
+      same : total count ≡ total {n = n} λ i. 𝟙
+      same = sym (credit_sum s count λ k e. ap occupied e) ∙ ap total (fun_ext full)
+
+      at_most_one : (o : Option (Fin n)) → occupied o ≤ 𝟙
+      at_most_one none = ≤_of_< _ _ (zero-lt-one ℝ)
+      at_most_one (some i) = ≤_refl _
+
+      go : (o : Option (Fin n)) → s.owner j ≡ o → (i : Fin n) × (s.owner j ≡ some i)
+      go (some i) e = (i, e)
+      go none e =
+          let gain : count j + 𝟙 ≤ 𝟙 = rw (ap occupied e, zero-add) (≤_refl _) in
+          let bad = total_gain count (λ i. 𝟙) j 𝟙 (λ i. at_most_one (s.owner i)) gain in
+          absurd (
+            not-≤_of_< _ _ (zero-lt-one ℝ)
+              (cancel_price _ _ (total count) (rw (add_comm 𝟙 _, zero-add) (rw (← same) at bad))))
+
+  assignment_of : (S : Complete P) × ((i : Fin n) → s.owner (S.object i) ≡ some i)
+  assignment_of =
+      (record {
+        object = λ i. (all i).0;
+        person = λ j. (owner_at j).0;
+        left = λ i. some-injective _ _ (sym (owner_at (all i).0).1 ∙ (all i).1);
+        right = λ j. safe.unique _ _ _ (all (owner_at j).0).1 (owner_at j).1;
+        allowed = λ i. safe.admissible i _ (all i).1;
+      },
+        λ i. (all i).1)
+
+-- In one step a price stays put with the same owner or rises by at
+-- least ε and has a new owner. A pause and a rejected batch both keep
+-- the entries, though only the latter is an action.
+mod _ {n : ℕ} {P : Problem n} (r : AuctionRun P) where
+  abbrev price : ℕ → Fin n → ℝ
+  price t = (r.state t).price
+
+  abbrev Change : ℕ → Fin n → Type 1
+  Change t j =
+      ((price (suc t) j ≡ price t j) × ((r.state (suc t)).owner j ≡ (r.state t).owner j))
+      ⊎ ((price t j + P.ε ≤ price (suc t) j) × ((r.state (suc t)).owner j ≢ none))
+
+  change : (t : ℕ) (j : Fin n) → Change t j
+  change t j = step (r.act t) (r.next t)
+    where
+      action : {b : Batch n} → Update P r.state t (r.reads t) b (r.state (suc t)) j → Change t j
+      action (no_bid _ p o) = inl (p, o)
+      action (rejected _ _ _ p o) = inl (p, o)
+      action (accepted i _ h p o) = inr (rw p h, λ e. none-ne-some i (sym e ∙ o))
+
+      step : (a : Option (Batch n)) → StepAt P r.state r.reads t a → Change t j
+      step none eq = inl (ap (λ s. s.price j) (sym eq), ap (λ s. s.owner j) (sym eq))
+      step (some b) st = action (st.1.update j)
+
+  vacant_price : (t : ℕ) (j : Fin n) → (r.state t).owner j ≡ none → price t j ≡ price 0 j
+  vacant_price zero j e = refl
+  vacant_price (suc t) j e = elim (change t j) [
+    | inl (p, o) ↦ p ∙ vacant_price t j (sym o ∙ e)
+    | inr (_, owned) ↦ absurd (owned e)
+  ]
+
+  -- Over any interval a price either stays constant or gains at least ε.
+  unchanged_or_up :
+      (s t : ℕ) → s ≤ℕ t → (j : Fin n) → (price t j ≡ price s j) ⊎ (price s j + P.ε ≤ price t j)
+  unchanged_or_up s t h j =
+      le_ind (λ k. (price k j ≡ price s j) ⊎ (price s j + P.ε ≤ price k j)) (inl refl)
+        (λ k l ih. elim (change k j) [
+          | inl (p, _) ↦ rw p ih
+          | inr (up, _) ↦ inr (≤_trans _ _ _ (add_mono ℝ _ _ P.ε (prices_mono r s k l j)) up)
+        ])
+        t h
+
+  -- Equation (17). Even when the runner-up was read later, its net
+  -- value cannot have increased since the first observation.
+  bid_floor : (s t : ℕ) (b : Batch n) (i : Fin n)
+      → ReadyBid P r.state t (r.reads t) b i
+      → s ≤ℕ (r.reads t).τ i (b.choice i)
+      → price s (b.choice i) + P.ε ≤ bid P r.state t (r.reads t) b i
+  bid_floor s t b i d h =
+      floor _ _ _ _ _ _ _ (d.best _ d.alternative)
+        (prices_mono r _ _ ((r.reads t).ordered i (b.other i)) (b.other i))
+        (prices_mono r _ _ h (b.choice i))
+    where
+      floor : (a c p q u v ε : ℝ) → c - u ≤ a - p → u ≤ v → q ≤ p → q + ε ≤ a - (c - v) + ε
+      floor = over (algebra ℝ) 7 _ λ ρ. simp reify λ x y z. lin (x & y & z) unfold follows in tt
+
+  -- A rejected submission witnesses a rise *before* this round.
+  submission_gain : (s t : ℕ)
+      → s ≤ℕ t
+      → (b : Batch n) → Round P r.state t (r.reads t) b (r.state (suc t))
+      → (i : Fin n) → b.submit i
+      → s ≤ℕ (r.reads t).τ i (b.choice i)
+      → price s (b.choice i) + P.ε ≤ price (suc t) (b.choice i)
+  submission_gain s t l b round i sub recent = check (round.update (b.choice i))
+    where
+      j : Fin n
+      j = b.choice i
+
+      highest : (k : Fin n)
+          → Highest P r.state t (r.reads t) b j k
+          → price s j + P.ε ≤ bid P r.state t (r.reads t) b k
+      highest k win =
+          ≤_trans _ _ _ (bid_floor s t b i (round.bids i (b.selected i sub)) recent)
+            (win.2 i sub refl)
+
+      check :
+          Update P r.state t (r.reads t) b (r.state (suc t)) j → price s j + P.ε ≤ price (suc t) j
+      check (no_bid empty _ _) = absurd (empty i sub refl)
+      check (accepted k win _ p _) = rw p (highest k win)
+      check (rejected k win below p _) = rw p (elim (unchanged_or_up s t l j) [
+        | inl eq ↦ absurd (not-≤_of_< _ _ below (rw eq (highest k win)))
+        | inr up ↦ up
+      ])
+
+-- A common upper bound for a finite family and a starting value. Use
+-- this twice for observation cutoffs and again for real benefit gaps.
+upper {ℓ} : {n : ℕ} {A : Type ℓ} (le : A → A → Type 0)
+    → ((x : A) → le x x)
+    → ((x y z : A) → le x y → le y z → le x z)
+    → ((x y : A) → (z : A) × le x z × le y z)
+    → (a : A) (f : Fin n → A) → (b : A) × le a b × ((i : Fin n) → le (f i) b)
+upper {n} {A} le self trans join a f =
+    let (b, base, all) = go n omega in (b, base, λ i. all i (is_lt i))
+  where
+    go : (m : ℕ) → m ≤ℕ n → (b : A) × le a b × ((i : Fin n) → i.val <ℕ m → le (f i) b)
+    go zero l = (a, self a, λ i h. absurd omega)
+    go (suc m) l =
+        let (b, base, all) = go m omega in
+        let (c, left, right) = join b (f (mk m l)) in
+        (c, trans _ _ _ base left,
+          λ i h. elim (dec_lt i.val m) [
+            | yes before ↦ trans _ _ _ (all i before) left
+            | no last ↦ subst (λ j. le (f j) c) (val_path omega) right
+          ])
+
+cutoff : {n : ℕ} (s : ℕ) (f : Fin n → ℕ) → (T : ℕ) × (s ≤ℕ T) × ((i : Fin n) → f i ≤ℕ T)
+cutoff =
+    upper ◌≤ℕ◌ (λ x. omega) (λ x y z h k. omega)
+      λ x y. (maxℕ x y, le-max_left x y, le-max_right x y)
+
+common_cutoff : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Fresh r
+    → (s : ℕ) → (T : ℕ) × (s ≤ℕ T) × ((t : ℕ) → T ≤ℕ t → (i j : Fin n) → s ≤ℕ (r.reads t).τ i j)
+common_cutoff {n} r fresh s =
+    let row = λ (i : Fin n). cutoff s λ j. (fresh i j s).0 in
+    let (T, base, all) = cutoff s λ i. (row i).0 in
+    (T, base, λ t h i j. (fresh i j s).1 t (omega (all i, (row i).2 j)))
+
+-- The bound concerns the price *read* for a bid. The winning price may
+-- overshoot it. Measure every price relative to the same object's start.
+mod _ {n : ℕ} {P : Problem n} (r : AuctionRun P) where
+  abbrev rise : ℕ → Fin n → ℝ
+  rise t j = price r t j - price r 0 j
+
+  rise_mono : (s t : ℕ) → s ≤ℕ t → (j : Fin n) → rise s j ≤ rise t j
+  rise_mono s t h j = add_mono ℝ _ _ _ (prices_mono r s t h j)
+
+  rise_nonneg : (t : ℕ) (j : Fin n) → 𝟘 ≤ rise t j
+  rise_nonneg t j = rw (add-neg (price r 0 j)) at (rise_mono 0 t omega j)
+
+  mod _ (F : Complete P) where
+    -- For each person bound the initial net advantage of any object
+    -- over their feasible one, plus ε. Including the whole row here
+    -- avoids deciding admissibility or selecting a real maximizer.
+    abbrev gap : Fin n → Fin n → ℝ
+    gap i j =
+        P.benefit i j - price r 0 j - (P.benefit i (F.object i) - price r 0 (F.object i)) + P.ε
+
+    allowance : (i : Fin n) → (d : ℝ) × (𝟘 ≤ d) × ((j : Fin n) → gap i j ≤ d)
+    allowance i = upper ◌≤◌ ≤_refl ≤_trans join 𝟘 (gap i)
+      where
+        join : (x y : ℝ) → (z : ℝ) × (x ≤ z) × (y ≤ z)
+        join x y = let h = (max-le x y _).0 (≤_refl _) in (max x y, h.0, h.1)
+
+    abbrev budget : Fin n → ℝ
+    budget i = (allowance i).0
+
+    abbrev limit : ℕ → Fin n → ℝ
+    limit t i = budget i + rise t (F.object i)
+
+    -- Both an owner at t and a bidder using a possibly older price
+    -- satisfy the same comparison against the feasible object at t.
+    within_limit : (t u : ℕ) (i j : Fin n)
+        → P.benefit i (F.object i) - price r t (F.object i) ≤ P.benefit i j - price r u j + P.ε
+        → rise u j ≤ limit t i
+    within_limit t u i j cs = rise_from_gap _ _ _ _ _ _ _ _ cs ((allowance i).2 j)
+      where
+        rise_from_gap : (a b p q p₀ q₀ ε d : ℝ)
+            → b - q ≤ a - p + ε
+            → a - p₀ - (b - q₀) + ε ≤ d
+            → p - p₀ ≤ d + (q - q₀)
+        rise_from_gap = over (algebra ℝ) 8 _ λ ρ. simp reify λ h k. lin (h & k) unfold follows in tt
+
+    owner_bound : (t : ℕ) (i : Fin n) → credit (r.state t) (rise t) i ≤ limit t i
+    owner_bound t i = elim (holds_or_free (r.state t) i) [
+      | inl (j, held) ↦
+          rw (held_credit _ _ (safe_at r t) i j held)
+            (within_limit t t i j ((safe_at r t).slack i j held _ (F.allowed i)))
+      | inr free ↦
+          rw (free_credit _ _ i free) (add_nonneg _ _ (allowance i).1 (rise_nonneg t (F.object i)))
+    ]
+
+    -- Sum the owners' comparisons. The submitting person is free, so
+    -- their row can additionally carry the observed price increase.
+    -- Vacant objects have zero increase. The feasible assignment uses
+    -- every object once, so all the current increases cancel.
+    read_bound : (s t : ℕ) (b : Batch n) (i : Fin n)
+        → ReadyBid P r.state t (r.reads t) b i
+        → s ≤ℕ (r.reads t).τ i (b.choice i)
+        → rise s (b.choice i) ≤ total budget
+    read_bound s t b i d h = cancel_price _ _ (total (rise t)) (
+        rw (credit_sum (r.state t) (rise t) vacant, total_add budget, sum_prices F (rise t),
+            add_comm (total (rise t)) _)
+          at
+          (total_gain (credit (r.state t) (rise t)) (limit t) i (rise s (b.choice i))
+            (owner_bound t) extra))
+      where
+        vacant : (j : Fin n) → (r.state t).owner j ≡ none → rise t j ≡ 𝟘
+        vacant j e = rw (vacant_price r t j e, add-neg)
+
+        k : Fin n
+        k = F.object i
+
+        best : P.benefit i k - price r t k ≤ P.benefit i (b.choice i) - price r s (b.choice i)
+        best =
+            ≤_trans _ _ _
+              (net_falls _ _ _ (
+                prices_mono r ((r.reads t).τ i k) t
+                  (omega ((r.reads t).ordered i k, (r.reads t).past i k)) k))
+              (≤_trans _ _ _ (d.best k (F.allowed i))
+                (net_falls _ _ _ (prices_mono r _ _ h (b.choice i))))
+
+        extra : credit (r.state t) (rise t) i + rise s (b.choice i) ≤ limit t i
+        extra =
+            rw (free_credit _ _ i d.free, zero-add)
+              (within_limit t s i (b.choice i) (≤_trans _ _ _ best (raise_price _ _ P.positive)))
+
+    -- Cap price increases one increment above the uniform read bound.
+    -- The chosen entry at s still has room to grow by ε, even if the
+    -- actual price already overshot the cap by the time of submission.
+    abbrev cap : ℝ
+    cap = total budget + P.ε
+
+    abbrev capped : ℕ → Fin n → ℝ
+    capped t j = min (rise t j) cap
+
+    abbrev potential : ℕ → ℝ
+    potential t = total (capped t)
+
+    initial_potential : 𝟘 ≤ potential 0
+    initial_potential = total_nonneg _ λ j. (le-min _ _ _).1 (rise_nonneg 0 j,
+        add_nonneg _ _ (total_nonneg budget λ i. (allowance i).1) (≤_of_< _ _ P.positive))
+
+    capped_le : (t : ℕ) (j : Fin n) → (capped t j ≤ rise t j) × (capped t j ≤ cap)
+    capped_le t j = (le-min _ _ _).0 (≤_refl _)
+
+    bounded : (t : ℕ) → potential t ≤ whole n * cap
+    bounded t = rw (total_const cap) at (total_mono (capped t) (λ i. cap) λ j. (capped_le t j).1)
+
+    grow : (s t : ℕ)
+        → s ≤ℕ t
+        → (i : Fin n) → ((x y : Fin n) → s ≤ℕ (r.reads t).τ x y)
+        → Ready (r.act t) i
+        → potential s + P.ε ≤ potential (suc t)
+    grow s t l i recent ready = step (r.act t) (r.next t) ready
+      where
+        mono : (j : Fin n) → capped s j ≤ capped (suc t) j
+        mono j =
+            (le-min _ _ _).1
+              (≤_trans _ _ _ (capped_le s j).0 (rise_mono s (suc t) omega j), (capped_le s j).1)
+
+        shift : (p q z ε : ℝ) → p + ε ≤ q → p - z + ε ≤ q - z
+        shift = over (algebra ℝ) 4 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+
+        gain : (b : Batch n)
+            → Round P r.state t (r.reads t) b (r.state (suc t))
+            → (x : Fin n) → b.submit x
+            → capped s (b.choice x) + P.ε ≤ capped (suc t) (b.choice x)
+        gain b round x sub =
+            let j = b.choice x in
+            let room = read_bound s t b x (round.bids x (b.selected x sub)) (recent x j) in
+            let up = submission_gain r s t l b round x sub (recent x j) in
+            ≤_trans _ _ _ (add_mono ℝ _ _ P.ε (capped_le s j).0)
+              ((le-min _ _ _).1 (shift _ _ _ _ up, add_mono ℝ _ _ P.ε room))
+
+        step : (a : Option (Batch n))
+            → StepAt P r.state r.reads t a
+            → Ready a i
+            → potential s + P.ε ≤ potential (suc t)
+        step none _ h = absurd h
+        step (some b) st _ =
+            let (x, sub) = b.nonempty in total_gain _ _ (b.choice x) P.ε mono (gain b st.1 x sub)
+
+-- The Archimedean bound is truncated. It suffices to use it to
+-- establish a *first* mark, since two such marks necessarily agree.
+past_bound : (M ε : ℝ) → 𝟘 < ε → (X : Type 0) → IsProp X → ((k : ℕ) → M < whole k * ε → X) → X
+past_bound M ε pos X prop use_bound = ∥∥₁_elim (below_whole (inv ε (inr pos) * M)) prop λ (k, h).
+    use_bound (suc k)
+      (<_of_gap _ _ ε pos (rw (whole-suc, add-mul, one-mul) (add_mono ℝ _ _ ε (enough k h))))
+  where
+    enough : (k : ℕ) → inv ε (inr pos) * M ≤ whole k → M ≤ whole k * ε
+    enough k h =
+        rw (← mul_assoc, mul-inv, one-mul, mul_comm ε _) at (mul_mono ε _ _ (≤_of_< _ _ pos) h)
+
+mod _ {n : ℕ} {P : Problem n} (r : AuctionRun P) where
+  abbrev marks : ℕ → Option (Unit {0})
+  marks t = mark (status (r.state t))
+
+  -- Once all observations are at least as recent as s, check for completion. If
+  -- incomplete, Assumption 1 supplies a batch after the common cutoff.
+  -- Restart with s just after this batch, recalculating the cutoff.
+  mod _ (F : Complete P) (ready : EventuallyReady r) (fresh : Fresh r) where
+    advance : (s : ℕ) → NextItem marks 0 ⊎ ((u : ℕ) × (potential r F s + P.ε ≤ potential r F u))
+    advance s =
+        let (T, base, recent) = common_cutoff r fresh s in
+        elim (item_or_pause (marks T)) [
+          | inl (a, here) ↦ inl (next_item T 0 (ap marks omega ∙ here))
+          | inr no_mark ↦
+              let (t, l, (i, h)) = ready T (unmarked (status (r.state T)) no_mark) in
+              inr (suc t, grow r F s t omega i (recent t l) h)
+        ]
+
+    iterate : (k : ℕ) → NextItem marks 0 ⊎ ((s : ℕ) × (whole k * P.ε ≤ potential r F s))
+    iterate zero = inr (0, rw zero-mul (initial_potential r F))
+    iterate (suc k) = elim (iterate k) [
+      | inl first ↦ inl first
+      | inr (s, h) ↦ elim (advance s) [
+        | inl first ↦ inl first
+        | inr (u, gain) ↦
+            inr (u, rw (whole-suc, add-mul, one-mul) (≤_trans _ _ _ (add_mono ℝ _ _ P.ε h) gain))
+      ]
+    ]
+
+    first_mark : NextItem marks 0
+    first_mark = past_bound (whole n * cap r F) P.ε P.positive _ (first_mark_prop marks) λ k big.
+        elim (iterate k) [
+          | inl first ↦ first
+          | inr (s, h) ↦ absurd (not-≤_of_< _ _ big (≤_trans _ _ _ h (bounded r F s)))
+        ]
+
+  -- §3, Proposition 1. The matching belongs to this very position of
+  -- the run. Each earlier position still has an unassigned person.
+  pub record Termination : Type 1 where
+    pub time : ℕ
+    pub assignment : Complete P
+    pub assigned : (i : Fin n) → (r.state time).owner (assignment.object i) ≡ some i
+    pub earlier : (k : ℕ) → k <ℕ time → Incomplete (r.state k)
+    pub slack : CS P assignment (r.state time).price
+    pub bound : (C : Complete P) → total_benefit P C ≤ total_benefit P assignment + whole n * P.ε
+
+  pub terminates : Complete P → EventuallyReady r → Fresh r → Termination
+  terminates F ready fresh =
+      let (t, (_, _, here, before)) = first_mark F ready fresh in
+      let safe = safe_at r t in
+      let (S, held) = assignment_of safe (marked (status (r.state t)) here) in
+      let cs : CS P S (r.state t).price = λ i. safe.slack i _ (held i) in
+      record {
+        time = t;
+        assignment = S;
+        assigned = held;
+        earlier = λ k h. unmarked (status (r.state k)) (before k omega h);
+        slack = cs;
+        bound = λ C. benefit_bound P S C (r.state t).price cs;
+      }
+
+  pub synchronous : Complete P → Current r → AllReady r → Termination
+  synchronous F now all =
+      let (_, ready, fresh) = synchronous_progress r now all in terminates F ready fresh
+
+  pub integer_at_termination : (d : Termination)
+      → IntegerBenefits P
+      → whole n * P.ε < 𝟙
+      → (C : Complete P) → total_benefit P C ≤ total_benefit P d.assignment
+  integer_at_termination d integral small C =
+      integer_optimal P integral small d.assignment C (r.state d.time).price d.slack
+
+-- Run the scaled auction but compare benefits in the original units.
+pub scaled_at_termination : {n : ℕ} (P : Problem n) (r : AuctionRun (scaled P)) (d : Termination r)
+    → IntegerBenefits P
+    → (C : Complete P) → total_benefit P C ≤ total_benefit P d.assignment
+scaled_at_termination P r d integral C =
+    scaled_optimal P integral d.assignment C (r.state d.time).price d.slack

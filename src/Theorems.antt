@@ -2,7 +2,7 @@
 
 -- Master theorem catalog for the library `distributed`, with zero axioms.
 -- Follows the `Theorems.antt` index convention of `antt/lib/reals` in `anthropics/rattle`:
--- every headline theorem across all six layers, with its exact statement and proof name.
+-- every headline theorem in the library, with its exact statement and proof name.
 -- A name says what is stated. Where the statement is only a part of a known result, its comment
 -- says what is missing, and the README section "What the theorems say, and what they do not" gives
 -- the detail.
@@ -29,6 +29,8 @@ from distributed.Algebra.PCM use
 use distributed.Algebra.Semilattice
 from distributed.Algebra.Semilattice use
     JoinSemilattice, MeetLatticeIso, MonotonePred, NonMonotoneConflict, fold_join, le
+use distributed.Auction
+from distributed.Auction use AuctionRun, CS, Complete, IntegerBenefits, Problem, Safe, total_benefit
 use distributed.Consistency.Axiomatic
 from distributed.Consistency.Axiomatic use
     AbstractExec, Causal, MonotonicReads, Serializable, SnapshotIsolation, StrictSerializable
@@ -135,9 +137,13 @@ from distributed.Transition.Temporal use
     Seq, StrongFair, WeakFair, items, observe_seq, of_list
 use distributed.Transition.Unpaused
 from distributed.Transition.Unpaused use LPO, Unpaused
+from native.Fin use Fin
 use native.Int as Z
 from native.Int use diff, ℤ
 from native.List use length
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use whole, 𝟙, ◌*◌ as ◌*ℝ◌, ◌+◌ as ◌+ℝ◌, ◌<◌ as ◌<ℝ◌, ◌≤◌ as ◌≤ℝ◌
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
@@ -1885,3 +1891,79 @@ pub oblivious_monotone : {V : Type 0} (same : Discrete V)
     → Oblivious same Π
     → Monotone Q
 oblivious_monotone = Calm.oblivious_monotone
+
+-- ---- Asynchronous auction (Bertsekas and Castañon, Parallel Computing 1991) ----
+
+-- §3, Proposition 1, safety. Neither feasibility nor progress is needed.
+pub auction_safe : {n : ℕ} {P : Problem n} (r : AuctionRun P) (t : ℕ) → Safe P (r.state t)
+auction_safe = Auction.safe_at
+
+pub auction_prices_mono : {n : ℕ} {P : Problem n} (r : AuctionRun P) (s t : ℕ)
+    → s ≤ t
+    → (j : Fin n) → (r.state s).price j ≤ℝ (r.state t).price j
+auction_prices_mono = Auction.prices_mono
+
+-- §2. The benefit guarantee applies to any complete assignment with ε-CS.
+pub auction_benefit_bound : {n : ℕ} (P : Problem n) (S C : Complete P) (p : Fin n → ℝ)
+    → CS P S p
+    → total_benefit P C ≤ℝ total_benefit P S +ℝ whole n *ℝ P.ε
+auction_benefit_bound = Auction.benefit_bound
+
+pub auction_integer_optimal : {n : ℕ} (P : Problem n)
+    → IntegerBenefits P
+    → whole n *ℝ P.ε <ℝ 𝟙
+    → (S C : Complete P) (p : Fin n → ℝ) → CS P S p
+    → total_benefit P C ≤ℝ total_benefit P S
+auction_integer_optimal = Auction.integer_optimal
+
+-- §2.1. A certificate after scaling by n + 1 and setting ε = 1 gives
+-- optimality in the original units.
+pub auction_scaled_optimal : {n : ℕ} (P : Problem n)
+    → IntegerBenefits P
+    → (S C : Complete P) (p : Fin n → ℝ) → CS (Auction.scaled P) S p
+    → total_benefit P C ≤ℝ total_benefit P S
+auction_scaled_optimal = Auction.scaled_optimal
+
+-- §3, Assumptions 1–2 and Proposition 1. No bound on delay is assumed.
+pub auction_alternatives_fresh : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Auction.Fresh r
+    → (i j : Fin n) (s : ℕ) → (T : ℕ) × ((t : ℕ) → T ≤ t → s ≤ (r.reads t).later i j)
+auction_alternatives_fresh = Auction.alternatives_fresh
+
+pub auction_terminates : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Complete P
+    → Auction.EventuallyReady r
+    → Auction.Fresh r
+    → Auction.Termination r
+auction_terminates = Auction.terminates
+
+-- Current first reads force current second reads. All unassigned
+-- bidders are ready but any nonempty subset may submit.
+pub auction_synchronous_progress : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Auction.Current r
+    → Auction.AllReady r
+    → ((t : ℕ) (i j : Fin n) → (r.reads t).later i j ≡ t)
+      × Auction.EventuallyReady r
+      × Auction.Fresh r
+auction_synchronous_progress = Auction.synchronous_progress
+
+pub auction_synchronous : {n : ℕ} {P : Problem n} (r : AuctionRun P)
+    → Complete P
+    → Auction.Current r
+    → Auction.AllReady r
+    → Auction.Termination r
+auction_synchronous = Auction.synchronous
+
+-- Either termination theorem supplies the same first-position certificate.
+pub auction_integer_at_termination :
+    {n : ℕ} {P : Problem n} (r : AuctionRun P) (d : Auction.Termination r)
+    → IntegerBenefits P
+    → whole n *ℝ P.ε <ℝ 𝟙
+    → (C : Complete P) → total_benefit P C ≤ℝ total_benefit P d.assignment
+auction_integer_at_termination = Auction.integer_at_termination
+
+pub auction_scaled_at_termination :
+    {n : ℕ} (P : Problem n) (r : AuctionRun (Auction.scaled P)) (d : Auction.Termination r)
+    → IntegerBenefits P
+    → (C : Complete P) → total_benefit P C ≤ℝ total_benefit P d.assignment
+auction_scaled_at_termination = Auction.scaled_at_termination
