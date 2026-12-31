@@ -4,7 +4,7 @@
 use distributed.Theorems
 from distributed.Transition.LTS use Exec, LTS, Reachable, nil, step
 from distributed.Transition.Reduction use
-    BothMover, Exchange, PVProgram, Program, exchange_of_effects, lipton_theorem_1, other,
+    BothMover, Exchange, PVProgram, Program, Stopped, exchange_of_effects, lipton_theorem_1, other,
     program_lts, pv_program, signal, step_of_effect, wait_on
 from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌
 from std.Bool use Bool, Bool-discrete, false, false≢true, not, true
@@ -163,3 +163,9 @@ semaphore_guards n =
               (refl, pos, refl, λ _. refl) in
           (decr.0, decr.1)),
       (incr.0, incr.1, incr.1.1.2 tt))
+
+-- The empty prefix reaches start. Recording no more steps cannot witness
+-- a halt there, even though P is blocked.
+pub extendible_prefix : Reachable sem start × (Stopped (pv_program pair) start → ⊥)
+extendible_prefix = ((start, [], release_enables_acquisition.0, nil),
+    λ stop. stop (give, state (λ p. p) 𝟙 false, release))

@@ -1,0 +1,107 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Lipton (1975), EX1, p. 719. Process false takes a then b and
+-- releases a then b. Process true exchanges the roles of a and b.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from distributed.Transition.LTS use LTS
+from distributed.Transition.Reduction use
+    Block, PVProgram, program_lts, pv_program, reduce, signal, wait_on
+from native.Int use linear, 𝟘, 𝟙
+from std.Bool use Bool, Bool-discrete, false, not, true
+from std.Logic use inl, inr
+from std.Path use ap, refl, ◌≡◌
+
+pub data PC : Type 0 where
+  first : PC
+  second : PC
+  release : PC
+  finish : PC
+
+abbrev pub ex1 : PVProgram
+ex1 = record {
+  Process = Bool;
+  Position = PC;
+  Semaphore = Bool;
+  Other = Unit {0};
+  same = Bool-discrete;
+  same_sem = Bool-discrete;
+  start = λ _. first;
+  Initial = λ v. (i : Bool) → v.0 i ≡ 𝟙;
+  code = λ f. elim f.1 [
+    | first ↦ wait_on f.0 second
+    | second ↦ wait_on (not f.0) release
+    | release ↦ signal f.0 finish
+    | finish ↦ signal (not f.0) first
+  ];
+}
+
+abbrev pub P : LTS {0, 0}
+P = program_lts (pv_program ex1)
+
+abbrev label : ℕ → PC
+label zero = first
+label (suc zero) = second
+label (suc (suc zero)) = release
+label (suc (suc (suc zero))) = finish
+label (suc (suc (suc (suc _)))) = first
+
+abbrev number : PC → ℕ
+number first = 0
+number second = 1
+number release = 2
+number finish = 3
+
+abbrev pub whole : Block (pv_program ex1)
+whole = record {
+  owner = false;
+  count = 4;
+  positive = omega;
+  pc = label;
+  index = number;
+  numbered = numbered;
+  locate = elim [
+    | first ↦ λ _. refl
+    | second ↦ λ _. refl
+    | release ↦ λ _. refl
+    | finish ↦ λ _. refl
+  ];
+  initial = inl refl;
+  exit = inl refl;
+  advance = advance;
+  outside = λ p h. absurd (beyond p h);
+}
+  where
+    numbered : (j : ℕ) → j < 4 → number (label j) ≡ j
+    numbered zero _ = refl
+    numbered (suc zero) _ = refl
+    numbered (suc (suc zero)) _ = refl
+    numbered (suc (suc (suc zero))) _ = refl
+    numbered (suc (suc (suc (suc _)))) h = absurd omega
+
+    advance : (j : ℕ)
+        → j < 4
+        → (v : (pv_program ex1).Value) (p : PC) (w : (pv_program ex1).Value)
+        → (pv_program ex1).effect (false, label j) v p w
+        → p ≡ label (suc j)
+    advance zero _ _ _ _ h = h.0
+    advance (suc zero) _ _ _ _ h = h.0
+    advance (suc (suc zero)) _ _ _ _ h = h.0
+    advance (suc (suc (suc zero))) _ _ _ _ h = h.0
+    advance (suc (suc (suc (suc _)))) h _ _ _ _ = absurd omega
+
+    beyond : (p : PC) → 4 ≤ number p → ⊥
+    beyond first h = omega
+    beyond second h = omega
+    beyond release h = omega
+    beyond finish h = omega
+
+abbrev pub atomic : LTS {0, 0}
+atomic = program_lts (reduce (pv_program ex1) whole)
+
+-- After the other process takes b, P(a) alone could still execute.
+-- The bracketed body has no step at all.
+pub no_partial_step : (s t : atomic.State) → s.1.0 true ≡ 𝟘 → atomic.Step s (false, first) t → ⊥
+no_partial_step s t blocked h = elim h.1 [
+  | inl old ↦ omega old.0
+  | inr run ↦ omega (linear, ap (λ v. v.0 true) run.2.1.1.1.1, run.2.1.1.2.1, run.2.1.1.1.2.3 true)
+]

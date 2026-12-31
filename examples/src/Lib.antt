@@ -15,3 +15,4 @@ pub mod TwoRegisters
 pub mod TrivialAlgorithms
 pub mod WaitForLock
 pub mod Reduction
+pub mod LiptonEX1

@@ -2,10 +2,12 @@
 
 -- Richard J. Lipton, "Reduction: A Method of Proving Properties of Parallel Programs"
 -- (CACM 1975), §§2–3.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
 from distributed.Transition.LTS use LTS, Reachable
+from distributed.Transition.Temporal use Enabled
 from native.Int use linear, ℤ, 𝟘, 𝟙, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from std.HLevel use Discrete
-from std.Logic use if_neg, if_pos, ite, ◌≢◌
+from std.Logic use if_neg, if_pos, inl, inr, ite, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- A statement is a position in one process. Its effect relates the old valuation to
@@ -226,3 +228,57 @@ mod _ (M : PVProgram) where
           let raised = extra_more a v in
           (extra a v, rw code (give.0, raised.0, raised.1),
             one_more a (M.code h) v w (extra a v) z p raised (give.1, give.2) first)
+
+-- Halting (§3) tests all statements. A pause cannot witness a halt.
+abbrev pub Stopped : (M : Program) → (program_lts M).State → Type 0
+Stopped M s = Enabled (program_lts M).Step s → ⊥
+
+-- ---- Sequential composition and brackets (§2) ----
+
+-- Number the selected statements from 0 through count - 1. An index
+-- at least count names an unselected position. Control is at a boundary
+-- when the owner is outside the sequence or about to enter it.
+abbrev pub Boundary : ℕ → ℕ → Type 0
+Boundary k j = (j ≡ 0) ⊎ (k ≤ℕ j)
+
+-- pc count is the single exit. It can be pc 0 again. The effect of each
+-- component records its completed execution, including any internal jumps.
+-- Only the links between components are fixed. Other statements may branch
+-- or loop provided they do not enter the middle of the sequence.
+pub record Block (M : Program) : Type 0 where
+  pub owner : M.Process
+  pub count : ℕ
+  pub positive : 0 <ℕ count
+  pub pc : ℕ → M.Position
+  pub index : M.Position → ℕ
+  pub numbered : (j : ℕ) → j <ℕ count → index (pc j) ≡ j
+  pub locate : (p : M.Position) → index p <ℕ count → pc (index p) ≡ p
+  pub initial : Boundary count (index (M.start owner))
+  pub exit : Boundary count (index (pc count))
+  pub advance : (j : ℕ)
+      → j <ℕ count
+      → (v : M.Value) (p : M.Position) (w : M.Value) → M.effect (owner, pc j) v p w
+      → p ≡ pc (suc j)
+  pub outside : (p : M.Position)
+      → count ≤ℕ index p
+      → (v : M.Value) (q : M.Position) (w : M.Value) → M.effect (owner, p) v q w
+      → Boundary count (index q)
+
+mod _ (M : Program) (B : Block M) where
+  abbrev pub component : ℕ → (program_lts M).Action
+  component j = (B.owner, B.pc j)
+
+  -- Relational composition of the first n effects. The intermediate
+  -- valuations are private to the step. No partial effect is observable.
+  abbrev pub Effects : ℕ → M.Value → M.Value → Type 0
+  Effects zero v w = v ≡ w
+  Effects (suc j) v w = (u : M.Value) × Effects j v u × M.effect (component j) u (B.pc (suc j)) w
+
+  abbrev pub reduce : Program
+  reduce = record M {
+    effect = λ f v p w.
+        ite (M.same f.0 B.owner)
+          (((B.count ≤ℕ B.index f.1) × M.effect f v p w)
+            ⊎ ((f.1 ≡ B.pc 0) × (p ≡ B.pc B.count) × Effects B.count v w))
+          (M.effect f v p w);
+  }
